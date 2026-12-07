@@ -138,6 +138,62 @@ describe('ledger', () => {
     expect((await call('999999999', 'GET', '/company')).status).toBe(404);
   });
 
+  it('imports accounts, skipping codes that already exist', async () => {
+    const { tenant } = await newTenant(); // already has codes 1000-1003
+    const res = await call(tenant, 'POST', '/import/accounts', {
+      accounts: [
+        { code: '1000', name: 'dup of cash', type: 'asset' },
+        { code: '2000', name: 'Credit card', type: 'liability' },
+        { code: '2000', name: 'same code twice in one file', type: 'liability' },
+      ],
+    });
+    expect(res.body).toEqual({ created: 1, skipped: 2 });
+    const names = (await call(tenant, 'GET', '/accounts')).body.map((a: { name: string }) => a.name);
+    expect(names).toContain('Credit card');
+    expect(names).not.toContain('dup of cash');
+  });
+
+  it('imports entries all-or-nothing and skips known external ids on re-import', async () => {
+    const { tenant, acct } = await newTenant();
+    const batch = {
+      source: 'ofx',
+      entries: [
+        { date: '2026-04-01', memo: 'Coffee', externalId: 'ofx:1:A', lines: [{ accountId: acct.rent, amount: '4.5' }, { accountId: acct.cash, amount: '-4.5' }] },
+        { date: '2026-04-02', memo: 'Deposit', externalId: 'ofx:1:B', lines: [{ accountId: acct.cash, amount: '100' }, { accountId: acct.revenue, amount: '-100' }] },
+        { date: '2026-04-02', memo: 'Same id twice', externalId: 'ofx:1:B', lines: [{ accountId: acct.cash, amount: '100' }, { accountId: acct.revenue, amount: '-100' }] },
+      ],
+    };
+    expect((await call(tenant, 'POST', '/import/entries', batch)).body).toEqual({ created: 2, skipped: 1 });
+    expect((await call(tenant, 'POST', '/import/entries', batch)).body).toEqual({ created: 0, skipped: 3 });
+    const entries = (await call(tenant, 'GET', '/entries')).body;
+    expect(entries.map((e: { status: string; source: string }) => [e.status, e.source])).toEqual([['posted', 'ofx'], ['posted', 'ofx']]);
+
+    // One unbalanced entry rolls back the whole batch and names the row.
+    const bad = await call(tenant, 'POST', '/import/entries', {
+      source: 'csv',
+      entries: [
+        { date: '2026-04-03', lines: [{ accountId: acct.cash, amount: '5' }, { accountId: acct.revenue, amount: '-5' }] },
+        { date: '2026-04-04', memo: 'Broken', lines: [{ accountId: acct.cash, amount: '5' }, { accountId: acct.revenue, amount: '-4' }] },
+      ],
+    });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error).toMatch(/^Entry 2 \(2026-04-04, Broken\): .*unbalanced/);
+    expect((await call(tenant, 'GET', '/entries')).body).toHaveLength(2);
+  });
+
+  it('rejects imports into a locked period or against another company', async () => {
+    const a = await newTenant();
+    const b = await newTenant();
+    await call(a.tenant, 'PUT', '/period-lock', { lockedThrough: '2026-01-31' });
+    const line = (t: typeof a, amt: string) => [{ accountId: t.acct.cash, amount: amt }, { accountId: t.acct.revenue, amount: `-${amt}` }];
+    const locked = await call(a.tenant, 'POST', '/import/entries', { source: 'csv', entries: [{ date: '2026-01-15', lines: line(a, '1') }] });
+    expect(locked.status).toBe(400);
+    expect(locked.body.error).toMatch(/locked through/);
+    const cross = await call(b.tenant, 'POST', '/import/entries', { source: 'csv', entries: [{ date: '2026-03-01', lines: line(a, '1') }] });
+    expect(cross.status).toBe(400);
+    expect((await call(b.tenant, 'GET', '/entries')).body).toEqual([]);
+  });
+
   it('totals income and expenses by month, posted entries only', async () => {
     const { tenant, acct } = await newTenant();
     await entry(tenant, '2026-01-31', [[acct.cash, '100'], [acct.revenue, '-100']]);

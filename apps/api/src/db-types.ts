@@ -51,10 +51,12 @@ export interface AuditLog {
 
 export interface JournalEntries {
   date: string;
+  external_id: string | null;
   id: Generated<Int8>;
   memo: string | null;
   posted_at: Timestamp | null;
   reverses_entry_id: Int8 | null;
+  source: Generated<string>;
   status: Generated<string>;
   tenant_id: Generated<Int8>;
 }

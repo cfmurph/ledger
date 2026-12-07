@@ -20,12 +20,46 @@ const EntryBody = z.object({
   lines: z.array(z.object({ accountId: id, amount: money, description: z.string().optional() })).min(1),
 });
 const IdParams = z.object({ id });
+const ImportAccountsBody = z.object({ accounts: z.array(AccountBody.omit({ parentId: true })).min(1).max(2000) });
+const ImportEntriesBody = z.object({
+  source: z.enum(['csv', 'xlsx', 'ofx', 'iif', 'sage50']),
+  entries: z
+    .array(EntryBody.extend({ externalId: z.string().min(1).max(200).optional(), post: z.boolean().default(true) }))
+    .min(1)
+    .max(2000),
+});
+
+type NewEntry = z.infer<typeof EntryBody> & { externalId?: string; source?: string };
+
+/** The one path that writes journal entries; the database triggers check balance, locks and tenancy. */
+async function createEntry(trx: Transaction<DB>, b: NewEntry, post = false) {
+  const e = await trx
+    .insertInto('journal_entries')
+    .values({ date: b.date, memo: b.memo ?? null, external_id: b.externalId ?? null, source: b.source ?? 'manual' })
+    .returningAll()
+    .executeTakeFirstOrThrow();
+  const lines = await trx
+    .insertInto('journal_lines')
+    .values(
+      b.lines.map((l) => ({ entry_id: e.id, account_id: l.accountId, amount: l.amount, description: l.description || null })),
+    )
+    .returningAll()
+    .execute();
+  if (!post) return { ...e, lines };
+  const posted = await trx
+    .updateTable('journal_entries')
+    .set({ status: 'posted' })
+    .where('id', '=', e.id)
+    .returningAll()
+    .executeTakeFirstOrThrow();
+  return { ...posted, lines };
+}
 
 // Postgres error code → HTTP status. Ledger rules raise check_violation (23514).
 const pgStatus: Record<string, number> = { P0002: 404, '23505': 409, '42501': 403 };
 
 export function buildApp(opts: { logger?: boolean } = {}) {
-  const app = Fastify(opts);
+  const app = Fastify({ ...opts, bodyLimit: 10 * 1024 * 1024 }); // import batches run to a few MB
 
   // shortcut: tenant comes from a header with no auth; replace with real sessions in phase 2.
   const run = <T>(req: FastifyRequest, fn: (trx: Transaction<DB>) => Promise<T>) =>
@@ -87,27 +121,45 @@ export function buildApp(opts: { logger?: boolean } = {}) {
 
   app.post('/entries', async (req, reply) => {
     const b = EntryBody.parse(req.body);
-    const entry = await run(req, async (trx) => {
-      const e = await trx
-        .insertInto('journal_entries')
-        .values({ date: b.date, memo: b.memo ?? null })
-        .returningAll()
-        .executeTakeFirstOrThrow();
-      const lines = await trx
-        .insertInto('journal_lines')
-        .values(
-          b.lines.map((l) => ({
-            entry_id: e.id,
-            account_id: l.accountId,
-            amount: l.amount,
-            description: l.description || null,
-          })),
-        )
-        .returningAll()
-        .execute();
-      return { ...e, lines };
+    return reply.code(201).send(await run(req, (trx) => createEntry(trx, b)));
+  });
+
+  app.post('/import/accounts', async (req) => {
+    const { accounts } = ImportAccountsBody.parse(req.body);
+    const created = await run(req, (trx) =>
+      trx
+        .insertInto('accounts')
+        .values(accounts)
+        .onConflict((oc) => oc.columns(['tenant_id', 'code']).doNothing())
+        .returning('id')
+        .execute(),
+    );
+    return { created: created.length, skipped: accounts.length - created.length };
+  });
+
+  // All or nothing: one bad entry rolls back the batch, and the error names it. Known external ids are skipped.
+  app.post('/import/entries', async (req) => {
+    const b = ImportEntriesBody.parse(req.body);
+    return run(req, async (trx) => {
+      const ids = b.entries.flatMap((e) => (e.externalId ? [e.externalId] : []));
+      const seen = new Set(
+        ids.length
+          ? (await trx.selectFrom('journal_entries').select('external_id').where('external_id', 'in', ids).execute()).map((r) => r.external_id)
+          : [],
+      );
+      let created = 0;
+      for (const [i, e] of b.entries.entries()) {
+        if (e.externalId && seen.has(e.externalId)) continue;
+        if (e.externalId) seen.add(e.externalId);
+        try {
+          await createEntry(trx, { ...e, source: b.source }, e.post);
+        } catch (err) {
+          throw Object.assign(err as Error, { message: `Entry ${i + 1} (${e.date}${e.memo ? `, ${e.memo}` : ''}): ${(err as Error).message}` });
+        }
+        created++;
+      }
+      return { created, skipped: b.entries.length - created };
     });
-    return reply.code(201).send(entry);
   });
 
   app.post('/entries/:id/post', async (req, reply) => {
