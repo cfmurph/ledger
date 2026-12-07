@@ -12,3 +12,14 @@ export async function api<T>(tenant: string, path: string, body?: unknown, metho
 
 export type AccountType = 'asset' | 'liability' | 'equity' | 'income' | 'expense';
 export type Account = { id: string; code: string; name: string; type: AccountType };
+export type Line = { id: string; account_id: string; amount: string; description: string | null };
+export type Entry = {
+  id: string;
+  date: string;
+  memo: string | null;
+  status: 'draft' | 'posted';
+  reverses_entry_id: string | null;
+  lines: Line[];
+};
+export type TrialRow = { account_id: string; code: string; name: string; type: AccountType; debit: string; credit: string };
+export type ReportRow = { account_id: string | null; code: string | null; name: string; type: AccountType; amount: string };

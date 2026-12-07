@@ -1,5 +1,14 @@
 import { expect, it } from 'vitest';
-import { fromUnits, lineAmount, toUnits } from './money';
+import { fromUnits, lineAmount, naturalBalance, sum, toUnits } from './money';
+
+it('sums exactly and shows balances in natural sign', () => {
+  expect(sum(['0.1', '0.2', '-0.3000'])).toBe('0.0000');
+  expect(sum([])).toBe('0.0000');
+  expect(naturalBalance('asset', '1500.0000', '200.0000')).toBe('1300.0000');
+  expect(naturalBalance('expense', '50', '0')).toBe('50.0000');
+  expect(naturalBalance('income', '0', '500')).toBe('500.0000');
+  expect(naturalBalance('liability', '100', '40')).toBe('-60.0000'); // overpaid liability goes negative
+});
 
 it('turns debit/credit boxes into a signed amount', () => {
   expect(lineAmount('12.5', '')).toBe('12.5000'); // debit → positive

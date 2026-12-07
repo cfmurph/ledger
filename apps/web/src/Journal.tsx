@@ -1,184 +1,250 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { api, type Account } from './api';
-import { fmt, fromUnits, lineAmount, toUnits } from './money';
+import { api, type Account, type Entry } from './api';
+import { today } from './dates';
+import { fmt, fromUnits, lineAmount, sum, toUnits } from './money';
 
-type Line = { accountId: string; debit: string; credit: string };
-type Entry = {
-  id: string;
-  date: string;
-  memo: string | null;
-  status: 'draft' | 'posted';
-  reverses_entry_id: string | null;
-  lines: { id: string; account_id: string; amount: string }[];
+type Row = { accountId: string; debit: string; credit: string; description: string };
+const blank = (): Row => ({ accountId: '', debit: '', credit: '', description: '' });
+const blankRows = () => Array.from({ length: 8 }, blank);
+
+const useAccounts = (tenant: string, fail: (e: Error) => void) => {
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  useEffect(() => void api<Account[]>(tenant, '/accounts').then(setAccounts, fail), []);
+  return accounts;
 };
 
-const blank = (): Line => ({ accountId: '', debit: '', credit: '' });
-const today = () => new Date().toLocaleDateString('en-CA'); // en-CA gives local YYYY-MM-DD
-
-export function Journal({ tenant }: { tenant: string }) {
-  const [accounts, setAccounts] = useState<Account[]>([]);
-  const [entries, setEntries] = useState<Entry[]>([]);
+export function JournalForm({ tenant }: { tenant: string }) {
+  const [error, setError] = useState('');
+  const [saved, setSaved] = useState('');
+  const fail = (e: unknown) => setError((e as Error).message);
+  const accounts = useAccounts(tenant, fail);
   const [date, setDate] = useState(today);
   const [memo, setMemo] = useState('');
-  const [lines, setLines] = useState<Line[]>([blank(), blank()]);
-  const [error, setError] = useState('');
+  const [rows, setRows] = useState(blankRows);
 
-  const fail = (e: unknown) => setError((e as Error).message);
-  const load = () => api<Entry[]>(tenant, '/entries').then(setEntries, fail);
-  useEffect(() => {
-    api<Account[]>(tenant, '/accounts').then(setAccounts, fail);
-    load();
-  }, []);
-
-  const sum = (k: 'debit' | 'credit') => lines.reduce((s, l) => s + (toUnits(l[k]) ?? 0n), 0n);
-  const debits = sum('debit');
-  const credits = sum('credit');
+  const total = (k: 'debit' | 'credit') => rows.reduce((s, r) => s + (toUnits(r[k]) ?? 0n), 0n);
+  const debits = total('debit');
+  const credits = total('credit');
   const balanced = debits === credits && debits > 0n;
 
-  const setLine = (i: number, patch: Partial<Line>) =>
-    setLines(lines.map((l, j) => (j === i ? { ...l, ...patch } : l)));
+  // Typing in the last row adds a fresh one, so there's always an empty row to use.
+  const setRow = (i: number, patch: Partial<Row>) => {
+    const next = rows.map((r, j) => (j === i ? { ...r, ...patch } : r));
+    setRows(i === rows.length - 1 ? [...next, blank()] : next);
+  };
 
-  async function save(e: FormEvent<HTMLFormElement>, post: boolean) {
+  async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const payload = [];
-    for (const l of lines) {
-      if (!l.debit && !l.credit) continue;
-      const amount = lineAmount(l.debit, l.credit);
-      if (!l.accountId || !amount) {
+    const close = (e.nativeEvent as SubmitEvent).submitter?.id === 'save-close';
+    const lines = [];
+    for (const r of rows) {
+      if (!r.debit && !r.credit) continue;
+      const amount = lineAmount(r.debit, r.credit);
+      if (!r.accountId || !amount) {
         return setError('Each line needs an account and either a debit or a credit (a positive amount, up to 4 decimals).');
       }
-      payload.push({ accountId: l.accountId, amount });
+      lines.push({ accountId: r.accountId, amount, description: r.description || undefined });
     }
+    let entry: Entry;
     try {
-      const entry = await api<Entry>(tenant, '/entries', { date, memo: memo || undefined, lines: payload });
-      setLines([blank(), blank()]);
-      setMemo('');
-      setError('');
-      if (post) await api(tenant, `/entries/${entry.id}/post`, {});
+      entry = await api<Entry>(tenant, '/entries', { date, memo: memo || undefined, lines });
     } catch (err) {
-      fail(err);
+      return fail(err);
     }
-    load();
+    setRows(blankRows());
+    setMemo('');
+    setError('');
+    if (!close) return setSaved(`Saved journal entry #${entry.id} as a draft.`);
+    try {
+      await api(tenant, `/entries/${entry.id}/post`, {});
+      location.hash = '#/journal';
+    } catch (err) {
+      setError(`Saved #${entry.id} as a draft, but posting failed: ${(err as Error).message}`);
+    }
   }
 
-  const act = (path: string, body = {}) => api(tenant, path, body).then(() => setError(''), fail).then(load);
-  const name = Object.fromEntries(accounts.map((a) => [a.id, `${a.code} ${a.name}`]));
-  const reversed = new Set(entries.map((e) => e.reverses_entry_id));
-
-  if (!accounts.length) return <p>Add accounts on the Accounts screen before recording entries.</p>;
+  if (!accounts.length) return <p className="card">Add accounts in the Chart of accounts before recording entries.</p>;
 
   return (
-    <section>
-      <h2>New journal entry</h2>
-      <form onSubmit={(e) => save(e, (e.nativeEvent as SubmitEvent).submitter?.id === 'post')}>
-        <div className="row">
-          <label>
-            Date <input type="date" required value={date} onChange={(e) => setDate(e.target.value)} />
-          </label>
-          <label>
-            Memo <input value={memo} onChange={(e) => setMemo(e.target.value)} />
-          </label>
-        </div>
-        <table>
-          <thead>
-            <tr>
-              <th>Account</th>
-              <th className="num">Debit</th>
-              <th className="num">Credit</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {lines.map((l, i) => (
-              <tr key={i}>
-                <td>
-                  <select aria-label={`Line ${i + 1} account`} value={l.accountId} onChange={(e) => setLine(i, { accountId: e.target.value })}>
-                    <option value="">Choose…</option>
-                    {accounts.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {name[a.id]}
-                      </option>
-                    ))}
-                  </select>
-                </td>
-                <td>
-                  <input aria-label={`Line ${i + 1} debit`} className="num" inputMode="decimal" value={l.debit} onChange={(e) => setLine(i, { debit: e.target.value })} />
-                </td>
-                <td>
-                  <input aria-label={`Line ${i + 1} credit`} className="num" inputMode="decimal" value={l.credit} onChange={(e) => setLine(i, { credit: e.target.value })} />
-                </td>
-                <td>
-                  {lines.length > 2 && (
-                    <button type="button" aria-label={`Remove line ${i + 1}`} onClick={() => setLines(lines.filter((_, j) => j !== i))}>
-                      ×
-                    </button>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-          <tfoot>
-            <tr>
-              <td>
-                <button type="button" onClick={() => setLines([...lines, blank()])}>
-                  Add line
-                </button>
-              </td>
-              <td className="num">{fmt(fromUnits(debits))}</td>
-              <td className="num">{fmt(fromUnits(credits))}</td>
-              <td />
-            </tr>
-          </tfoot>
-        </table>
-        <p aria-live="polite">
-          {balanced ? 'Balanced.' : debits === credits ? 'Enter amounts.' : `Out of balance by ${fmt(fromUnits(debits - credits))}.`}
-        </p>
-        <div className="row">
-          <button id="draft">Save draft</button>
-          <button id="post" disabled={!balanced}>
-            Save &amp; post
-          </button>
-        </div>
-      </form>
-      {error && <p role="alert">{error}</p>}
-
-      <h2>Entries</h2>
-      <table>
+    <form className="card" onSubmit={save}>
+      <div className="row">
+        <label>
+          Journal date
+          <input type="date" required value={date} onChange={(e) => setDate(e.target.value)} />
+        </label>
+      </div>
+      <table className="grid">
         <thead>
           <tr>
             <th>#</th>
-            <th>Date</th>
-            <th>Memo</th>
-            <th>Lines</th>
-            <th>Status</th>
+            <th>Account</th>
+            <th className="num">Debits</th>
+            <th className="num">Credits</th>
+            <th>Description</th>
             <th />
           </tr>
         </thead>
         <tbody>
-          {entries.map((e) => (
-            <tr key={e.id}>
-              <td>{e.id}</td>
-              <td>{e.date}</td>
-              <td>{e.memo}</td>
+          {rows.map((r, i) => (
+            <tr key={i}>
+              <td className="muted">{i + 1}</td>
               <td>
-                {e.lines.map((l) => (
-                  <div key={l.id}>
-                    {name[l.account_id]}: {l.amount.startsWith('-') ? `Cr ${fmt(l.amount.slice(1))}` : `Dr ${fmt(l.amount)}`}
-                  </div>
-                ))}
+                <select aria-label={`Line ${i + 1} account`} value={r.accountId} onChange={(e) => setRow(i, { accountId: e.target.value })}>
+                  <option value="" />
+                  {accounts.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.code} {a.name}
+                    </option>
+                  ))}
+                </select>
               </td>
-              <td>{reversed.has(e.id) ? 'reversed' : e.status}</td>
               <td>
-                {e.status === 'draft' && <button onClick={() => act(`/entries/${e.id}/post`)}>Post</button>}
-                {e.status === 'posted' && !reversed.has(e.id) && !e.reverses_entry_id && (
-                  <button onClick={() => act(`/entries/${e.id}/reverse`, { date: today() })}>Reverse</button>
+                <input aria-label={`Line ${i + 1} debit`} className="num" inputMode="decimal" value={r.debit} onChange={(e) => setRow(i, { debit: e.target.value })} />
+              </td>
+              <td>
+                <input aria-label={`Line ${i + 1} credit`} className="num" inputMode="decimal" value={r.credit} onChange={(e) => setRow(i, { credit: e.target.value })} />
+              </td>
+              <td>
+                <input aria-label={`Line ${i + 1} description`} value={r.description} onChange={(e) => setRow(i, { description: e.target.value })} />
+              </td>
+              <td>
+                {rows.length > 2 && (
+                  <button type="button" className="icon" aria-label={`Delete line ${i + 1}`} onClick={() => setRows(rows.filter((_, j) => j !== i))}>
+                    ×
+                  </button>
                 )}
               </td>
             </tr>
           ))}
         </tbody>
+        <tfoot>
+          <tr>
+            <td />
+            <td>Total</td>
+            <td className="num">{fmt(fromUnits(debits))}</td>
+            <td className="num">{fmt(fromUnits(credits))}</td>
+            <td colSpan={2} aria-live="polite" className={balanced || debits === credits ? 'muted' : 'warn'}>
+              {debits !== credits && `Out of balance by ${fmt(fromUnits(debits - credits))}`}
+            </td>
+          </tr>
+        </tfoot>
       </table>
-      {!entries.length && <p>No entries yet.</p>}
+      <div className="row">
+        <button type="button" onClick={() => setRows(blankRows())}>
+          Clear all lines
+        </button>
+      </div>
+      <label className="block">
+        Memo
+        <textarea rows={2} value={memo} onChange={(e) => setMemo(e.target.value)} />
+      </label>
+      {error && <p role="alert">{error}</p>}
+      {saved && !error && <p role="status">{saved}</p>}
+      <div className="form-footer">
+        <a href="#/journal">Cancel</a>
+        <span className="spacer" />
+        <button id="save">Save</button>
+        <button id="save-close" className="primary" disabled={!balanced}>
+          Save and close
+        </button>
+      </div>
+    </form>
+  );
+}
+
+type SortKey = 'date' | 'no' | 'amount';
+const sortValue: Record<SortKey, (e: Entry) => string | number | bigint> = {
+  date: (e) => e.date,
+  no: (e) => Number(e.id),
+  amount: (e) => toUnits(debitTotal(e)) ?? 0n,
+};
+const debitTotal = (e: Entry) => sum(e.lines.filter((l) => !l.amount.startsWith('-')).map((l) => l.amount));
+
+export function JournalList({ tenant, account }: { tenant: string; account: string | null }) {
+  const [entries, setEntries] = useState<Entry[]>([]);
+  const [error, setError] = useState('');
+  const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'date', desc: true });
+  const fail = (e: unknown) => setError((e as Error).message);
+  const accounts = useAccounts(tenant, fail);
+  const load = () => api<Entry[]>(tenant, '/entries').then(setEntries, fail);
+  useEffect(() => void load(), []);
+
+  const act = (path: string, body = {}) => api(tenant, path, body).then(() => setError(''), fail).then(load);
+  const name = Object.fromEntries(accounts.map((a) => [a.id, `${a.code} ${a.name}`]));
+  const reversed = new Set(entries.map((e) => e.reverses_entry_id));
+
+  const shown = entries
+    .filter((e) => !account || e.lines.some((l) => l.account_id === account))
+    .sort((a, b) => {
+      const [x, y] = [sortValue[sort.key](a), sortValue[sort.key](b)];
+      return (x < y ? -1 : x > y ? 1 : 0) * (sort.desc ? -1 : 1);
+    });
+
+  const header = (key: SortKey, label: string, className?: string) => (
+    <th className={className} aria-sort={sort.key === key ? (sort.desc ? 'descending' : 'ascending') : undefined}>
+      <button className="sort" onClick={() => setSort({ key, desc: sort.key === key ? !sort.desc : true })}>
+        {label} {sort.key === key ? (sort.desc ? '▼' : '▲') : ''}
+      </button>
+    </th>
+  );
+
+  return (
+    <section className="card">
+      <div className="toolbar">
+        {account && (
+          <span>
+            Register: <strong>{name[account] ?? `account ${account}`}</strong> · <a href="#/journal">Show all</a>
+          </span>
+        )}
+        <span className="spacer" />
+        <a className="button primary" href="#/journal/new">
+          New journal entry
+        </a>
+      </div>
+      {error && <p role="alert">{error}</p>}
+      <table>
+        <thead>
+          <tr>
+            {header('date', 'Date')}
+            {header('no', 'No.')}
+            <th>Memo / lines</th>
+            {header('amount', 'Amount', 'num')}
+            <th>Status</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {shown.map((e) => {
+            const status = reversed.has(e.id) ? 'reversed' : e.status;
+            return (
+              <tr key={e.id}>
+                <td>{e.date}</td>
+                <td>{e.id}</td>
+                <td>
+                  {e.memo && <div>{e.memo}</div>}
+                  {e.lines.map((l) => (
+                    <div key={l.id} className="muted">
+                      {name[l.account_id]}: {l.amount.startsWith('-') ? `Cr ${fmt(l.amount.slice(1))}` : `Dr ${fmt(l.amount)}`}
+                      {l.description && ` · ${l.description}`}
+                    </div>
+                  ))}
+                </td>
+                <td className="num">{fmt(debitTotal(e))}</td>
+                <td>
+                  <span className={`pill ${status}`}>{status}</span>
+                </td>
+                <td>
+                  {e.status === 'draft' && <button onClick={() => act(`/entries/${e.id}/post`)}>Post</button>}
+                  {status === 'posted' && !e.reverses_entry_id && (
+                    <button onClick={() => act(`/entries/${e.id}/reverse`, { date: today() })}>Reverse</button>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {!shown.length && <p className="muted">No entries{account ? ' for this account' : ''} yet.</p>}
     </section>
   );
 }

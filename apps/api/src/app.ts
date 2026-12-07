@@ -17,7 +17,7 @@ const AccountBody = z.object({
 const EntryBody = z.object({
   date,
   memo: z.string().optional(),
-  lines: z.array(z.object({ accountId: id, amount: money })).min(1),
+  lines: z.array(z.object({ accountId: id, amount: money, description: z.string().optional() })).min(1),
 });
 const IdParams = z.object({ id });
 
@@ -40,6 +40,12 @@ export function buildApp(opts: { logger?: boolean } = {}) {
   });
 
   app.get('/', () => ({ status: 'ok', note: 'API only; send an x-tenant-id header to the routes in the README' }));
+
+  // Row-level security narrows tenants to the caller's own row.
+  app.get('/company', async (req, reply) => {
+    const row = await run(req, (trx) => trx.selectFrom('tenants').selectAll().executeTakeFirst());
+    return row ?? reply.code(404).send({ error: 'company not found' });
+  });
 
   app.get('/accounts', (req) =>
     run(req, (trx) => trx.selectFrom('accounts').selectAll().orderBy('code').execute()),
@@ -89,7 +95,14 @@ export function buildApp(opts: { logger?: boolean } = {}) {
         .executeTakeFirstOrThrow();
       const lines = await trx
         .insertInto('journal_lines')
-        .values(b.lines.map((l) => ({ entry_id: e.id, account_id: l.accountId, amount: l.amount })))
+        .values(
+          b.lines.map((l) => ({
+            entry_id: e.id,
+            account_id: l.accountId,
+            amount: l.amount,
+            description: l.description || null,
+          })),
+        )
         .returningAll()
         .execute();
       return { ...e, lines };

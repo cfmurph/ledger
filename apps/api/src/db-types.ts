@@ -62,6 +62,7 @@ export interface JournalEntries {
 export interface JournalLines {
   account_id: Int8;
   amount: Numeric;
+  description: string | null;
   entry_id: Int8;
   id: Generated<Int8>;
   tenant_id: Generated<Int8>;

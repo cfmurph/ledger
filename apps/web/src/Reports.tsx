@@ -1,18 +1,67 @@
-import { useEffect, useState } from 'react';
-import { api } from './api';
-import { fmt } from './money';
+import { useEffect, useState, type ReactNode } from 'react';
+import { api, type AccountType, type ReportRow, type TrialRow } from './api';
+import { period, periods, today, type Period } from './dates';
+import { fmt, sum } from './money';
 
-type Row = { account_id: string | null; code: string | null; name: string; type: string; amount: string };
-type TrialRow = { account_id: string; code: string; name: string; debit: string; credit: string };
+const reports = {
+  pnl: { title: 'Profit and Loss', blurb: 'Income and expenses for a period, and the net income left over.' },
+  'balance-sheet': { title: 'Balance Sheet', blurb: 'What you own, what you owe, and equity, as of a date.' },
+  'trial-balance': { title: 'Trial Balance', blurb: 'Debit and credit totals for every account. They should match.' },
+};
+type ReportName = keyof typeof reports;
 
-const today = new Date().toLocaleDateString('en-CA'); // local YYYY-MM-DD
+const readFavorites = (): string[] => JSON.parse(localStorage.getItem('favoriteReports') ?? '[]');
 
-export function Reports({ tenant }: { tenant: string }) {
-  const [from, setFrom] = useState(`${today.slice(0, 4)}-01-01`);
-  const [to, setTo] = useState(today);
-  const [pnl, setPnl] = useState<{ rows: Row[]; netIncome: string }>();
-  const [bs, setBs] = useState<{ rows: Row[]; assets: string; liabilitiesAndEquity: string }>();
-  const [tb, setTb] = useState<TrialRow[]>([]);
+export function ReportList() {
+  const [favorites, setFavorites] = useState(readFavorites);
+  const toggle = (name: string) => {
+    const next = favorites.includes(name) ? favorites.filter((f) => f !== name) : [...favorites, name];
+    localStorage.setItem('favoriteReports', JSON.stringify(next));
+    setFavorites(next);
+  };
+  const card = (name: ReportName) => (
+    <div key={name} className="report-card">
+      <a href={`#/reports/${name}`}>{reports[name].title}</a>
+      <button
+        className="icon star"
+        aria-pressed={favorites.includes(name)}
+        aria-label={`Favorite ${reports[name].title}`}
+        onClick={() => toggle(name)}
+      >
+        {favorites.includes(name) ? '★' : '☆'}
+      </button>
+      <p className="muted">{reports[name].blurb}</p>
+    </div>
+  );
+  const names = Object.keys(reports) as ReportName[];
+  const favs = names.filter((n) => favorites.includes(n));
+
+  return (
+    <>
+      {favs.length > 0 && (
+        <section className="card">
+          <h2>Favorites</h2>
+          <div className="report-grid">{favs.map(card)}</div>
+        </section>
+      )}
+      <section className="card">
+        <h2>Business overview</h2>
+        <div className="report-grid">{names.map(card)}</div>
+      </section>
+    </>
+  );
+}
+
+type Pnl = { rows: ReportRow[]; netIncome: string };
+type Bs = { rows: ReportRow[]; assets: string; liabilitiesAndEquity: string };
+
+export function ReportView({ tenant, name, company }: { tenant: string; name: string; company: string }) {
+  const [preset, setPreset] = useState<Period>('this-year');
+  const [custom, setCustom] = useState(period('this-year'));
+  const { from, to } = preset === 'custom' ? custom : period(preset);
+  const [pnl, setPnl] = useState<Pnl>();
+  const [bs, setBs] = useState<Bs>();
+  const [tb, setTb] = useState<TrialRow[]>();
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -20,85 +69,137 @@ export function Reports({ tenant }: { tenant: string }) {
     let live = true; // drop responses for dates the user has already moved past
     const fail = (e: Error) => live && setError(e.message);
     setError('');
-    api<typeof pnl>(tenant, `/reports/pnl?from=${from}&to=${to}`).then((d) => live && setPnl(d), fail);
-    api<typeof bs>(tenant, `/reports/balance-sheet?asOf=${to}`).then((d) => live && setBs(d), fail);
-    api<TrialRow[]>(tenant, '/reports/trial-balance').then((d) => live && setTb(d), fail);
+    if (name === 'pnl') api<Pnl>(tenant, `/reports/pnl?from=${from}&to=${to}`).then((d) => live && setPnl(d), fail);
+    if (name === 'balance-sheet') api<Bs>(tenant, `/reports/balance-sheet?asOf=${to}`).then((d) => live && setBs(d), fail);
+    if (name === 'trial-balance') api<TrialRow[]>(tenant, '/reports/trial-balance').then((d) => live && setTb(d), fail);
     return () => {
       live = false;
     };
   }, [from, to]);
 
-  const rows = (list: Row[] = []) =>
-    list.map((r) => (
-      <tr key={r.account_id ?? r.name}>
-        <td>{r.code}</td>
-        <td>{r.name}</td>
-        <td>{r.type}</td>
-        <td className="num">{fmt(r.amount)}</td>
-      </tr>
-    ));
+  if (!(name in reports)) return <p className="card">Unknown report.</p>;
+  const { title } = reports[name as ReportName];
+  const range =
+    name === 'pnl' ? `${from} – ${to}` : name === 'balance-sheet' ? `As of ${to}` : `All posted entries through ${today()}`;
 
   return (
-    <section>
-      <div className="row">
-        <label>
-          From <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
-        </label>
-        <label>
-          To <input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
-        </label>
+    <>
+      <div className="toolbar no-print">
+        <a href="#/reports">← Back to report list</a>
+        {name !== 'trial-balance' && (
+          <label>
+            Report period{' '}
+            <select value={preset} onChange={(e) => setPreset(e.target.value as Period)}>
+              {Object.entries(periods).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {preset === 'custom' && name !== 'trial-balance' && (
+          <>
+            {name === 'pnl' && (
+              <input type="date" aria-label="From" value={custom.from} onChange={(e) => setCustom({ ...custom, from: e.target.value })} />
+            )}
+            <input type="date" aria-label="To" value={custom.to} onChange={(e) => setCustom({ ...custom, to: e.target.value })} />
+          </>
+        )}
+        <span className="spacer" />
+        <button onClick={() => print()}>Print</button>
       </div>
       {error && <p role="alert">{error}</p>}
 
-      <h2>
-        Profit &amp; loss, {from} to {to}
-      </h2>
-      <table>
-        <tbody>{rows(pnl?.rows)}</tbody>
-        <tfoot>
-          <tr>
-            <th colSpan={3}>Net income</th>
-            <td className="num">{pnl && fmt(pnl.netIncome)}</td>
-          </tr>
-        </tfoot>
-      </table>
+      <section className="card report">
+        <header className="report-head">
+          <div>{company}</div>
+          <h2>{title}</h2>
+          <div className="muted">{range}</div>
+        </header>
+        {name === 'pnl' && pnl && (
+          <table>
+            <tbody>
+              <Section title="Income" rows={pnl.rows} types={['income']} />
+              <Section title="Expenses" rows={pnl.rows} types={['expense']} />
+            </tbody>
+            <tfoot>
+              <Total label="Net income" amount={pnl.netIncome} />
+            </tfoot>
+          </table>
+        )}
+        {name === 'balance-sheet' && bs && (
+          <table>
+            <tbody>
+              <Section title="Assets" rows={bs.rows} types={['asset']} />
+              <Section title="Liabilities" rows={bs.rows} types={['liability']} />
+              <Section title="Equity" rows={bs.rows} types={['equity']} />
+            </tbody>
+            <tfoot>
+              <Total label="Total liabilities and equity" amount={bs.liabilitiesAndEquity} />
+            </tfoot>
+          </table>
+        )}
+        {name === 'trial-balance' && tb && (
+          <table>
+            <thead>
+              <tr>
+                <th />
+                <th className="num">Debit</th>
+                <th className="num">Credit</th>
+              </tr>
+            </thead>
+            <tbody>
+              {tb.map((r) => (
+                <tr key={r.account_id}>
+                  <td>
+                    {r.code} {r.name}
+                  </td>
+                  <td className="num">{fmt(r.debit)}</td>
+                  <td className="num">{fmt(r.credit)}</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr>
+                <th>Total</th>
+                <td className="num">{fmt(sum(tb.map((r) => r.debit)))}</td>
+                <td className="num">{fmt(sum(tb.map((r) => r.credit)))}</td>
+              </tr>
+            </tfoot>
+          </table>
+        )}
+      </section>
+    </>
+  );
+}
 
-      <h2>Balance sheet as of {to}</h2>
-      <table>
-        <tbody>{rows(bs?.rows)}</tbody>
-        <tfoot>
-          <tr>
-            <th colSpan={3}>Total assets</th>
-            <td className="num">{bs && fmt(bs.assets)}</td>
-          </tr>
-          <tr>
-            <th colSpan={3}>Total liabilities &amp; equity</th>
-            <td className="num">{bs && fmt(bs.liabilitiesAndEquity)}</td>
-          </tr>
-        </tfoot>
-      </table>
+/** A report section: heading, indented account rows, and an exact subtotal. */
+function Section({ title, rows, types }: { title: string; rows: ReportRow[]; types: AccountType[] }) {
+  const mine = rows.filter((r) => types.includes(r.type));
+  return (
+    <>
+      <tr className="section-head">
+        <th colSpan={2}>{title}</th>
+      </tr>
+      {mine.map((r) => (
+        <tr key={r.account_id ?? r.name}>
+          <td className="indent">
+            {r.code} {r.name}
+          </td>
+          <td className="num">{fmt(r.amount)}</td>
+        </tr>
+      ))}
+      <Total label={`Total ${title.toLowerCase()}`} amount={sum(mine.map((r) => r.amount))} sub />
+    </>
+  );
+}
 
-      <h2>Trial balance (all posted entries)</h2>
-      <table>
-        <thead>
-          <tr>
-            <th>Code</th>
-            <th>Name</th>
-            <th className="num">Debit</th>
-            <th className="num">Credit</th>
-          </tr>
-        </thead>
-        <tbody>
-          {tb.map((r) => (
-            <tr key={r.account_id}>
-              <td>{r.code}</td>
-              <td>{r.name}</td>
-              <td className="num">{fmt(r.debit)}</td>
-              <td className="num">{fmt(r.credit)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </section>
+function Total({ label, amount, sub }: { label: string; amount: string; sub?: boolean }): ReactNode {
+  return (
+    <tr className={sub ? 'subtotal' : 'grand-total'}>
+      <th>{label}</th>
+      <td className="num">{fmt(amount)}</td>
+    </tr>
   );
 }

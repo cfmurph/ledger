@@ -121,6 +121,21 @@ describe('ledger', () => {
     ]);
     expect(res.body[1].lines.map((l: { amount: string }) => l.amount)).toEqual(['12.3400', '-12.3400']);
     expect((await call((await newTenant()).tenant, 'GET', '/entries')).body).toEqual([]);
+
+    const described = await call(tenant, 'POST', '/entries', {
+      date: '2026-03-06',
+      lines: [
+        { accountId: acct.rent, amount: '7', description: 'March rent' },
+        { accountId: acct.cash, amount: '-7' },
+      ],
+    });
+    expect(described.body.lines.map((l: { description: string | null }) => l.description)).toEqual(['March rent', null]);
+  });
+
+  it("returns only the caller's company", async () => {
+    const { tenant } = await newTenant();
+    expect((await call(tenant, 'GET', '/company')).body).toEqual({ id: tenant, name: 'test' });
+    expect((await call('999999999', 'GET', '/company')).status).toBe(404);
   });
 
   it('produces the expected P&L, balance sheet and trial balance', async () => {

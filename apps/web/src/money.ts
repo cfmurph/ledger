@@ -23,6 +23,15 @@ export function lineAmount(debit: string, credit: string): string | null {
   return fromUnits(d - c);
 }
 
-const display =new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+/** Exact sum of API amount strings. */
+export const sum = (amounts: string[]) => fromUnits(amounts.reduce((s, a) => s + (toUnits(a) ?? 0n), 0n));
+
+/** Trial-balance debit/credit → balance in the account's natural sign (assets and expenses are debit-normal). */
+export function naturalBalance(type: string, debit: string, credit: string): string {
+  const net = (toUnits(debit) ?? 0n) - (toUnits(credit) ?? 0n);
+  return fromUnits(type === 'asset' || type === 'expense' ? net : -net);
+}
+
+const display = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 /** Formats an API amount string for display. Intl formats decimal strings exactly, without a float round-trip. */
 export const fmt = (s: string) => display.format(s as `${number}`);
