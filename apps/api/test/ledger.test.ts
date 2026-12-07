@@ -108,6 +108,19 @@ describe('ledger', () => {
     expect((await call('x', 'GET', '/accounts')).status).toBe(400);
   });
 
+  it('lists entries newest first with their lines', async () => {
+    const { tenant, acct } = await newTenant();
+    const older = await entry(tenant, '2026-03-01', [[acct.cash, '12.34'], [acct.revenue, '-12.34']]);
+    const newer = await entry(tenant, '2026-03-05', [[acct.rent, '5'], [acct.cash, '-5']], false);
+    const res = await call(tenant, 'GET', '/entries');
+    expect(res.body.map((e: { id: string; status: string }) => [e.id, e.status])).toEqual([
+      [newer.id, 'draft'],
+      [older.id, 'posted'],
+    ]);
+    expect(res.body[1].lines.map((l: { amount: string }) => l.amount)).toEqual(['12.3400', '-12.3400']);
+    expect((await call((await newTenant()).tenant, 'GET', '/entries')).body).toEqual([]);
+  });
+
   it('produces the expected P&L, balance sheet and trial balance', async () => {
     const { tenant, acct } = await newTenant();
     await entry(tenant, '2026-01-05', [[acct.cash, '1000'], [acct.equity, '-1000']]); // owner invests

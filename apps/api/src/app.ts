@@ -39,6 +39,8 @@ export function buildApp(opts: { logger?: boolean } = {}) {
     return reply.send(err);
   });
 
+  app.get('/', () => ({ status: 'ok', note: 'API only; send an x-tenant-id header to the routes in the README' }));
+
   app.get('/accounts', (req) =>
     run(req, (trx) => trx.selectFrom('accounts').selectAll().orderBy('code').execute()),
   );
@@ -54,6 +56,28 @@ export function buildApp(opts: { logger?: boolean } = {}) {
     );
     return reply.code(201).send(row);
   });
+
+  // shortcut: newest 100 entries only; add paging when a company outgrows it.
+  app.get('/entries', (req) =>
+    run(req, async (trx) => {
+      const entries = await trx
+        .selectFrom('journal_entries')
+        .selectAll()
+        .orderBy('date', 'desc')
+        .orderBy('id', 'desc')
+        .limit(100)
+        .execute();
+      if (!entries.length) return [];
+      // A second query, not json_agg: JSON would turn numeric amounts into floats.
+      const lines = await trx
+        .selectFrom('journal_lines')
+        .selectAll()
+        .where('entry_id', 'in', entries.map((e) => e.id))
+        .orderBy('id')
+        .execute();
+      return entries.map((e) => ({ ...e, lines: lines.filter((l) => l.entry_id === e.id) }));
+    }),
+  );
 
   app.post('/entries', async (req, reply) => {
     const b = EntryBody.parse(req.body);

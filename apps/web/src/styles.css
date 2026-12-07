@@ -1,0 +1,61 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color-scheme: light dark;
+}
+body {
+  margin: 0 auto;
+  max-width: 960px;
+  padding: 1rem;
+}
+header {
+  display: flex;
+  gap: 1.5rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+header h1 {
+  margin: 0;
+  font-size: 1.4rem;
+}
+nav {
+  display: flex;
+  gap: 0.25rem;
+  flex: 1;
+}
+nav [aria-current='page'] {
+  font-weight: bold;
+  text-decoration: underline;
+}
+.row {
+  display: flex;
+  gap: 1rem;
+  align-items: end;
+  flex-wrap: wrap;
+  margin: 0.75rem 0;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 0.5rem 0;
+}
+th,
+td {
+  text-align: left;
+  padding: 0.3rem 0.5rem;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+  vertical-align: top;
+}
+.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+td input.num {
+  width: 8rem;
+}
+tfoot td,
+tfoot th {
+  font-weight: bold;
+}
+[role='alert'] {
+  color: #c62828;
+}
