@@ -1,0 +1,15 @@
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: ledger
+      POSTGRES_PASSWORD: ledger  # local dev only
+      POSTGRES_DB: ledger
+    ports: ["5435:5432"]  # 5434 is used by ai-infra
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "ledger"]
+      interval: 2s
+      retries: 15
+volumes:
+  pgdata:

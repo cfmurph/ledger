@@ -1,0 +1,16 @@
+{
+  "name": "ledger",
+  "private": true,
+  "packageManager": "pnpm@12.26.0",
+  "scripts": {
+    "db:up": "docker compose up -d --wait db",
+    "db:migrate": "dbmate --url \"${DATABASE_URL:-postgres://ledger:ledger@localhost:5435/ledger?sslmode=disable}\" --no-dump-schema up",
+    "db:types": "\"$npm_execpath\" --filter api db:types",
+    "dev": "\"$npm_execpath\" --filter api dev",
+    "test": "\"$npm_execpath\" db:migrate && \"$npm_execpath\" --filter api test",
+    "typecheck": "\"$npm_execpath\" --filter api typecheck"
+  },
+  "devDependencies": {
+    "dbmate": "^2.38.2"
+  }
+}

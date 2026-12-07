@@ -1,0 +1,142 @@
+import Fastify, { type FastifyRequest } from 'fastify';
+import { sql, type Transaction } from 'kysely';
+import { z, ZodError } from 'zod';
+import { withTenant } from './db.js';
+import type { DB } from './db-types.js';
+
+const id = z.string().regex(/^\d+$/); // bigint ids stay strings end to end
+const money = z.string().regex(/^-?\d{1,15}(\.\d{1,4})?$/); // numeric(19,4) as a string, never a JS float
+const date = z.iso.date();
+
+const AccountBody = z.object({
+  code: z.string().min(1),
+  name: z.string().min(1),
+  type: z.enum(['asset', 'liability', 'equity', 'income', 'expense']),
+  parentId: id.optional(),
+});
+const EntryBody = z.object({
+  date,
+  memo: z.string().optional(),
+  lines: z.array(z.object({ accountId: id, amount: money })).min(1),
+});
+const IdParams = z.object({ id });
+
+// Postgres error code → HTTP status. Ledger rules raise check_violation (23514).
+const pgStatus: Record<string, number> = { P0002: 404, '23505': 409, '42501': 403 };
+
+export function buildApp(opts: { logger?: boolean } = {}) {
+  const app = Fastify(opts);
+
+  // shortcut: tenant comes from a header with no auth; replace with real sessions in phase 2.
+  const run = <T>(req: FastifyRequest, fn: (trx: Transaction<DB>) => Promise<T>) =>
+    withTenant(id.parse(req.headers['x-tenant-id']), 'api', fn);
+
+  app.setErrorHandler((err, _req, reply) => {
+    if (err instanceof ZodError) return reply.code(400).send({ error: 'invalid request', issues: err.issues });
+    const { code = '', message } = err as { code?: string; message: string };
+    const status = pgStatus[code] ?? (/^(23|22)/.test(code) ? 400 : undefined);
+    if (status) return reply.code(status).send({ error: message });
+    return reply.send(err);
+  });
+
+  app.get('/accounts', (req) =>
+    run(req, (trx) => trx.selectFrom('accounts').selectAll().orderBy('code').execute()),
+  );
+
+  app.post('/accounts', async (req, reply) => {
+    const b = AccountBody.parse(req.body);
+    const row = await run(req, (trx) =>
+      trx
+        .insertInto('accounts')
+        .values({ code: b.code, name: b.name, type: b.type, parent_id: b.parentId ?? null })
+        .returningAll()
+        .executeTakeFirstOrThrow(),
+    );
+    return reply.code(201).send(row);
+  });
+
+  app.post('/entries', async (req, reply) => {
+    const b = EntryBody.parse(req.body);
+    const entry = await run(req, async (trx) => {
+      const e = await trx
+        .insertInto('journal_entries')
+        .values({ date: b.date, memo: b.memo ?? null })
+        .returningAll()
+        .executeTakeFirstOrThrow();
+      const lines = await trx
+        .insertInto('journal_lines')
+        .values(b.lines.map((l) => ({ entry_id: e.id, account_id: l.accountId, amount: l.amount })))
+        .returningAll()
+        .execute();
+      return { ...e, lines };
+    });
+    return reply.code(201).send(entry);
+  });
+
+  app.post('/entries/:id/post', async (req, reply) => {
+    const { id: entryId } = IdParams.parse(req.params);
+    const row = await run(req, (trx) =>
+      trx
+        .updateTable('journal_entries')
+        .set({ status: 'posted' })
+        .where('id', '=', entryId)
+        .returningAll()
+        .executeTakeFirst(),
+    );
+    return row ?? reply.code(404).send({ error: `entry ${entryId} not found` });
+  });
+
+  app.post('/entries/:id/reverse', async (req, reply) => {
+    const { id: entryId } = IdParams.parse(req.params);
+    const b = z.object({ date: date.optional() }).parse(req.body ?? {});
+    const { rows } = await run(req, (trx) =>
+      sql<{ id: string }>`select reverse_entry(${entryId}, coalesce(${b.date ?? null}::date, current_date)) as id`.execute(trx),
+    );
+    return reply.code(201).send(rows[0]);
+  });
+
+  app.put('/period-lock', (req) => {
+    const b = z.object({ lockedThrough: date }).parse(req.body);
+    return run(req, (trx) =>
+      trx
+        .insertInto('period_locks')
+        .values({ locked_through: b.lockedThrough })
+        .onConflict((oc) => oc.column('tenant_id').doUpdateSet({ locked_through: b.lockedThrough }))
+        .returningAll()
+        .executeTakeFirstOrThrow(),
+    );
+  });
+
+  app.get('/reports/trial-balance', (req) =>
+    run(req, (trx) => trx.selectFrom('trial_balance').selectAll().execute()),
+  );
+
+  app.get('/reports/pnl', (req) => {
+    const q = z.object({ from: date, to: date }).parse(req.query);
+    return run(req, async (trx) => {
+      const rows = (await sql`select * from profit_and_loss(${q.from}, ${q.to})`.execute(trx)).rows;
+      const [totals] = (
+        await sql<{ net_income: string }>`
+          select coalesce(sum(case when type = 'income' then amount else -amount end), 0.0000) as net_income
+          from profit_and_loss(${q.from}, ${q.to})`.execute(trx)
+      ).rows;
+      return { rows, netIncome: totals.net_income };
+    });
+  });
+
+  app.get('/reports/balance-sheet', (req) => {
+    const q = z.object({ asOf: date }).parse(req.query);
+    return run(req, async (trx) => {
+      const rows = (await sql`select * from balance_sheet(${q.asOf})`.execute(trx)).rows;
+      const [totals] = (
+        await sql<{ assets: string; liabilities_and_equity: string }>`
+          select coalesce(sum(amount) filter (where type = 'asset'), 0.0000) as assets,
+                 coalesce(sum(amount) filter (where type <> 'asset'), 0.0000) as liabilities_and_equity
+          from balance_sheet(${q.asOf})`.execute(trx)
+      ).rows;
+      return { rows, assets: totals.assets, liabilitiesAndEquity: totals.liabilities_and_equity };
+    });
+  });
+
+  return app;
+}
