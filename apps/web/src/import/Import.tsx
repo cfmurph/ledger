@@ -5,12 +5,19 @@ import { fmt, sum } from '../money';
 import { Empty, PageHeader, toast } from '../ui';
 import {
   accountFor,
+  bankEntries,
   buildAccounts,
   buildOpening,
   finalize,
   matchAccount,
   OPENING_EQUITY,
+  payeeKey,
+  tableTxns,
+  UNCATEGORIZED_EXPENSE,
+  UNCATEGORIZED_INCOME,
+  uncategorized,
   unknownRefs,
+  type BankTxn,
   type DraftEntry,
   type Issue,
   type NewAccount,
@@ -18,9 +25,9 @@ import {
 } from './build';
 import { accountType, autoMap, fields, kinds, mappingProblems, suggestKind, type Kind, type Mapping } from './mapping';
 import { dateFormats, detectDateFormats, detectDecimalComma, type DateFormat } from './normalize';
-import { readFile, type Parsed } from './readers';
+import { readFile, type Parsed, type Table } from './readers';
 
-const ACCEPT = '.csv,.tsv,.txt,.xlsx,.xlsm,.xls,.ods';
+const ACCEPT = '.csv,.tsv,.txt,.xlsx,.xlsm,.xls,.ods,.ofx,.qfx,.qbo';
 const types: AccountType[] = ['asset', 'liability', 'equity', 'income', 'expense'];
 
 export function Import({ tenant }: { tenant: string }) {
@@ -54,7 +61,7 @@ export function Import({ tenant }: { tenant: string }) {
       >
         <input type="file" multiple accept={ACCEPT} onChange={(e) => (add(e.target.files), (e.target.value = ''))} />
         <strong>Drop files here, or click to choose</strong>
-        <span className="muted">CSV, TSV and other delimited text, Excel (.xlsx, .xls), Sage 50 exports. Several files at once is fine.</span>
+        <span className="muted">CSV, TSV and other delimited text, Excel (.xlsx, .xls), bank files (.ofx, .qfx, .qbo). Several files at once is fine.</span>
       </label>
 
       {queue.length > 0 && (
@@ -74,6 +81,11 @@ export function Import({ tenant }: { tenant: string }) {
 }
 
 const mapKey = (kind: Kind, headers: string[]) => `importMap:${kind}:${headers.join('|')}`;
+const AUTO_ACCOUNTS = [OPENING_EQUITY, UNCATEGORIZED_INCOME, UNCATEGORIZED_EXPENSE];
+
+/** Remembered choices: payee group → category, and OFX account number → ledger account. Per browser. */
+const remembered = (key: string): Record<string, string> => JSON.parse(localStorage.getItem(key) ?? '{}');
+const remember = (key: string, patch: Record<string, string>) => localStorage.setItem(key, JSON.stringify({ ...remembered(key), ...patch }));
 
 function FileImport({ file, tenant, onDone }: { file: File; tenant: string; onDone: (summary: string) => void }) {
   const [parsed, setParsed] = useState<Parsed>();
@@ -81,7 +93,10 @@ function FileImport({ file, tenant, onDone }: { file: File; tenant: string; onDo
   const [kind, setKind] = useState<Kind>('bank');
   const [map, setMap] = useState<Mapping>({});
   const [opts, setOpts] = useState<Options>({ dateFormat: 'ymd', decimalComma: false, date: today() });
+  const [flipSigns, setFlipSigns] = useState(false);
   const [dateChoices, setDateChoices] = useState<DateFormat[]>([]);
+  const [statementAccount, setStatementAccount] = useState('');
+  const [categories, setCategories] = useState<Record<string, string>>(() => remembered(`payeeRules:${tenant}`));
   const [step, setStep] = useState<'map' | 'review'>('map');
   const [resolutions, setResolutions] = useState<Record<string, string>>({}); // ref → 'id:…' | 'new:<type>'
   const [busy, setBusy] = useState('');
@@ -89,14 +104,18 @@ function FileImport({ file, tenant, onDone }: { file: File; tenant: string; onDo
 
   useEffect(() => {
     readFile(file).then(
-      (p) => (setParsed(p), choose(p, suggestKind(p.headers))),
+      (p) => {
+        setParsed(p);
+        if (p.kind === 'table') choose(p, suggestKind(p.headers));
+        else setStatementAccount(remembered(`ofxAccounts:${tenant}`)[p.accountId] ?? '');
+      },
       (e: Error) => setError(`Couldn’t read ${file.name}: ${e.message}`),
     );
     api<Account[]>(tenant, '/accounts').then(setAccounts, (e: Error) => setError(e.message));
   }, []);
 
   /** Picks a kind, restores a saved column mapping for this exact header layout, and detects formats. */
-  function choose(p: Parsed, k: Kind, m?: Mapping) {
+  function choose(p: Table, k: Kind, m?: Mapping) {
     const saved = localStorage.getItem(mapKey(k, p.headers));
     const next = m ?? (saved ? (JSON.parse(saved) as Mapping) : autoMap(p.headers, k));
     setKind(k);
@@ -111,25 +130,46 @@ function FileImport({ file, tenant, onDone }: { file: File; tenant: string; onDo
     }));
   }
 
-  const problems = parsed ? mappingProblems(kind, map) : [];
+  const table = parsed?.kind === 'table' ? parsed : undefined;
+  const ofx = parsed?.kind === 'ofx' ? parsed : undefined;
+  const isBank = kind === 'bank' || !!ofx;
+  const problems = [
+    ...(table ? mappingProblems(kind, map) : []),
+    ...(isBank && !statementAccount ? ['Choose which account this statement is for.'] : []),
+  ];
+
+  // Bank statements: rows → transactions → one entry each, categorized per payee group.
+  const bank = useMemo(() => {
+    if (!isBank || problems.length) return undefined;
+    if (ofx) {
+      const txns: BankTxn[] = ofx.transactions.map((t, i) => ({ row: i + 1, date: t.date, amount: t.amount, payee: t.payee, key: `fitid:${t.fitid}` }));
+      return { txns, issues: ofx.issues.map((message, i) => ({ row: i + 1, message })), prefix: `ofx:${ofx.accountId}` };
+    }
+    return { ...tableTxns(table!, map, { ...opts, flipSigns }), prefix: `csv:${statementAccount}` };
+  }, [parsed, kind, map, opts, flipSigns, statementAccount, problems.length]);
 
   const built = useMemo(() => {
     if (!parsed || problems.length) return undefined;
-    if (kind === 'accounts') return { kind, ...buildAccounts(parsed, map) } as const;
-    const b = buildOpening(parsed, map, opts);
-    return { kind, ...b } as const;
-  }, [parsed, kind, map, opts, problems.length]);
+    if (bank) {
+      const entries = bankEntries(bank.txns, `id:${statementAccount}`, bank.prefix, (t) => categories[payeeKey(t.payee)] ?? uncategorized(t));
+      return { kind: 'bank', entries, issues: bank.issues } as const;
+    }
+    if (kind === 'accounts') return { kind, ...buildAccounts(table!, map) } as const;
+    return { kind: 'opening', ...buildOpening(table!, map, opts) } as const;
+  }, [parsed, bank, kind, map, opts, categories, problems.length]);
 
   const entries: DraftEntry[] = built && built.kind !== 'accounts' ? built.entries : [];
-  const unknown = unknownRefs(entries, accounts);
+  const isAuto = (ref: string) => AUTO_ACCOUNTS.some((a) => a.name === ref);
+  const unknown = unknownRefs(entries, accounts).filter((r) => !isAuto(r));
+  const referenced = new Set(entries.flatMap((e) => [...e.lines.map((l) => l.ref), e.offsetRef]));
 
-  // Accounts this import must create: unknown references marked "create", plus a balancing equity account.
+  // Accounts this import must create: unknown references marked "create", plus built-in helper accounts it uses.
   const toCreate: (NewAccount & { ref?: string })[] = [
     ...unknown.flatMap((ref, i) => {
       const r = resolutions[ref] ?? `new:${accountType(ref) ?? 'expense'}`;
       return r.startsWith('new:') ? [{ ...accountFor(ref, r.slice(4) as AccountType, i + 1), ref }] : [];
     }),
-    ...(kind === 'opening' && !matchAccount(OPENING_EQUITY.name, accounts) ? [OPENING_EQUITY] : []),
+    ...AUTO_ACCOUNTS.filter((a) => referenced.has(a.name) && !matchAccount(a.name, accounts)),
   ];
 
   const resolver = (list: Account[]) => (ref: string) => {
@@ -141,6 +181,16 @@ function FileImport({ file, tenant, onDone }: { file: File; tenant: string; onDo
   // Preview against the accounts as they will be once the new ones exist.
   const preview = finalize(entries, resolver([...accounts, ...toCreate.map((c, i) => ({ ...c, id: `new-${i}` }))]));
   const issues: Issue[] = [...(built?.issues ?? []), ...preview.issues];
+
+  // Payee groups for categorizing a statement in one pass.
+  const groups = bank
+    ? [...Map.groupBy(bank.txns, (t) => payeeKey(t.payee))].map(([key, txns]) => ({
+        key,
+        txns,
+        total: sum(txns.map((t) => t.amount)),
+        samples: [...new Set(txns.map((t) => t.payee))].slice(0, 3),
+      }))
+    : [];
 
   async function run() {
     setError('');
@@ -163,7 +213,7 @@ function FileImport({ file, tenant, onDone }: { file: File; tenant: string; onDo
       const fresh = await api<Account[]>(tenant, '/accounts');
       const final = finalize(entries, resolver(fresh));
       if (final.issues.length) throw new Error(final.issues[0].message);
-      const source = parsed?.format.startsWith('Excel') ? 'xlsx' : 'csv';
+      const source = ofx ? 'ofx' : parsed?.format.startsWith('Excel') ? 'xlsx' : 'csv';
       let created = 0;
       let skipped = 0;
       for (let i = 0; i < final.entries.length; i += 500) {
@@ -180,15 +230,21 @@ function FileImport({ file, tenant, onDone }: { file: File; tenant: string; onDo
   }
 
   function done(summary: string) {
-    if (parsed) localStorage.setItem(mapKey(kind, parsed.headers), JSON.stringify(map));
+    if (table) localStorage.setItem(mapKey(kind, table.headers), JSON.stringify(map));
+    if (ofx) remember(`ofxAccounts:${tenant}`, { [ofx.accountId]: statementAccount });
+    if (bank) remember(`payeeRules:${tenant}`, Object.fromEntries(groups.filter((g) => categories[g.key]).map((g) => [g.key, categories[g.key]])));
     toast(`${file.name}: ${summary}.`);
     onDone(summary);
   }
 
   if (!parsed) return error ? <p role="alert">{error}</p> : <p className="muted">Reading {file.name}…</p>;
-  if (!parsed.rows.length) return <Empty title={`${file.name} has no rows to import`}><button className="button" onClick={() => onDone('Empty file')}>Skip</button></Empty>;
+  const rowCount = table ? table.rows.length : ofx!.transactions.length;
+  if (!rowCount) return <Empty title={`${file.name} has no rows to import`}><button className="button" onClick={() => onDone('Empty file')}>Skip</button></Empty>;
 
-  const sample = (i?: number) => (i === undefined ? '' : parsed.rows.find((r) => r[i])?.[i] ?? '');
+  const sample = (i?: number) => (i === undefined ? '' : table!.rows.find((r) => r[i])?.[i] ?? '');
+  const statementAccounts = accounts.filter((a) => a.type === 'asset' || a.type === 'liability');
+  // Category choices: every account except the statement account itself.
+  const categoryOptions = accounts.filter((a) => a.id !== statementAccount);
 
   return (
     <section className="card import-card">
@@ -196,11 +252,12 @@ function FileImport({ file, tenant, onDone }: { file: File; tenant: string; onDo
         <div>
           <h2>{file.name}</h2>
           <span className="muted">
-            {parsed.format} · {parsed.rows.length} rows
+            {parsed.format} · {rowCount} {ofx ? 'transactions' : 'rows'}
+            {ofx?.accountId && ` · account …${ofx.accountId.slice(-4)}`}
           </span>
         </div>
         <div className="steps" aria-label="Progress">
-          <span aria-current={step === 'map' ? 'step' : undefined}>1 Map columns</span>
+          <span aria-current={step === 'map' ? 'step' : undefined}>1 {ofx ? 'Choose account' : 'Map columns'}</span>
           <span aria-current={step === 'review' ? 'step' : undefined}>2 Review &amp; import</span>
         </div>
       </div>
@@ -208,23 +265,38 @@ function FileImport({ file, tenant, onDone }: { file: File; tenant: string; onDo
       {step === 'map' && (
         <>
           <div className="form-grid">
-            <label className="field">
-              What’s in this file?
-              <select value={kind} onChange={(e) => choose(parsed, e.target.value as Kind)}>
-                {(Object.keys(kinds) as Kind[]).filter((k) => k === 'accounts' || k === 'opening').map((k) => (
-                  <option key={k} value={k}>
-                    {kinds[k]}
-                  </option>
-                ))}
-              </select>
-            </label>
+            {table && (
+              <label className="field">
+                What’s in this file?
+                <select value={kind} onChange={(e) => choose(table, e.target.value as Kind)}>
+                  {(Object.keys(kinds) as Kind[]).filter((k) => k !== 'journal').map((k) => (
+                    <option key={k} value={k}>
+                      {kinds[k]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {isBank && (
+              <label className="field">
+                Statement for account
+                <select value={statementAccount} onChange={(e) => setStatementAccount(e.target.value)}>
+                  <option value="">Select an account</option>
+                  {statementAccounts.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.code} · {a.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             {kind === 'opening' && (
               <label className="field">
                 Balances as of
                 <input type="date" value={opts.date} onChange={(e) => setOpts({ ...opts, date: e.target.value })} />
               </label>
             )}
-            {fields[kind].some((f) => f.key === 'date') && (
+            {table && fields[kind].some((f) => f.key === 'date') && (
               <label className="field">
                 Date format {dateChoices.length > 1 && <span className="warn-text">(ambiguous, please check)</span>}
                 <select value={opts.dateFormat} onChange={(e) => setOpts({ ...opts, dateFormat: e.target.value as DateFormat })}>
@@ -236,14 +308,21 @@ function FileImport({ file, tenant, onDone }: { file: File; tenant: string; onDo
                 </select>
               </label>
             )}
-            {kind !== 'accounts' && (
+            {table && kind !== 'accounts' && (
               <label className="check">
                 <input type="checkbox" checked={opts.decimalComma} onChange={(e) => setOpts({ ...opts, decimalComma: e.target.checked })} />
                 Amounts use a decimal comma (1.234,56)
               </label>
             )}
+            {table && kind === 'bank' && (
+              <label className="check">
+                <input type="checkbox" checked={flipSigns} onChange={(e) => setFlipSigns(e.target.checked)} />
+                Flip signs (charges are shown as positive)
+              </label>
+            )}
           </div>
 
+          {table && (
           <table className="map-table">
             <thead>
               <tr>
@@ -263,10 +342,10 @@ function FileImport({ file, tenant, onDone }: { file: File; tenant: string; onDo
                     <select
                       aria-label={`Column for ${f.label}`}
                       value={map[f.key] ?? ''}
-                      onChange={(e) => choose(parsed, kind, { ...map, [f.key]: e.target.value === '' ? undefined : Number(e.target.value) })}
+                      onChange={(e) => choose(table, kind, { ...map, [f.key]: e.target.value === '' ? undefined : Number(e.target.value) })}
                     >
                       <option value="">— Not in file —</option>
-                      {parsed.headers.map((h, i) => (
+                      {table.headers.map((h, i) => (
                         <option key={i} value={i}>
                           {h}
                         </option>
@@ -278,6 +357,7 @@ function FileImport({ file, tenant, onDone }: { file: File; tenant: string; onDo
               ))}
             </tbody>
           </table>
+          )}
           {problems.map((p) => (
             <p key={p} className="warn-text">
               {p}
@@ -332,6 +412,40 @@ function FileImport({ file, tenant, onDone }: { file: File; tenant: string; onDo
                               </option>
                             ))}
                           </optgroup>
+                        </select>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {groups.length > 0 && (
+            <div className="payees">
+              <h3>Categorize by payee</h3>
+              <p className="muted">One choice covers every transaction in the group and is remembered for next time. Uncategorized ones go to {UNCATEGORIZED_INCOME.name} or {UNCATEGORIZED_EXPENSE.name}.</p>
+              <table className="map-table">
+                <tbody>
+                  {groups.map((g) => (
+                    <tr key={g.key}>
+                      <td>
+                        {g.samples.join(', ')}
+                        <span className="muted"> · {g.txns.length}</span>
+                      </td>
+                      <td className="num">{fmt(g.total)}</td>
+                      <td>
+                        <select
+                          aria-label={`Category for ${g.samples[0]}`}
+                          value={categories[g.key] ?? ''}
+                          onChange={(e) => setCategories({ ...categories, [g.key]: e.target.value })}
+                        >
+                          <option value="">Uncategorized</option>
+                          {categoryOptions.map((a) => (
+                            <option key={a.id} value={`id:${a.id}`}>
+                              {a.code} · {a.name}
+                            </option>
+                          ))}
                         </select>
                       </td>
                     </tr>

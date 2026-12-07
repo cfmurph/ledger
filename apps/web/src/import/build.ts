@@ -63,6 +63,90 @@ export function buildOpening(t: Table, m: Mapping, o: Options) {
 }
 
 // A leading account number has at least one digit: "6100 Travel" → 6100, but "Meals & Entertainment" has none.
+export const UNCATEGORIZED_INCOME: NewAccount = { code: '4999', name: 'Uncategorized Income', type: 'income' };
+export const UNCATEGORIZED_EXPENSE: NewAccount = { code: '6999', name: 'Uncategorized Expense', type: 'expense' };
+
+/** One statement line: + money in, − money out, from the statement account's point of view. */
+export type BankTxn = { row: number; date: string; amount: string; payee: string; key?: string };
+
+/** Statement rows → transactions. flipSigns is for card exports that list charges as positive numbers. */
+export function tableTxns(t: Table, m: Mapping, o: Options & { flipSigns: boolean }) {
+  const txns: BankTxn[] = [];
+  const issues: Issue[] = [];
+  t.rows.forEach((r, i) => {
+    const row = i + 1;
+    const date = parseDate(cell(r, m, 'date'), o.dateFormat);
+    if (!date) return issues.push({ row, message: `Unreadable date “${cell(r, m, 'date')}”.` });
+    let units: bigint | null;
+    if (m.amount !== undefined) {
+      const a = parseAmount(cell(r, m, 'amount'), o.decimalComma);
+      units = a === null ? null : toUnits(a);
+    } else {
+      const [inRaw, outRaw] = [cell(r, m, 'moneyIn'), cell(r, m, 'moneyOut')];
+      const [inv, outv] = [inRaw ? parseAmount(inRaw, o.decimalComma) : '0', outRaw ? parseAmount(outRaw, o.decimalComma) : '0'];
+      // Banks print "money out" either as 50.00 or -50.00; both mean out.
+      units = inv === null || outv === null ? null : abs(toUnits(inv)!) - abs(toUnits(outv)!);
+    }
+    if (units === null) return issues.push({ row, message: 'Unreadable amount.' });
+    if (units === 0n) return issues.push({ row, message: 'Zero amount.' });
+    const ref = cell(r, m, 'reference');
+    txns.push({ row, date, amount: fromUnits(o.flipSigns ? -units : units), payee: cell(r, m, 'description'), key: ref ? `ref:${ref}` : undefined });
+  });
+  return { txns, issues };
+}
+
+const abs = (u: bigint) => (u < 0n ? -u : u);
+
+const PROCESSOR_PREFIXES = new Set(['sq', 'tst', 'pos', 'pp', 'paypal', 'debit', 'purchase', 'the', 'www']);
+/**
+ * Groups "STARBUCKS #1234 SEATTLE" and "STARBUCKS #0987" under "starbucks" so one category choice covers both.
+ * shortcut: first meaningful word only, so two merchants sharing a first word share a group; the review shows
+ * sample payees per group, and a per-transaction override is the upgrade if that bites.
+ */
+export const payeeKey = (payee: string) =>
+  payee
+    .toLowerCase()
+    .replace(/[^a-z ]+/g, ' ')
+    .split(/\s+/)
+    .find((w) => w.length > 1 && !PROCESSOR_PREFIXES.has(w)) ?? '(no description)';
+
+/** FNV-1a 64-bit: a short stable fingerprint for rows that have no transaction id. */
+function fingerprint(s: string) {
+  let h = 0xcbf29ce484222325n;
+  for (const c of new TextEncoder().encode(s)) h = ((h ^ BigInt(c)) * 0x100000001b3n) & 0xffffffffffffffffn;
+  return h.toString(16);
+}
+
+/**
+ * One entry per transaction: statement account ± amount, category ∓ amount.
+ * Rows without an id are keyed by date+amount+payee plus how many times that key has appeared,
+ * so two identical coffees on one day both import, and re-importing the file skips both.
+ */
+export function bankEntries(txns: BankTxn[], bankRef: string, idPrefix: string, categoryFor: (t: BankTxn) => string): DraftEntry[] {
+  const seen = new Map<string, number>();
+  return txns.map((t) => {
+    let key = t.key;
+    if (!key) {
+      const fp = fingerprint(`${t.date}|${t.amount}|${t.payee}`);
+      const n = (seen.get(fp) ?? 0) + 1;
+      seen.set(fp, n);
+      key = `${fp}:${n}`;
+    }
+    return {
+      row: t.row,
+      date: t.date,
+      memo: t.payee || undefined,
+      externalId: `${idPrefix}:${key}`,
+      lines: [
+        { ref: bankRef, amount: t.amount, description: t.payee || undefined },
+        { ref: categoryFor(t), amount: fromUnits(-toUnits(t.amount)!), description: t.payee || undefined },
+      ],
+    };
+  });
+}
+
+export const uncategorized = (t: BankTxn) => (t.amount.startsWith('-') ? UNCATEGORIZED_EXPENSE : UNCATEGORIZED_INCOME).name;
+
 const codeOf = (ref: string) => /^([A-Za-z0-9.-]*\d[A-Za-z0-9.-]*)(?:\s*[·:\-–]\s*|\s+)\S/.exec(ref.trim())?.[1];
 
 /** By number, then name, then a leading number ("1000 · Checking"), then the last part of "Parent:Child". */

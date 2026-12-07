@@ -1059,3 +1059,12 @@ p.warn-text {
 .cap {
   text-transform: capitalize;
 }
+.payees {
+  margin-bottom: 16px;
+}
+.payees h3 {
+  font-size: 14px;
+}
+.payees p {
+  margin: 4px 0 8px;
+}

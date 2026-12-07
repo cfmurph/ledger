@@ -1,15 +1,18 @@
 // Reads an uploaded file into rows of text. Parsing happens in the browser; the raw file never leaves it.
 import Papa from 'papaparse';
-import { read, utils } from 'xlsx';
+import { isOfx, parseOfx, type Ofx } from './ofx';
 
 export type Table = { kind: 'table'; format: string; headers: string[]; rows: string[][] };
-export type Parsed = Table;
+export type Parsed = Table | Ofx;
 
 const SHEET = /\.(xlsx|xlsm|xls|ods)$/i;
+const OFX = /\.(ofx|qfx|qbo)$/i;
 
 export async function readFile(file: File): Promise<Parsed> {
   if (SHEET.test(file.name)) return parseWorkbook(await file.arrayBuffer());
-  return parseText(decode(await file.arrayBuffer()));
+  const text = decode(await file.arrayBuffer());
+  if (OFX.test(file.name)) return parseOfx(text, file.name.split('.').pop()!.toUpperCase());
+  return parseText(text);
 }
 
 /** UTF-8 when valid, else Windows-1252 (what older Windows exports, e.g. Sage 50, often write). */
@@ -21,8 +24,9 @@ export function decode(buf: ArrayBuffer) {
   }
 }
 
+/** Text files are sniffed, so an OFX saved as .txt still reads as OFX. */
 export function parseText(text: string): Parsed {
-  return parseDelimited(text);
+  return isOfx(text) ? parseOfx(text) : parseDelimited(text);
 }
 
 /** CSV, TSV, semicolon- or pipe-separated; delimiter detected. */
@@ -32,7 +36,9 @@ export function parseDelimited(text: string): Table {
   return toTable(data, names[meta.delimiter] ?? 'Delimited text');
 }
 
-export function parseWorkbook(buf: ArrayBuffer): Table {
+/** SheetJS is ~400 KB, so it loads only when a spreadsheet is opened. */
+export async function parseWorkbook(buf: ArrayBuffer): Promise<Table> {
+  const { read, utils } = await import('xlsx');
   const wb = read(buf, { type: 'array' });
   // shortcut: first sheet with data only; add a sheet picker if multi-sheet workbooks show up.
   for (const name of wb.SheetNames) {

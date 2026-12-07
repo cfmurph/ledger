@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Account } from '../api';
-import { accountFor, buildAccounts, buildOpening, finalize, matchAccount, unknownRefs } from './build';
+import { accountFor, bankEntries, buildAccounts, buildOpening, finalize, matchAccount, payeeKey, tableTxns, uncategorized, unknownRefs } from './build';
 import type { Table } from './readers';
 
 const table = (headers: string[], rows: string[][]): Table => ({ kind: 'table', format: 'CSV', headers, rows });
@@ -63,4 +63,50 @@ it('rejects entries that do not balance or reference unknown accounts', () => {
     { row: 3, message: 'Debits and credits differ by 1.0000.' },
   ]);
   expect(finalize([draft([{ ref: '1000', amount: '5' }, { ref: 'Travel', amount: '-5' }])], resolve).issues[0].message).toMatch(/Unknown account “Travel”/);
+});
+
+describe('bank transactions', () => {
+  const bankOpts = { ...opts, dateFormat: 'mdy' as const, flipSigns: false };
+
+  it('reads money in/out columns whether "out" is written positive or negative', () => {
+    const t = table(['Date', 'Payee', 'Out', 'In'], [['12/01/2026', 'Landlord', '1,800.00', ''], ['12/02/2026', 'Bank fee', '-5.00', ''], ['12/03/2026', 'Client', '', '1250.5'], ['bad', 'x', '1', ''], ['12/04/2026', 'Nothing', '', '']]);
+    const { txns, issues } = tableTxns(t, { date: 0, description: 1, moneyOut: 2, moneyIn: 3 }, bankOpts);
+    expect(txns.map((x) => [x.date, x.payee, x.amount])).toEqual([
+      ['2026-12-01', 'Landlord', '-1800.0000'],
+      ['2026-12-02', 'Bank fee', '-5.0000'],
+      ['2026-12-03', 'Client', '1250.5000'],
+    ]);
+    expect(issues.map((i) => [i.row, i.message])).toEqual([[4, 'Unreadable date “bad”.'], [5, 'Zero amount.']]);
+  });
+
+  it('flips signs for card exports that show charges as positive', () => {
+    const t = table(['Date', 'Description', 'Amount'], [['12/01/2026', 'Software', '299.99'], ['12/05/2026', 'Payment', '-386.39']]);
+    const { txns } = tableTxns(t, { date: 0, description: 1, amount: 2 }, { ...bankOpts, flipSigns: true });
+    expect(txns.map((x) => x.amount)).toEqual(['-299.9900', '386.3900']);
+  });
+
+  it('keys identical rows by occurrence, stable across re-imports, and uses transaction ids when present', () => {
+    const coffee = { row: 1, date: '2026-12-01', amount: '-4.7500', payee: 'Starbucks' };
+    const txns = [coffee, { ...coffee, row: 2 }, { row: 3, date: '2026-12-02', amount: '10.0000', payee: 'Refund', key: 'ref:TX9' }];
+    const a = bankEntries(txns, 'id:1', 'csv:1', uncategorized);
+    const b = bankEntries(txns, 'id:1', 'csv:1', uncategorized);
+    expect(a.map((e) => e.externalId)).toEqual(b.map((e) => e.externalId));
+    expect(new Set(a.map((e) => e.externalId)).size).toBe(3);
+    expect(a[2].externalId).toBe('csv:1:ref:TX9');
+    expect(a[0].lines).toEqual([
+      { ref: 'id:1', amount: '-4.7500', description: 'Starbucks' },
+      { ref: 'Uncategorized Expense', amount: '4.7500', description: 'Starbucks' },
+    ]);
+    expect(a[2].lines[1].ref).toBe('Uncategorized Income');
+  });
+
+  it('groups payees by their first words', () => {
+    expect(payeeKey('STARBUCKS #1234 SEATTLE')).toBe('starbucks');
+    expect(payeeKey('STARBUCKS #0987')).toBe('starbucks');
+    expect(payeeKey('ACME CORP PAYROLL & FEES')).toBe('acme');
+    expect(payeeKey('Landlord Property Mgmt')).toBe('landlord');
+    expect(payeeKey('SQ *BLUE BOTTLE #12')).toBe('blue');
+    expect(payeeKey('TST* Bistro 22')).toBe('bistro');
+    expect(payeeKey('12345')).toBe('(no description)');
+  });
 });

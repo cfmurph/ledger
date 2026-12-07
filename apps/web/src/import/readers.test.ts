@@ -30,7 +30,7 @@ describe('parseDelimited', () => {
   });
 });
 
-it('reads the first sheet of an Excel workbook as text', () => {
+it('reads the first sheet of an Excel workbook as text', async () => {
   const ws = utils.aoa_to_sheet([
     ['Account ID', 'Account Description', 'Account Type'],
     ['1000', 'Checking', 'Cash'],
@@ -38,7 +38,7 @@ it('reads the first sheet of an Excel workbook as text', () => {
   ]);
   const wb = utils.book_new();
   utils.book_append_sheet(wb, ws, 'Accounts');
-  const t = parseWorkbook(write(wb, { type: 'array', bookType: 'xlsx' }));
+  const t = await parseWorkbook(write(wb, { type: 'array', bookType: 'xlsx' }));
   expect(t.format).toBe('Excel (Accounts)');
   expect(t.rows).toEqual([
     ['1000', 'Checking', 'Cash'],
