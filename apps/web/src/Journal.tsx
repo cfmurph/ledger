@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, type Account } from './api';
-import { fmt, fromUnits, toUnits } from './money';
+import { fmt, fromUnits, lineAmount, toUnits } from './money';
 
 type Line = { accountId: string; debit: string; credit: string };
 type Entry = {
@@ -43,12 +43,11 @@ export function Journal({ tenant }: { tenant: string }) {
     const payload = [];
     for (const l of lines) {
       if (!l.debit && !l.credit) continue;
-      const d = toUnits(l.debit || '0');
-      const c = toUnits(l.credit || '0');
-      if (!l.accountId || d === null || c === null || d < 0n || c < 0n || (d > 0n) === (c > 0n)) {
+      const amount = lineAmount(l.debit, l.credit);
+      if (!l.accountId || !amount) {
         return setError('Each line needs an account and either a debit or a credit (a positive amount, up to 4 decimals).');
       }
-      payload.push({ accountId: l.accountId, amount: fromUnits(d - c) });
+      payload.push({ accountId: l.accountId, amount });
     }
     try {
       const entry = await api<Entry>(tenant, '/entries', { date, memo: memo || undefined, lines: payload });
@@ -62,7 +61,7 @@ export function Journal({ tenant }: { tenant: string }) {
     load();
   }
 
-  const act = (path: string) => api(tenant, path, {}).then(() => setError(''), fail).then(load);
+  const act = (path: string, body = {}) => api(tenant, path, body).then(() => setError(''), fail).then(load);
   const name = Object.fromEntries(accounts.map((a) => [a.id, `${a.code} ${a.name}`]));
   const reversed = new Set(entries.map((e) => e.reverses_entry_id));
 
@@ -172,7 +171,7 @@ export function Journal({ tenant }: { tenant: string }) {
               <td>
                 {e.status === 'draft' && <button onClick={() => act(`/entries/${e.id}/post`)}>Post</button>}
                 {e.status === 'posted' && !reversed.has(e.id) && !e.reverses_entry_id && (
-                  <button onClick={() => act(`/entries/${e.id}/reverse`)}>Reverse</button>
+                  <button onClick={() => act(`/entries/${e.id}/reverse`, { date: today() })}>Reverse</button>
                 )}
               </td>
             </tr>

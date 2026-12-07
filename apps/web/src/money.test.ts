@@ -1,5 +1,13 @@
 import { expect, it } from 'vitest';
-import { fromUnits, toUnits } from './money';
+import { fromUnits, lineAmount, toUnits } from './money';
+
+it('turns debit/credit boxes into a signed amount', () => {
+  expect(lineAmount('12.5', '')).toBe('12.5000'); // debit → positive
+  expect(lineAmount('', '3')).toBe('-3.0000'); // credit → negative
+  for (const [d, c] of [['1', '1'], ['', ''], ['0', ''], ['-5', ''], ['', '-5'], ['abc', ''], ['1', '0.0001']]) {
+    expect(lineAmount(d, c)).toBeNull();
+  }
+});
 
 it('parses and prints amounts exactly', () => {
   expect(toUnits('12.5')).toBe(125000n);

@@ -76,9 +76,11 @@ describe('ledger', () => {
       select sum(amount) as net from journal_lines where entry_id in (${id}, ${rev.body.id}) group by account_id`.execute(db);
     expect(rows.map((r) => r.net)).toEqual(['0.0000', '0.0000']);
 
-    expect((await call(tenant, 'POST', `/entries/${id}/reverse`)).status).toBe(409);
+    expect((await call(tenant, 'POST', `/entries/${id}/reverse`, { date: '2026-03-02' })).status).toBe(409);
     const draft = await entry(tenant, '2026-03-01', [[acct.cash, '1'], [acct.revenue, '-1']], false);
-    expect((await call(tenant, 'POST', `/entries/${draft.id}/reverse`)).status).toBe(400);
+    expect((await call(tenant, 'POST', `/entries/${draft.id}/reverse`, { date: '2026-03-02' })).status).toBe(400);
+    const other = await entry(tenant, '2026-03-01', [[acct.cash, '2'], [acct.revenue, '-2']]);
+    expect((await call(tenant, 'POST', `/entries/${other.id}/reverse`)).status).toBe(400); // no date: refused
   });
 
   it('refuses to post into a locked period', async () => {

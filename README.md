@@ -1,12 +1,12 @@
 # ledger
 
-Double-entry accounting core (phase 1 of a QBO-style app). TypeScript API over Postgres; the ledger rules live in the database.
+A QBO-style double-entry accounting app: a TypeScript API over Postgres (the ledger rules live in the database) and a React web app.
 
 ```sh
 pnpm install
 pnpm db:up        # Postgres 17 on localhost:5435
-pnpm test         # applies migrations, runs the suite against the real DB
-pnpm dev          # API on :3000
+pnpm test         # migrates and tests against a separate ledger_test database
+pnpm dev          # API on :3000, web app on http://localhost:5173
 pnpm db:types     # regenerate apps/api/src/db-types.ts after a migration
 ```
 

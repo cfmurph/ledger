@@ -112,9 +112,10 @@ export function buildApp(opts: { logger?: boolean } = {}) {
 
   app.post('/entries/:id/reverse', async (req, reply) => {
     const { id: entryId } = IdParams.parse(req.params);
-    const b = z.object({ date: date.optional() }).parse(req.body ?? {});
+    // Date is required: the DB's current_date is UTC, which is already "tomorrow" in the evening in the Americas.
+    const b = z.object({ date }).parse(req.body);
     const { rows } = await run(req, (trx) =>
-      sql<{ id: string }>`select reverse_entry(${entryId}, coalesce(${b.date ?? null}::date, current_date)) as id`.execute(trx),
+      sql<{ id: string }>`select reverse_entry(${entryId}, ${b.date}::date) as id`.execute(trx),
     );
     return reply.code(201).send(rows[0]);
   });

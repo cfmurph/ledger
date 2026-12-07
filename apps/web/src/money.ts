@@ -15,6 +15,14 @@ export function fromUnits(u: bigint): string {
   return `${u < 0n ? '-' : ''}${abs / SCALE}.${(abs % SCALE).toString().padStart(4, '0')}`;
 }
 
-const display = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+/** A journal line's Debit/Credit boxes → signed API amount (debit +, credit −). null unless exactly one is a positive amount. */
+export function lineAmount(debit: string, credit: string): string | null {
+  const d = toUnits(debit || '0');
+  const c = toUnits(credit || '0');
+  if (d === null || c === null || d < 0n || c < 0n || (d > 0n) === (c > 0n)) return null;
+  return fromUnits(d - c);
+}
+
+const display =new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 /** Formats an API amount string for display. Intl formats decimal strings exactly, without a float round-trip. */
 export const fmt = (s: string) => display.format(s as `${number}`);

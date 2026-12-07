@@ -7,7 +7,7 @@
     "db:migrate": "dbmate --url \"${DATABASE_URL:-postgres://ledger:ledger@localhost:5435/ledger?sslmode=disable}\" --no-dump-schema up",
     "db:types": "\"$npm_execpath\" --filter api db:types",
     "dev": "\"$npm_execpath\" -r --parallel dev",
-    "test": "\"$npm_execpath\" db:migrate && \"$npm_execpath\" -r test",
+    "test": "DATABASE_URL=\"postgres://ledger:ledger@localhost:5435/ledger_test?sslmode=disable\" \"$npm_execpath\" db:migrate && \"$npm_execpath\" -r test",
     "typecheck": "\"$npm_execpath\" -r typecheck"
   },
   "devDependencies": {

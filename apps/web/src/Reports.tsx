@@ -16,12 +16,16 @@ export function Reports({ tenant }: { tenant: string }) {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    const fail = (e: Error) => setError(e.message);
     if (!from || !to) return;
+    let live = true; // drop responses for dates the user has already moved past
+    const fail = (e: Error) => live && setError(e.message);
     setError('');
-    api<typeof pnl>(tenant, `/reports/pnl?from=${from}&to=${to}`).then(setPnl, fail);
-    api<typeof bs>(tenant, `/reports/balance-sheet?asOf=${to}`).then(setBs, fail);
-    api<TrialRow[]>(tenant, '/reports/trial-balance').then(setTb, fail);
+    api<typeof pnl>(tenant, `/reports/pnl?from=${from}&to=${to}`).then((d) => live && setPnl(d), fail);
+    api<typeof bs>(tenant, `/reports/balance-sheet?asOf=${to}`).then((d) => live && setBs(d), fail);
+    api<TrialRow[]>(tenant, '/reports/trial-balance').then((d) => live && setTb(d), fail);
+    return () => {
+      live = false;
+    };
   }, [from, to]);
 
   const rows = (list: Row[] = []) =>
