@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { Account } from '../api';
-import { accountFor, bankEntries, buildAccounts, buildOpening, finalize, matchAccount, payeeKey, tableTxns, uncategorized, unknownRefs } from './build';
+import { accountFor, bankEntries, buildAccounts, buildOpening, finalize, freeCode, matchAccount, payeeKey, tableTxns, uncategorized, unknownRefs } from './build';
+import { autoMap } from './mapping';
 import type { Table } from './readers';
+
+const autoMapBank = (t: Table) => autoMap(t.headers, 'bank');
 
 const table = (headers: string[], rows: string[][]): Table => ({ kind: 'table', format: 'CSV', headers, rows });
 const accounts: Account[] = [
@@ -52,9 +55,20 @@ it('matches accounts by number, name, "number · name", and Parent:Child', () =>
 it('lists unknown accounts and proposes new ones for them', () => {
   const entries = [{ row: 1, date: '2026-01-01', externalId: 'x', lines: [{ ref: '1000', amount: '1' }, { ref: '6100 Travel', amount: '-1' }, { ref: 'Meals', amount: '0' }] }];
   expect(unknownRefs(entries, accounts)).toEqual(['6100 Travel', 'Meals']);
-  expect(accountFor('6100 Travel', 'expense', 1)).toEqual({ code: '6100', name: 'Travel', type: 'expense' });
-  expect(accountFor('6100', 'expense', 1)).toEqual({ code: '6100', name: '6100', type: 'expense' });
-  expect(accountFor('Meals & Entertainment', 'expense', 7)).toEqual({ code: 'IMP-7', name: 'Meals & Entertainment', type: 'expense' });
+  expect(accountFor('6100 Travel', 'expense')).toEqual({ code: '6100', name: 'Travel', type: 'expense' });
+  expect(accountFor('6100', 'expense')).toEqual({ code: '6100', name: '6100', type: 'expense' });
+  expect(accountFor('Meals & Entertainment', 'expense')).toEqual({ code: 'IMP-1', name: 'Meals & Entertainment', type: 'expense' });
+});
+
+it('moves generated account numbers off ones already in use', () => {
+  // An earlier import made IMP-1 "Meals"; a new unknown "Travel" must not reuse it (its entries would post to Meals).
+  const taken = new Set(['IMP-1', '3900', '0100', '0101']);
+  expect(freeCode('IMP-1', taken)).toBe('IMP-2');
+  expect(freeCode('IMP-1', taken)).toBe('IMP-3'); // two new accounts in one import
+  expect(freeCode('3900', taken)).toBe('3901');
+  expect(freeCode('0100', taken)).toBe('0102');
+  expect(freeCode('6999', taken)).toBe('6999');
+  expect(freeCode('X', new Set(['X']))).toBe('X-1');
 });
 
 it('rejects entries that do not balance or reference unknown accounts', () => {
@@ -77,6 +91,13 @@ describe('bank transactions', () => {
       ['2026-12-03', 'Client', '1250.5000'],
     ]);
     expect(issues.map((i) => [i.row, i.message])).toEqual([[4, 'Unreadable date “bad”.'], [5, 'Zero amount.']]);
+  });
+
+  it('keys rows by content, so repeated bank references ("POS") don\'t hide each other', () => {
+    const t = table(['Date', 'Description', 'Amount', 'Reference'], [['12/01/2026', 'Rent', '-900', 'RENT'], ['01/01/2027', 'Rent', '-900', 'RENT']]);
+    const { txns } = tableTxns(t, autoMapBank(t), bankOpts);
+    const ids = bankEntries(txns, 'id:1', 'csv:1', uncategorized).map((e) => e.externalId);
+    expect(new Set(ids).size).toBe(2);
   });
 
   it('flips signs for card exports that show charges as positive', () => {

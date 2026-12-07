@@ -27,6 +27,12 @@ it('reads an OFX 2.x XML credit card statement (QFX)', () => {
   ]);
 });
 
+it('refuses a download that holds several accounts instead of merging them', () => {
+  const one = fixture('bank-v1.ofx');
+  const stmt = one.slice(one.indexOf('<STMTRS>'), one.indexOf('</STMTRS>') + 9);
+  expect(() => parseOfx(one.replace(stmt, stmt + stmt))).toThrow(/holds 2 accounts/);
+});
+
 it('sniffs OFX content and reports unreadable transactions', () => {
   expect(isOfx(fixture('bank-v1.ofx'))).toBe(true);
   expect(isOfx('Date,Amount\n')).toBe(false);

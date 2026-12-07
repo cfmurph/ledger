@@ -23,11 +23,14 @@ it('groups a Sage 50 general journal by reference and date, and flags the unbala
   expect(suggestKind(t.headers)).toBe('journal');
   const { entries, issues } = buildJournal(t, autoMap(t.headers, 'journal'), opts, 'sage50');
   expect(issues).toEqual([]);
-  expect(entries.map((e) => [e.externalId, e.lines.length, e.memo])).toEqual([
-    ['sage50:GJ-101:2026-11-30', 2, 'Office supplies'],
-    ['sage50:GJ-102:2026-12-01', 3, 'Invoice 3001 receipt'],
-    ['sage50:GJ-103:2026-12-02', 2, 'Printer'],
+  expect(entries.map((e) => [e.date, e.lines.length, e.memo])).toEqual([
+    ['2026-11-30', 2, 'Office supplies'],
+    ['2026-12-01', 3, 'Invoice 3001 receipt'],
+    ['2026-12-02', 2, 'Printer'],
   ]);
+  expect(entries.every((e) => /^sage50:[0-9a-f]+:1$/.test(e.externalId))).toBe(true);
+  // The same export again gets the same ids, so a re-import skips it.
+  expect(buildJournal(t, autoMap(t.headers, 'journal'), opts, 'sage50').entries.map((e) => e.externalId)).toEqual(entries.map((e) => e.externalId));
   const accounts: Account[] = ['10200', '40000', '64000'].map((code) => ({ id: code, code, name: code, type: 'asset' }));
   const done = finalize(entries, (r) => matchAccount(r, accounts));
   expect(done.entries).toHaveLength(2);
@@ -41,11 +44,17 @@ it('without a reference column, splits consecutive rows into entries where they 
     ['', '', '', ''], ['12/02/2026', 'Rent', '5', ''],
   ] };
   const { entries } = buildJournal(t, { date: 0, account: 1, debit: 2, credit: 3 }, opts, 'csv');
-  expect(entries.map((e) => [e.externalId, e.lines.map((l) => l.amount)])).toEqual([
-    ['csv:2026-12-01:1', ['100.0000', '-100.0000']],
-    ['csv:2026-12-01:2', ['50.0000', '-50.0000']],
-    ['csv:2026-12-02:1', ['5.0000']],
-  ]);
+  expect(entries.map((e) => e.lines.map((l) => l.amount))).toEqual([['100.0000', '-100.0000'], ['50.0000', '-50.0000'], ['5.0000']]);
+});
+
+it('keeps two systems\' entry "1" on the same date apart', () => {
+  const file = (amount: string): Table => ({ kind: 'table', format: 'CSV', headers: ['Date', 'Ref', 'Account', 'Amount'], rows: [
+    ['01/31/2026', '1', 'Rent', amount], ['01/31/2026', '1', 'Checking', `-${amount}`],
+  ] });
+  const m = { date: 0, reference: 1, account: 2, amount: 3 };
+  const id = (amount: string) => buildJournal(file(amount), m, opts, 'csv').entries[0].externalId;
+  expect(id('100')).not.toBe(id('250'));
+  expect(id('100')).toBe(id('100'));
 });
 
 it('reads IIF accounts and transactions, keyed stably', () => {

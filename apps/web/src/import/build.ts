@@ -89,8 +89,8 @@ export function tableTxns(t: Table, m: Mapping, o: Options & { flipSigns: boolea
     }
     if (units === null) return issues.push({ row, message: 'Unreadable amount.' });
     if (units === 0n) return issues.push({ row, message: 'Zero amount.' });
-    const ref = cell(r, m, 'reference');
-    txns.push({ row, date, amount: fromUnits(o.flipSigns ? -units : units), payee: cell(r, m, 'description'), key: ref ? `ref:${ref}` : undefined });
+    // No id column: bank "Reference" columns repeat ("POS", "RENT"), so rows are keyed by content instead.
+    txns.push({ row, date, amount: fromUnits(o.flipSigns ? -units : units), payee: cell(r, m, 'description') });
   });
   return { txns, issues };
 }
@@ -110,33 +110,30 @@ export const payeeKey = (payee: string) =>
     .split(/\s+/)
     .find((w) => w.length > 1 && !PROCESSOR_PREFIXES.has(w)) ?? '(no description)';
 
-/** FNV-1a 64-bit: a short stable fingerprint for rows that have no transaction id. */
-export function fingerprint(s: string) {
-  let h = 0xcbf29ce484222325n;
-  for (const c of new TextEncoder().encode(s)) h = ((h ^ BigInt(c)) * 0x100000001b3n) & 0xffffffffffffffffn;
-  return h.toString(16);
+/**
+ * Stable ids for records without one: an FNV-1a 64-bit hash of the content plus how many times that
+ * content has appeared, so two identical coffees on one day both import, and re-importing skips both.
+ */
+export function contentIds(contents: string[]) {
+  const seen = new Map<bigint, number>();
+  return contents.map((s) => {
+    let h = 0xcbf29ce484222325n;
+    for (const c of new TextEncoder().encode(s)) h = ((h ^ BigInt(c)) * 0x100000001b3n) & 0xffffffffffffffffn;
+    const n = (seen.get(h) ?? 0) + 1;
+    seen.set(h, n);
+    return `${h.toString(16)}:${n}`;
+  });
 }
 
-/**
- * One entry per transaction: statement account ± amount, category ∓ amount.
- * Rows without an id are keyed by date+amount+payee plus how many times that key has appeared,
- * so two identical coffees on one day both import, and re-importing the file skips both.
- */
+/** One entry per transaction: statement account ± amount, category ∓ amount. OFX rows carry their own id in `key`. */
 export function bankEntries(txns: BankTxn[], bankRef: string, idPrefix: string, categoryFor: (t: BankTxn) => string): DraftEntry[] {
-  const seen = new Map<string, number>();
-  return txns.map((t) => {
-    let key = t.key;
-    if (!key) {
-      const fp = fingerprint(`${t.date}|${t.amount}|${t.payee}`);
-      const n = (seen.get(fp) ?? 0) + 1;
-      seen.set(fp, n);
-      key = `${fp}:${n}`;
-    }
+  const ids = contentIds(txns.map((t) => `${t.date}|${t.amount}|${t.payee}`));
+  return txns.map((t, i) => {
     return {
       row: t.row,
       date: t.date,
       memo: t.payee || undefined,
-      externalId: `${idPrefix}:${key}`,
+      externalId: `${idPrefix}:${t.key ?? ids[i]}`,
       lines: [
         { ref: bankRef, amount: t.amount, description: t.payee || undefined },
         { ref: categoryFor(t), amount: fromUnits(-toUnits(t.amount)!), description: t.payee || undefined },
@@ -150,13 +147,13 @@ export const uncategorized = (t: BankTxn) => (t.amount.startsWith('-') ? UNCATEG
 /**
  * GL rows → entries. With a reference column, rows sharing reference + date form one entry;
  * without one, consecutive rows on the same date form an entry until they balance.
- * externalId = source:reference:date, so re-importing an overlapping export skips what's already in.
+ * Ids come from each entry's content, so re-importing an overlapping export skips what's already in,
+ * while another system's entry "1" on the same date is still a different entry.
  */
 export function buildJournal(t: Table, m: Mapping, o: Options, source: string) {
   const issues: Issue[] = [];
   const groups = new Map<string, DraftEntry>();
   const byRef = m.reference !== undefined;
-  const perDate = new Map<string, number>();
   let open: DraftEntry | undefined;
   let openTotal = 0n;
   t.rows.forEach((r, i) => {
@@ -172,16 +169,14 @@ export function buildJournal(t: Table, m: Mapping, o: Options, source: string) {
     const ref = cell(r, m, 'reference');
     let e: DraftEntry;
     if (byRef) {
-      const id = `${source}:${ref}:${date}`;
-      e = groups.get(id) ?? { row, date, externalId: id, lines: [] };
-      groups.set(id, e);
+      const key = `${ref}|${date}`;
+      e = groups.get(key) ?? { row, date, externalId: '', lines: [] };
+      groups.set(key, e);
     } else {
       if (!open || open.date !== date) {
-        const n = (perDate.get(date) ?? 0) + 1;
-        perDate.set(date, n);
-        open = { row, date, externalId: `${source}:${date}:${n}`, lines: [] };
+        open = { row, date, externalId: '', lines: [] };
         openTotal = 0n;
-        groups.set(open.externalId, open);
+        groups.set(`row ${row}`, open);
       }
       e = open;
       openTotal += toUnits(amount)!;
@@ -191,7 +186,9 @@ export function buildJournal(t: Table, m: Mapping, o: Options, source: string) {
     e.memo ??= description ?? (ref || undefined);
     if (!byRef && openTotal === 0n) open = undefined;
   });
-  return { entries: [...groups.values()], issues };
+  const entries = [...groups.values()];
+  const ids = contentIds(entries.map((e) => JSON.stringify([e.date, e.lines])));
+  return { entries: entries.map((e, i) => ({ ...e, externalId: `${source}:${ids[i]}` })), issues };
 }
 
 const codeOf = (ref: string) => /^([A-Za-z0-9.-]*\d[A-Za-z0-9.-]*)(?:\s*[·:\-–]\s*|\s+)\S/.exec(ref.trim())?.[1];
@@ -213,11 +210,20 @@ export function matchAccount(ref: string, accounts: Account[]): Account | undefi
 export const unknownRefs = (entries: DraftEntry[], accounts: Account[]) =>
   [...new Set(entries.flatMap((e) => e.lines.map((l) => l.ref)))].filter((ref) => !matchAccount(ref, accounts));
 
-/** A new account for an unknown reference: its number if it has one, else a generated one. */
-export function accountFor(ref: string, type: AccountType, n: number): NewAccount {
-  const code = codeOf(ref) ?? (/^[A-Za-z0-9.-]{1,20}$/.test(ref.trim()) && /\d/.test(ref) ? ref.trim() : `IMP-${n}`);
+/** A new account for an unknown reference: its number if it has one, else IMP-1 (made unique by freeCode). */
+export function accountFor(ref: string, type: AccountType): NewAccount {
+  const code = codeOf(ref) ?? (/^[A-Za-z0-9.-]{1,20}$/.test(ref.trim()) && /\d/.test(ref) ? ref.trim() : 'IMP-1');
   const name = ref.trim().replace(new RegExp(`^${code.replace(/[.-]/g, '\\$&')}\\s*[·:\\-–]?\\s*`), '') || ref.trim();
   return { code, name, type };
+}
+
+/** `code` if no account uses it yet, else the next free one (IMP-1 → IMP-2, 3900 → 3901). Adds the result to `taken`. */
+export function freeCode(code: string, taken: Set<string>) {
+  const [, base, digits] = /^(.*?)(\d+)$/.exec(code) ?? ['', `${code}-`, '0'];
+  let c = code;
+  for (let n = Number(digits); taken.has(c); ) c = base + String(++n).padStart(digits.length, '0');
+  taken.add(c);
+  return c;
 }
 
 const debitNormal = (t: AccountType) => t === 'asset' || t === 'expense';
@@ -260,4 +266,3 @@ export function finalize(entries: DraftEntry[], resolve: (ref: string) => Accoun
   return { entries: out, issues };
 }
 
-export { parseDate };

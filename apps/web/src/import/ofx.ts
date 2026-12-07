@@ -11,6 +11,9 @@ const unescape = (s: string) => s.replace(/&(\w+);/g, (m, e) => entities[e.toLow
 const leaf = (block: string, tag: string) => unescape(new RegExp(`<${tag}>([^<\\r\\n]*)`, 'i').exec(block)?.[1]?.trim() ?? '');
 
 export function parseOfx(text: string, name = 'OFX'): Ofx {
+  // shortcut: one account per file; split multi-account downloads into statements if banks commonly send them.
+  const statements = text.match(/<(CC)?STMTRS>/gi)?.length ?? 0;
+  if (statements > 1) throw new Error(`it holds ${statements} accounts. Download each account as its own file.`);
   const issues: string[] = [];
   const transactions: OfxTxn[] = [];
   const blocks = text.match(/<STMTTRN>[\s\S]*?<\/STMTTRN>/gi) ?? [];

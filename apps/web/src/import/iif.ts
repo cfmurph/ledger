@@ -1,6 +1,6 @@
 // QuickBooks Desktop IIF: tab-separated; a '!' row names the columns for the rows of that type that follow.
 import { accountType } from './mapping';
-import { fingerprint, type DraftEntry, type Issue, type NewAccount } from './build';
+import { contentIds, type DraftEntry, type Issue, type NewAccount } from './build';
 import { parseAmount, parseDate } from './normalize';
 
 export type Iif = { kind: 'iif'; format: string; accounts: NewAccount[]; entries: DraftEntry[]; issues: Issue[] };
@@ -12,7 +12,6 @@ export function parseIif(text: string): Iif {
   const accounts: NewAccount[] = [];
   const entries: DraftEntry[] = [];
   const issues: Issue[] = [];
-  const seen = new Map<string, number>();
   let cur: (DraftEntry & { bad?: boolean }) | undefined;
 
   text.split(/\r?\n/).forEach((line, i) => {
@@ -41,15 +40,13 @@ export function parseIif(text: string): Iif {
       }
       cur.lines.push({ ref: get('ACCNT'), amount, description: get('MEMO') || undefined });
     } else if (tag === 'ENDTRNS' && cur) {
-      // IIF has no stable transaction id, so key on content plus occurrence, like bank rows without one.
-      const fp = fingerprint(JSON.stringify([cur.date, cur.lines]));
-      const n = (seen.get(fp) ?? 0) + 1;
-      seen.set(fp, n);
       const { bad, ...entry } = cur;
-      if (!bad) entries.push({ ...entry, externalId: `iif:${fp}:${n}` });
+      if (!bad) entries.push(entry);
       cur = undefined;
     }
   });
   if (cur) issues.push({ row: cur.row, message: 'Transaction is missing ENDTRNS.' });
-  return { kind: 'iif', format: 'QuickBooks IIF', accounts, entries, issues };
+  // IIF has no stable transaction id, so entries are keyed by content, like bank rows without one.
+  const ids = contentIds(entries.map((e) => JSON.stringify([e.date, e.lines])));
+  return { kind: 'iif', format: 'QuickBooks IIF', accounts, entries: entries.map((e, i) => ({ ...e, externalId: `iif:${ids[i]}` })), issues };
 }

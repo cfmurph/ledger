@@ -30,7 +30,6 @@ export const fields: Record<Kind, Field[]> = {
     { key: 'amount', label: 'Amount (+ in, − out)', synonyms: ['amount', 'transaction amount', 'value', 'net amount'] },
     { key: 'moneyIn', label: 'Money in', synonyms: ['deposit', 'deposits', 'credit', 'credits', 'money in', 'paid in', 'inflow', 'credit amount'] },
     { key: 'moneyOut', label: 'Money out', synonyms: ['withdrawal', 'withdrawals', 'debit', 'debits', 'money out', 'paid out', 'outflow', 'debit amount'] },
-    { key: 'reference', label: 'Transaction ID', synonyms: ['transaction id', 'fitid', 'reference', 'ref', 'reference number', 'id'] },
   ],
   journal: [
     { key: 'date', label: 'Date', required: true, synonyms: DATE },

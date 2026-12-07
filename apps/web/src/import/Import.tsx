@@ -7,6 +7,7 @@ import {
   accountFor,
   bankEntries,
   buildAccounts,
+  freeCode,
   buildJournal,
   buildOpening,
   finalize,
@@ -167,9 +168,12 @@ function FileImport({ file, tenant, onDone }: { file: File; tenant: string; onDo
 
   const entries: DraftEntry[] = built && built.kind !== 'accounts' ? built.entries : [];
   // IIF accounts without a number get a generated code; skip those whose name is already in the chart.
-  const fileAccounts = (built?.kind === 'accounts' || built?.kind === 'iif' ? built.accounts : []).filter(
-    (a) => !(a.code.startsWith('IIF-') && matchAccount(a.name, accounts)),
-  );
+  // Generated codes (IIF-n, IMP-n, and the helper accounts' 3900/4999/6999) move to a free number if taken,
+  // so a new account never lands on an existing one's code and gets its entries.
+  const taken = new Set(accounts.map((a) => a.code));
+  const fileAccounts = (built?.kind === 'accounts' || built?.kind === 'iif' ? built.accounts : [])
+    .filter((a) => !(a.code.startsWith('IIF-') && matchAccount(a.name, accounts)))
+    .map((a) => ({ ...a, code: a.code.startsWith('IIF-') ? freeCode(a.code, taken) : (taken.add(a.code), a.code) }));
   // The accounts as they will be once this file's own accounts are in.
   const known = [...accounts, ...fileAccounts.map((a, i) => ({ ...a, id: `file-${i}` }))];
   const isAuto = (ref: string) => AUTO_ACCOUNTS.some((a) => a.name === ref);
@@ -178,11 +182,13 @@ function FileImport({ file, tenant, onDone }: { file: File; tenant: string; onDo
 
   // Accounts this import must create: unknown references marked "create", plus built-in helper accounts it uses.
   const toCreate: (NewAccount & { ref?: string })[] = [
-    ...unknown.flatMap((ref, i) => {
+    ...unknown.flatMap((ref) => {
       const r = resolutions[ref] ?? `new:${accountType(ref) ?? 'expense'}`;
-      return r.startsWith('new:') ? [{ ...accountFor(ref, r.slice(4) as AccountType, i + 1), ref }] : [];
+      if (!r.startsWith('new:')) return [];
+      const a = accountFor(ref, r.slice(4) as AccountType);
+      return [{ ...a, code: freeCode(a.code, taken), ref }];
     }),
-    ...AUTO_ACCOUNTS.filter((a) => referenced.has(a.name) && !matchAccount(a.name, known)),
+    ...AUTO_ACCOUNTS.filter((a) => referenced.has(a.name) && !matchAccount(a.name, known)).map((a) => ({ ...a, code: freeCode(a.code, taken) })),
   ];
 
   const resolver = (list: Account[]) => (ref: string) => {
@@ -250,7 +256,17 @@ function FileImport({ file, tenant, onDone }: { file: File; tenant: string; onDo
     onDone(summary);
   }
 
-  if (!parsed) return error ? <p role="alert">{error}</p> : <p className="muted">Reading {file.name}…</p>;
+  if (!parsed)
+    return error ? (
+      <Empty title={`${file.name} wasn’t imported`}>
+        <p role="alert">{error}</p>
+        <button className="button" onClick={() => onDone('Couldn’t read')}>
+          Skip this file
+        </button>
+      </Empty>
+    ) : (
+      <p className="muted">Reading {file.name}…</p>
+    );
   const rowCount = table ? table.rows.length : ofx ? ofx.transactions.length : iif!.accounts.length + iif!.entries.length;
   if (!rowCount) return <Empty title={`${file.name} has no rows to import`}><button className="button" onClick={() => onDone('Empty file')}>Skip</button></Empty>;
 
