@@ -1,0 +1,132 @@
+// Mapped rows → accounts or draft entries, with a problem list. Pure, so every rule is testable.
+import type { Account, AccountType } from '../api';
+import { fromUnits, toUnits } from '../money';
+import type { Mapping } from './mapping';
+import { accountType } from './mapping';
+import { parseAmount, parseDate, type DateFormat } from './normalize';
+import type { Table } from './readers';
+
+export type Issue = { row: number; message: string };
+export type NewAccount = { code: string; name: string; type: AccountType };
+/** `ref` is account text from the file, or 'id:123' for an account already chosen. */
+export type DraftLine = { ref: string; amount: string; description?: string; natural?: boolean };
+export type DraftEntry = { row: number; date: string; memo?: string; externalId: string; lines: DraftLine[]; offsetRef?: string };
+export type Options = { dateFormat: DateFormat; decimalComma: boolean; date: string };
+
+export const OPENING_EQUITY: NewAccount = { code: '3900', name: 'Opening Balance Equity', type: 'equity' };
+
+const cell = (r: string[], m: Mapping, k: string) => (m[k] === undefined ? '' : (r[m[k]!] ?? '').trim());
+
+export function buildAccounts(t: Table, m: Mapping) {
+  const accounts: NewAccount[] = [];
+  const issues: Issue[] = [];
+  t.rows.forEach((r, i) => {
+    const [code, name, rawType] = [cell(r, m, 'code'), cell(r, m, 'name'), cell(r, m, 'type')];
+    const type = accountType(rawType);
+    if (!code || !name) issues.push({ row: i + 1, message: 'Missing account number or name.' });
+    else if (!type) issues.push({ row: i + 1, message: `Unknown account type “${rawType}”.` });
+    else accounts.push({ code, name, type });
+  });
+  return { accounts, issues };
+}
+
+/** Debit/credit columns win over a signed amount column; blank cells count as zero. */
+function signedAmount(r: string[], m: Mapping, amountKey: string, o: Options): string | null | 'blank' {
+  const [d, c, a] = [cell(r, m, 'debit'), cell(r, m, 'credit'), cell(r, m, amountKey)];
+  if (d || c) {
+    const dv = d ? parseAmount(d, o.decimalComma) : '0';
+    const cv = c ? parseAmount(c, o.decimalComma) : '0';
+    if (dv === null || cv === null) return null;
+    return fromUnits(toUnits(dv)! - toUnits(cv)!);
+  }
+  if (!a) return 'blank';
+  return parseAmount(a, o.decimalComma);
+}
+
+/** One entry on `o.date`, balanced against Opening Balance Equity when finalized. */
+export function buildOpening(t: Table, m: Mapping, o: Options) {
+  const issues: Issue[] = [];
+  const lines: DraftLine[] = [];
+  t.rows.forEach((r, i) => {
+    const ref = cell(r, m, 'account');
+    const usesBalance = !cell(r, m, 'debit') && !cell(r, m, 'credit');
+    const amount = signedAmount(r, m, 'balance', o);
+    if (!ref) return issues.push({ row: i + 1, message: 'Missing account.' });
+    if (amount === null) return issues.push({ row: i + 1, message: 'Amount isn’t a number.' });
+    if (amount === 'blank' || toUnits(amount) === 0n) return; // nothing to open
+    lines.push({ ref, amount, natural: usesBalance || undefined });
+  });
+  const entries: DraftEntry[] = lines.length
+    ? [{ row: 1, date: o.date, memo: 'Opening balances', externalId: `opening:${o.date}`, lines, offsetRef: OPENING_EQUITY.name }]
+    : [];
+  return { entries, issues };
+}
+
+// A leading account number has at least one digit: "6100 Travel" → 6100, but "Meals & Entertainment" has none.
+const codeOf = (ref: string) => /^([A-Za-z0-9.-]*\d[A-Za-z0-9.-]*)(?:\s*[·:\-–]\s*|\s+)\S/.exec(ref.trim())?.[1];
+
+/** By number, then name, then a leading number ("1000 · Checking"), then the last part of "Parent:Child". */
+export function matchAccount(ref: string, accounts: Account[]): Account | undefined {
+  if (ref.startsWith('id:')) return accounts.find((a) => a.id === ref.slice(3));
+  const r = ref.trim().toLowerCase();
+  const code = codeOf(ref)?.toLowerCase();
+  const leaf = r.split(':').pop()!.trim();
+  return (
+    accounts.find((a) => a.code.toLowerCase() === r) ??
+    accounts.find((a) => a.name.toLowerCase() === r) ??
+    (code ? accounts.find((a) => a.code.toLowerCase() === code) : undefined) ??
+    accounts.find((a) => a.name.toLowerCase() === leaf)
+  );
+}
+
+export const unknownRefs = (entries: DraftEntry[], accounts: Account[]) =>
+  [...new Set(entries.flatMap((e) => e.lines.map((l) => l.ref)))].filter((ref) => !matchAccount(ref, accounts));
+
+/** A new account for an unknown reference: its number if it has one, else a generated one. */
+export function accountFor(ref: string, type: AccountType, n: number): NewAccount {
+  const code = codeOf(ref) ?? (/^[A-Za-z0-9.-]{1,20}$/.test(ref.trim()) && /\d/.test(ref) ? ref.trim() : `IMP-${n}`);
+  const name = ref.trim().replace(new RegExp(`^${code.replace(/[.-]/g, '\\$&')}\\s*[·:\\-–]?\\s*`), '') || ref.trim();
+  return { code, name, type };
+}
+
+const debitNormal = (t: AccountType) => t === 'asset' || t === 'expense';
+
+export type ApiEntry = { date: string; memo?: string; externalId: string; post: boolean; lines: { accountId: string; amount: string; description?: string }[] };
+
+/** Resolves refs to account ids, applies natural signs, and adds balancing offset lines. */
+export function finalize(entries: DraftEntry[], resolve: (ref: string) => Account | undefined) {
+  const out: ApiEntry[] = [];
+  const issues: Issue[] = [];
+  for (const e of entries) {
+    const lines: ApiEntry['lines'] = [];
+    let total = 0n;
+    let bad = '';
+    for (const l of e.lines) {
+      const a = resolve(l.ref);
+      if (!a) {
+        bad = `Unknown account “${l.ref}”.`;
+        break;
+      }
+      const units = toUnits(l.amount)!;
+      const signed = l.natural && !debitNormal(a.type) ? -units : units;
+      total += signed;
+      lines.push({ accountId: a.id, amount: fromUnits(signed), description: l.description });
+    }
+    if (!bad && e.offsetRef && total !== 0n) {
+      const off = resolve(e.offsetRef);
+      if (!off) bad = `Missing account “${e.offsetRef}”.`;
+      else {
+        lines.push({ accountId: off.id, amount: fromUnits(-total) });
+        total = 0n;
+      }
+    }
+    const merged = lines.filter((l) => toUnits(l.amount) !== 0n);
+    if (!bad && total !== 0n) bad = `Debits and credits differ by ${fromUnits(total)}.`;
+    if (!bad && merged.length < 2) bad = 'Needs at least two non-zero lines.';
+    if (bad) issues.push({ row: e.row, message: bad });
+    else out.push({ date: e.date, memo: e.memo, externalId: e.externalId, post: true, lines: merged });
+  }
+  return { entries: out, issues };
+}
+
+export { parseDate };

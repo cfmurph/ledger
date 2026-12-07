@@ -923,3 +923,139 @@ tr.grand-total td {
     box-shadow: none;
   }
 }
+
+/* ---------- Import ---------- */
+.dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 36px 24px;
+  margin-bottom: 20px;
+  border: 2px dashed var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  text-align: center;
+  cursor: pointer;
+}
+.dropzone:hover,
+.dropzone.over,
+.dropzone:focus-within {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.dropzone input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+.file-queue {
+  list-style: none;
+  margin: 0 0 20px;
+  padding: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.file-queue li {
+  display: flex;
+  justify-content: space-between;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.file-queue li:last-child {
+  border-bottom: 0;
+}
+.file-queue li.active {
+  background: var(--accent-soft);
+  font-weight: 550;
+}
+.steps {
+  display: flex;
+  gap: 16px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.steps [aria-current='step'] {
+  color: var(--accent);
+  font-weight: 600;
+}
+.form-grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 16px 24px;
+  margin-bottom: 20px;
+}
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  color: var(--text-2);
+}
+.check input {
+  min-height: 0;
+}
+.map-table td {
+  padding: 6px 12px 6px 0;
+}
+.map-table select {
+  width: 100%;
+  max-width: 320px;
+}
+.req {
+  color: var(--danger);
+}
+.warn-text {
+  color: #b45309;
+}
+p.warn-text {
+  margin-top: 10px;
+}
+.summary {
+  font-size: 15px;
+  margin-bottom: 16px;
+}
+.resolver {
+  border: 1px solid #fde68a;
+  background: #fffbeb;
+  border-radius: var(--radius);
+  padding: 16px;
+  margin-bottom: 16px;
+}
+.resolver h3 {
+  font-size: 14px;
+}
+.resolver p {
+  margin: 4px 0 8px;
+}
+.resolver td {
+  border-color: #fde68a;
+}
+.issues {
+  margin-bottom: 16px;
+}
+.issues summary {
+  cursor: pointer;
+  color: #b45309;
+  font-weight: 550;
+}
+.issues ul {
+  margin: 8px 0 0;
+  padding-left: 20px;
+  color: var(--text-2);
+}
+.preview {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin-bottom: 8px;
+}
+.import-card .panel-footer {
+  margin-top: 20px;
+  align-items: center;
+}
+.cap {
+  text-transform: capitalize;
+}

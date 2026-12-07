@@ -1,0 +1,12 @@
+Account Number,Account Name,Account Type
+1000,Checking,Bank
+1100,Savings,Bank
+1200,Accounts Receivable,Accounts Receivable
+1500,Equipment,Fixed Asset
+2000,Visa,Credit Card
+2100,Accounts Payable,Accounts Payable
+3000,Owner's Equity,Equity
+4000,Sales,Income
+5000,Cost of Goods Sold,Cost of Goods Sold
+6000,Rent,Expense
+6100,Software,Expense

@@ -35,7 +35,10 @@ export function Home({ tenant, company }: { tenant: string; company: string }) {
         <Empty title="Set up your books">
           <p>Bring in your chart of accounts and history, or start from scratch.</p>
           <div className="row">
-            <a className="button primary" href="#/accounts">
+            <a className="button primary" href="#/import">
+              Import data
+            </a>
+            <a className="button" href="#/accounts">
               Add accounts
             </a>
           </div>

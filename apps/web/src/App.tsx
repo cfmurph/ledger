@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Accounts } from './Accounts';
 import { api } from './api';
 import { Home } from './Home';
+import { Import } from './import/Import';
 import { JournalForm, JournalList } from './Journal';
 import { ReportList, ReportView } from './Reports';
 import { closeMenu, Empty, Icon, Toasts } from './ui';
@@ -11,6 +12,7 @@ const nav = [
   { href: '#/journal', label: 'Journal', icon: Icon.Journal },
   { href: '#/reports', label: 'Reports', icon: Icon.Reports },
   { href: '#/accounts', label: 'Chart of accounts', icon: Icon.Accounts },
+  { href: '#/import', label: 'Import data', icon: Icon.Import },
 ];
 
 // Items without a backend yet stay visible but disabled, so the menu keeps its full shape.
@@ -66,6 +68,7 @@ export function App() {
         <JournalList tenant={tenant} account={params.get('account')} q={params.get('q') ?? ''} />
       ),
     reports: sub ? <ReportView tenant={tenant} name={sub} company={company} /> : <ReportList />,
+    import: <Import tenant={tenant} />,
   };
 
   return (

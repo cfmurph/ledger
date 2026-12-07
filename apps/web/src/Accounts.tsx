@@ -54,6 +54,9 @@ export function Accounts({ tenant }: { tenant: string }) {
   return (
     <>
       <PageHeader title="Chart of accounts">
+        <a className="button" href="#/import">
+          Import
+        </a>
         <button className="button primary" onClick={open}>
           New account
         </button>
@@ -76,9 +79,14 @@ export function Accounts({ tenant }: { tenant: string }) {
         {accounts && !shown.length ? (
           <Empty title={accounts.length ? 'No accounts match' : 'No accounts yet'}>
             {!accounts.length && (
-              <button className="button primary" onClick={open}>
-                Add your first account
-              </button>
+              <div className="row">
+                <a className="button primary" href="#/import">
+                  Import chart of accounts
+                </a>
+                <button className="button" onClick={open}>
+                  Add an account
+                </button>
+              </div>
             )}
           </Empty>
         ) : (
