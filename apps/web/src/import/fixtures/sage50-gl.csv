@@ -1,0 +1,8 @@
+Date,Reference,Number of Distributions,G/L Account,Description,Amount
+11/30/2026,GJ-101,2,64000,Office supplies,85.40
+11/30/2026,GJ-101,2,10200,Office supplies,-85.40
+12/01/2026,GJ-102,3,10200,Invoice 3001 receipt,1500.00
+12/01/2026,GJ-102,3,40000,Consulting,-1250.00
+12/01/2026,GJ-102,3,40000,Materials,-250.00
+12/02/2026,GJ-103,2,64000,Printer,300.00
+12/02/2026,GJ-103,2,10200,Printer,-299.00

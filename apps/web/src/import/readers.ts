@@ -1,9 +1,10 @@
 // Reads an uploaded file into rows of text. Parsing happens in the browser; the raw file never leaves it.
 import Papa from 'papaparse';
+import { isIif, parseIif, type Iif } from './iif';
 import { isOfx, parseOfx, type Ofx } from './ofx';
 
 export type Table = { kind: 'table'; format: string; headers: string[]; rows: string[][] };
-export type Parsed = Table | Ofx;
+export type Parsed = Table | Ofx | Iif;
 
 const SHEET = /\.(xlsx|xlsm|xls|ods)$/i;
 const OFX = /\.(ofx|qfx|qbo)$/i;
@@ -12,6 +13,7 @@ export async function readFile(file: File): Promise<Parsed> {
   if (SHEET.test(file.name)) return parseWorkbook(await file.arrayBuffer());
   const text = decode(await file.arrayBuffer());
   if (OFX.test(file.name)) return parseOfx(text, file.name.split('.').pop()!.toUpperCase());
+  if (/\.iif$/i.test(file.name)) return parseIif(text);
   return parseText(text);
 }
 
@@ -26,7 +28,7 @@ export function decode(buf: ArrayBuffer) {
 
 /** Text files are sniffed, so an OFX saved as .txt still reads as OFX. */
 export function parseText(text: string): Parsed {
-  return isOfx(text) ? parseOfx(text) : parseDelimited(text);
+  return isOfx(text) ? parseOfx(text) : isIif(text) ? parseIif(text) : parseDelimited(text);
 }
 
 /** CSV, TSV, semicolon- or pipe-separated; delimiter detected. */

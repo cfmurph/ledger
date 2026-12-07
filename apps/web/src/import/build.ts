@@ -111,7 +111,7 @@ export const payeeKey = (payee: string) =>
     .find((w) => w.length > 1 && !PROCESSOR_PREFIXES.has(w)) ?? '(no description)';
 
 /** FNV-1a 64-bit: a short stable fingerprint for rows that have no transaction id. */
-function fingerprint(s: string) {
+export function fingerprint(s: string) {
   let h = 0xcbf29ce484222325n;
   for (const c of new TextEncoder().encode(s)) h = ((h ^ BigInt(c)) * 0x100000001b3n) & 0xffffffffffffffffn;
   return h.toString(16);
@@ -146,6 +146,53 @@ export function bankEntries(txns: BankTxn[], bankRef: string, idPrefix: string, 
 }
 
 export const uncategorized = (t: BankTxn) => (t.amount.startsWith('-') ? UNCATEGORIZED_EXPENSE : UNCATEGORIZED_INCOME).name;
+
+/**
+ * GL rows → entries. With a reference column, rows sharing reference + date form one entry;
+ * without one, consecutive rows on the same date form an entry until they balance.
+ * externalId = source:reference:date, so re-importing an overlapping export skips what's already in.
+ */
+export function buildJournal(t: Table, m: Mapping, o: Options, source: string) {
+  const issues: Issue[] = [];
+  const groups = new Map<string, DraftEntry>();
+  const byRef = m.reference !== undefined;
+  const perDate = new Map<string, number>();
+  let open: DraftEntry | undefined;
+  let openTotal = 0n;
+  t.rows.forEach((r, i) => {
+    const row = i + 1;
+    const account = cell(r, m, 'account');
+    const amount = signedAmount(r, m, 'amount', o);
+    if (!account && amount === 'blank') return; // blank or subtotal line
+    const date = parseDate(cell(r, m, 'date'), o.dateFormat);
+    if (!date) return issues.push({ row, message: `Unreadable date “${cell(r, m, 'date')}”.` });
+    if (!account) return issues.push({ row, message: 'Missing account.' });
+    if (amount === null) return issues.push({ row, message: 'Amount isn’t a number.' });
+    if (amount === 'blank' || toUnits(amount) === 0n) return;
+    const ref = cell(r, m, 'reference');
+    let e: DraftEntry;
+    if (byRef) {
+      const id = `${source}:${ref}:${date}`;
+      e = groups.get(id) ?? { row, date, externalId: id, lines: [] };
+      groups.set(id, e);
+    } else {
+      if (!open || open.date !== date) {
+        const n = (perDate.get(date) ?? 0) + 1;
+        perDate.set(date, n);
+        open = { row, date, externalId: `${source}:${date}:${n}`, lines: [] };
+        openTotal = 0n;
+        groups.set(open.externalId, open);
+      }
+      e = open;
+      openTotal += toUnits(amount)!;
+    }
+    const description = cell(r, m, 'description') || undefined;
+    e.lines.push({ ref: account, amount, description });
+    e.memo ??= description ?? (ref || undefined);
+    if (!byRef && openTotal === 0n) open = undefined;
+  });
+  return { entries: [...groups.values()], issues };
+}
 
 const codeOf = (ref: string) => /^([A-Za-z0-9.-]*\d[A-Za-z0-9.-]*)(?:\s*[·:\-–]\s*|\s+)\S/.exec(ref.trim())?.[1];
 

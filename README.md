@@ -20,4 +20,16 @@ pnpm db:types     # regenerate apps/api/src/db-types.ts after a migration
 ## API
 Every call needs an `x-tenant-id` header (a stand-in for auth until phase 2).
 
-`GET|POST /accounts` · `POST /entries` · `POST /entries/:id/post` · `POST /entries/:id/reverse` · `PUT /period-lock` · `GET /reports/trial-balance` · `GET /reports/pnl?from=&to=` · `GET /reports/balance-sheet?asOf=`
+`GET|POST /accounts` · `GET|POST /entries` · `POST /entries/:id/post` · `POST /entries/:id/reverse` · `PUT /period-lock` · `GET /reports/trial-balance` · `GET /reports/pnl?from=&to=` · `GET /reports/monthly?year=` · `GET /reports/balance-sheet?asOf=` · `POST /import/accounts` · `POST /import/entries`
+
+## Importing data
+**Import data** in the web app takes several files at once and parses them in the browser; only normalized rows reach the API.
+
+| File | What it brings in |
+|---|---|
+| CSV, TSV, semicolon/pipe text, Excel (.xlsx/.xls/.ods) | Chart of accounts, opening balances, bank/card transactions, or journal/GL lines; columns auto-map and are remembered per layout |
+| OFX / QFX / QBO (Web Connect) | Bank and card transactions, categorized per payee |
+| QuickBooks Desktop IIF | Accounts (`!ACCNT`) and transactions (`!TRNS`/`!SPL`) |
+| Sage 50 (US) exports | Chart of accounts (numeric type codes) and General Journal (signed amounts) |
+
+Re-importing a file is safe: every entry carries an `external_id`, and ones already in the ledger are skipped. Sample files are in `apps/web/src/import/fixtures/`. The Sage 50 type codes come from Sage's documentation and still need checking against a real export.

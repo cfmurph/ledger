@@ -7,6 +7,7 @@ import {
   accountFor,
   bankEntries,
   buildAccounts,
+  buildJournal,
   buildOpening,
   finalize,
   matchAccount,
@@ -27,7 +28,7 @@ import { accountType, autoMap, fields, kinds, mappingProblems, suggestKind, type
 import { dateFormats, detectDateFormats, detectDecimalComma, type DateFormat } from './normalize';
 import { readFile, type Parsed, type Table } from './readers';
 
-const ACCEPT = '.csv,.tsv,.txt,.xlsx,.xlsm,.xls,.ods,.ofx,.qfx,.qbo';
+const ACCEPT = '.csv,.tsv,.txt,.xlsx,.xlsm,.xls,.ods,.ofx,.qfx,.qbo,.iif';
 const types: AccountType[] = ['asset', 'liability', 'equity', 'income', 'expense'];
 
 export function Import({ tenant }: { tenant: string }) {
@@ -61,7 +62,7 @@ export function Import({ tenant }: { tenant: string }) {
       >
         <input type="file" multiple accept={ACCEPT} onChange={(e) => (add(e.target.files), (e.target.value = ''))} />
         <strong>Drop files here, or click to choose</strong>
-        <span className="muted">CSV, TSV and other delimited text, Excel (.xlsx, .xls), bank files (.ofx, .qfx, .qbo). Several files at once is fine.</span>
+        <span className="muted">CSV, TSV and other delimited text, Excel (.xlsx, .xls), bank files (.ofx, .qfx, .qbo), QuickBooks .iif, Sage 50 exports. Several files at once is fine.</span>
       </label>
 
       {queue.length > 0 && (
@@ -107,6 +108,7 @@ function FileImport({ file, tenant, onDone }: { file: File; tenant: string; onDo
       (p) => {
         setParsed(p);
         if (p.kind === 'table') choose(p, suggestKind(p.headers));
+        else if (p.kind === 'iif') setStep('review'); // nothing to map
         else setStatementAccount(remembered(`ofxAccounts:${tenant}`)[p.accountId] ?? '');
       },
       (e: Error) => setError(`Couldn’t read ${file.name}: ${e.message}`),
@@ -132,7 +134,10 @@ function FileImport({ file, tenant, onDone }: { file: File; tenant: string; onDo
 
   const table = parsed?.kind === 'table' ? parsed : undefined;
   const ofx = parsed?.kind === 'ofx' ? parsed : undefined;
-  const isBank = kind === 'bank' || !!ofx;
+  const iif = parsed?.kind === 'iif' ? parsed : undefined;
+  // Sage 50 is told apart by its "G/L Account" header, so its re-imports dedupe against each other.
+  const source = ofx ? 'ofx' : iif ? 'iif' : table?.headers.some((h) => /g\/l account/i.test(h)) ? 'sage50' : table?.format.startsWith('Excel') ? 'xlsx' : 'csv';
+  const isBank = table ? kind === 'bank' : !!ofx;
   const problems = [
     ...(table ? mappingProblems(kind, map) : []),
     ...(isBank && !statementAccount ? ['Choose which account this statement is for.'] : []),
@@ -154,13 +159,21 @@ function FileImport({ file, tenant, onDone }: { file: File; tenant: string; onDo
       const entries = bankEntries(bank.txns, `id:${statementAccount}`, bank.prefix, (t) => categories[payeeKey(t.payee)] ?? uncategorized(t));
       return { kind: 'bank', entries, issues: bank.issues } as const;
     }
+    if (iif) return { kind: 'iif', accounts: iif.accounts, entries: iif.entries, issues: iif.issues } as const;
     if (kind === 'accounts') return { kind, ...buildAccounts(table!, map) } as const;
+    if (kind === 'journal') return { kind, ...buildJournal(table!, map, opts, source) } as const;
     return { kind: 'opening', ...buildOpening(table!, map, opts) } as const;
   }, [parsed, bank, kind, map, opts, categories, problems.length]);
 
   const entries: DraftEntry[] = built && built.kind !== 'accounts' ? built.entries : [];
+  // IIF accounts without a number get a generated code; skip those whose name is already in the chart.
+  const fileAccounts = (built?.kind === 'accounts' || built?.kind === 'iif' ? built.accounts : []).filter(
+    (a) => !(a.code.startsWith('IIF-') && matchAccount(a.name, accounts)),
+  );
+  // The accounts as they will be once this file's own accounts are in.
+  const known = [...accounts, ...fileAccounts.map((a, i) => ({ ...a, id: `file-${i}` }))];
   const isAuto = (ref: string) => AUTO_ACCOUNTS.some((a) => a.name === ref);
-  const unknown = unknownRefs(entries, accounts).filter((r) => !isAuto(r));
+  const unknown = unknownRefs(entries, known).filter((r) => !isAuto(r));
   const referenced = new Set(entries.flatMap((e) => [...e.lines.map((l) => l.ref), e.offsetRef]));
 
   // Accounts this import must create: unknown references marked "create", plus built-in helper accounts it uses.
@@ -169,7 +182,7 @@ function FileImport({ file, tenant, onDone }: { file: File; tenant: string; onDo
       const r = resolutions[ref] ?? `new:${accountType(ref) ?? 'expense'}`;
       return r.startsWith('new:') ? [{ ...accountFor(ref, r.slice(4) as AccountType, i + 1), ref }] : [];
     }),
-    ...AUTO_ACCOUNTS.filter((a) => referenced.has(a.name) && !matchAccount(a.name, accounts)),
+    ...AUTO_ACCOUNTS.filter((a) => referenced.has(a.name) && !matchAccount(a.name, known)),
   ];
 
   const resolver = (list: Account[]) => (ref: string) => {
@@ -179,7 +192,7 @@ function FileImport({ file, tenant, onDone }: { file: File; tenant: string; onDo
     return matchAccount(ref, list) ?? (created ? list.find((a) => a.code === created.code) : undefined);
   };
   // Preview against the accounts as they will be once the new ones exist.
-  const preview = finalize(entries, resolver([...accounts, ...toCreate.map((c, i) => ({ ...c, id: `new-${i}` }))]));
+  const preview = finalize(entries, resolver([...known, ...toCreate.map((c, i) => ({ ...c, id: `new-${i}` }))]));
   const issues: Issue[] = [...(built?.issues ?? []), ...preview.issues];
 
   // Payee groups for categorizing a statement in one pass.
@@ -195,25 +208,24 @@ function FileImport({ file, tenant, onDone }: { file: File; tenant: string; onDo
   async function run() {
     setError('');
     try {
-      if (built?.kind === 'accounts') {
-        let created = 0;
-        let skipped = 0;
-        for (let i = 0; i < built.accounts.length; i += 1000) {
-          setBusy(`Importing accounts ${i + 1}–${Math.min(i + 1000, built.accounts.length)} of ${built.accounts.length}…`);
-          const r = await api<{ created: number; skipped: number }>(tenant, '/import/accounts', { accounts: built.accounts.slice(i, i + 1000) });
-          created += r.created;
-          skipped += r.skipped;
-        }
-        return done(`${created} accounts added${skipped ? `, ${skipped} already existed` : ''}`);
+      let added = 0;
+      let existed = 0;
+      for (let i = 0; i < fileAccounts.length; i += 1000) {
+        setBusy(`Importing accounts ${i + 1}–${Math.min(i + 1000, fileAccounts.length)} of ${fileAccounts.length}…`);
+        const r = await api<{ created: number; skipped: number }>(tenant, '/import/accounts', { accounts: fileAccounts.slice(i, i + 1000) });
+        added += r.created;
+        existed += r.skipped;
       }
+      const accountSummary = fileAccounts.length ? `${added} accounts added${existed ? `, ${existed} already existed` : ''}` : '';
+      if (!entries.length) return done(accountSummary);
       if (toCreate.length) {
         setBusy(`Creating ${toCreate.length} account(s)…`);
         await api(tenant, '/import/accounts', { accounts: toCreate.map(({ code, name, type }) => ({ code, name, type })) });
       }
       const fresh = await api<Account[]>(tenant, '/accounts');
       const final = finalize(entries, resolver(fresh));
-      if (final.issues.length) throw new Error(final.issues[0].message);
-      const source = ofx ? 'ofx' : parsed?.format.startsWith('Excel') ? 'xlsx' : 'csv';
+      // Rows flagged in review are skipped as promised; anything new failing here means the accounts changed underneath us.
+      if (final.entries.length < preview.entries.length) throw new Error(final.issues.at(-1)!.message);
       let created = 0;
       let skipped = 0;
       for (let i = 0; i < final.entries.length; i += 500) {
@@ -222,7 +234,8 @@ function FileImport({ file, tenant, onDone }: { file: File; tenant: string; onDo
         created += r.created;
         skipped += r.skipped;
       }
-      done(`${created} ${created === 1 ? 'entry' : 'entries'} imported${skipped ? `, ${skipped} skipped as already imported` : ''}`);
+      const entrySummary = `${created} ${created === 1 ? 'entry' : 'entries'} imported${skipped ? `, ${skipped} skipped as already imported` : ''}`;
+      done([accountSummary, entrySummary].filter(Boolean).join('; '));
     } catch (e) {
       setError((e as Error).message);
       setBusy('');
@@ -238,7 +251,7 @@ function FileImport({ file, tenant, onDone }: { file: File; tenant: string; onDo
   }
 
   if (!parsed) return error ? <p role="alert">{error}</p> : <p className="muted">Reading {file.name}…</p>;
-  const rowCount = table ? table.rows.length : ofx!.transactions.length;
+  const rowCount = table ? table.rows.length : ofx ? ofx.transactions.length : iif!.accounts.length + iif!.entries.length;
   if (!rowCount) return <Empty title={`${file.name} has no rows to import`}><button className="button" onClick={() => onDone('Empty file')}>Skip</button></Empty>;
 
   const sample = (i?: number) => (i === undefined ? '' : table!.rows.find((r) => r[i])?.[i] ?? '');
@@ -252,14 +265,16 @@ function FileImport({ file, tenant, onDone }: { file: File; tenant: string; onDo
         <div>
           <h2>{file.name}</h2>
           <span className="muted">
-            {parsed.format} · {rowCount} {ofx ? 'transactions' : 'rows'}
+            {parsed.format} · {rowCount} {ofx ? 'transactions' : iif ? 'records' : 'rows'}
             {ofx?.accountId && ` · account …${ofx.accountId.slice(-4)}`}
           </span>
         </div>
+        {!iif && (
         <div className="steps" aria-label="Progress">
-          <span aria-current={step === 'map' ? 'step' : undefined}>1 {ofx ? 'Choose account' : 'Map columns'}</span>
+          <span aria-current={step === 'map' ? 'step' : undefined}>1 {table ? 'Map columns' : 'Choose account'}</span>
           <span aria-current={step === 'review' ? 'step' : undefined}>2 Review &amp; import</span>
         </div>
+        )}
       </div>
 
       {step === 'map' && (
@@ -269,7 +284,7 @@ function FileImport({ file, tenant, onDone }: { file: File; tenant: string; onDo
               <label className="field">
                 What’s in this file?
                 <select value={kind} onChange={(e) => choose(table, e.target.value as Kind)}>
-                  {(Object.keys(kinds) as Kind[]).filter((k) => k !== 'journal').map((k) => (
+                  {(Object.keys(kinds) as Kind[]).map((k) => (
                     <option key={k} value={k}>
                       {kinds[k]}
                     </option>
@@ -377,9 +392,9 @@ function FileImport({ file, tenant, onDone }: { file: File; tenant: string; onDo
       {step === 'review' && built && (
         <>
           <p className="summary">
-            {built.kind === 'accounts'
-              ? `${built.accounts.length} accounts ready to import.`
-              : `${preview.entries.length} ${preview.entries.length === 1 ? 'entry' : 'entries'} ready with ${preview.entries.reduce((n, e) => n + e.lines.length, 0)} lines.`}{' '}
+            {fileAccounts.length > 0 && `${fileAccounts.length} accounts ready to import. `}
+            {built.kind !== 'accounts' &&
+              `${preview.entries.length} ${preview.entries.length === 1 ? 'entry' : 'entries'} ready with ${preview.entries.reduce((n, e) => n + e.lines.length, 0)} lines.`}{' '}
             {issues.length > 0 && <strong className="warn-text">{issues.length} row(s) will be skipped.</strong>}
           </p>
 
@@ -513,12 +528,18 @@ function FileImport({ file, tenant, onDone }: { file: File; tenant: string; onDo
           {error && <p role="alert">{error}</p>}
           <div className="panel-footer">
             {busy && <span className="muted">{busy}</span>}
-            <button className="button" disabled={!!busy} onClick={() => setStep('map')}>
-              Back
-            </button>
+            {iif ? (
+              <button className="button" disabled={!!busy} onClick={() => onDone('Skipped')}>
+                Skip this file
+              </button>
+            ) : (
+              <button className="button" disabled={!!busy} onClick={() => setStep('map')}>
+                Back
+              </button>
+            )}
             <button
               className="button primary"
-              disabled={!!busy || (built.kind === 'accounts' ? !built.accounts.length : !preview.entries.length)}
+              disabled={!!busy || (!fileAccounts.length && !preview.entries.length)}
               onClick={run}
             >
               Import

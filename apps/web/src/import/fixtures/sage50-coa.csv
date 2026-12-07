@@ -1,0 +1,8 @@
+Account ID,Account Description,Inactive,Account Type
+10200,Regular Checking Account,FALSE,0
+11000,Accounts Receivable,FALSE,1
+20000,Accounts Payable,FALSE,10
+39005,Capital,FALSE,16
+40000,Sales,FALSE,21
+50000,Cost of Sales,FALSE,23
+64000,Office Expense,FALSE,24

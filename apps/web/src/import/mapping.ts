@@ -38,8 +38,8 @@ export const fields: Record<Kind, Field[]> = {
     { key: 'account', label: 'Account', required: true, synonyms: ['g/l account', 'gl account', 'account', 'account id', 'account number', 'account code', 'account name'] },
     { key: 'description', label: 'Description', synonyms: ['description', 'memo', 'line description', 'details', 'narrative'] },
     { key: 'amount', label: 'Amount (+ debit, − credit)', synonyms: ['amount', 'net amount', 'signed amount'] },
-    { key: 'debit', label: 'Debit', synonyms: ['debit', 'debit amount', 'dr'] },
-    { key: 'credit', label: 'Credit', synonyms: ['credit', 'credit amount', 'cr'] },
+    { key: 'debit', label: 'Debit', synonyms: ['debit', 'debit amount', 'debit amt', 'dr'] },
+    { key: 'credit', label: 'Credit', synonyms: ['credit', 'credit amount', 'credit amt', 'cr'] },
   ],
 };
 
@@ -96,9 +96,23 @@ const typeWords: [AccountType, string[]][] = [
   ['asset', ['asset', 'bank', 'cash', 'checking', 'chequing', 'savings', 'receivable', 'a/r', 'inventory', 'prepaid', 'depreciation', 'equipment']],
 ];
 
+/**
+ * Codes other programs export. Sage 50 US chart of accounts uses numbers; QuickBooks IIF uses short codes
+ * (BANK, AR, OCASSET, FIXASSET, AP, COGS… already match the keywords below).
+ * shortcut: Sage numbers are from Sage's import docs, not a real export; confirm against a sample file.
+ */
+const typeCodes: Record<string, AccountType> = {
+  ...Object.fromEntries(['0', '1', '2', '4', '5', '6', '8'].map((c) => [c, 'asset' as const])),
+  ...Object.fromEntries(['10', '12', '14', 'ccard', 'ocliab', 'ltliab'].map((c) => [c, 'liability' as const])),
+  ...Object.fromEntries(['16', '18', '19'].map((c) => [c, 'equity' as const])),
+  ...Object.fromEntries(['21', 'inc', 'exinc'].map((c) => [c, 'income' as const])),
+  ...Object.fromEntries(['23', '24', 'exp', 'exexp'].map((c) => [c, 'expense' as const])),
+};
+
 /** 'Credit Card' → liability, 'Cost of Goods Sold' → expense … Exact type names win; then keywords, liabilities first. */
 export function accountType(raw: string): AccountType | null {
   const s = raw.trim().toLowerCase();
+  if (typeCodes[s]) return typeCodes[s];
   const exact = (['asset', 'liability', 'equity', 'income', 'expense'] as AccountType[]).find((t) => s === t || s === `${t}s`);
   if (exact) return exact;
   if (s === 'ar') return 'asset';
