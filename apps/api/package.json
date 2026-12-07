@@ -5,9 +5,9 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "start": "tsx src/server.ts",
-    "test": "DATABASE_URL=postgres://ledger:ledger@localhost:5435/ledger_test vitest run",
+    "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "db:types": "kysely-codegen --url \"${DATABASE_URL:-postgres://ledger:ledger@localhost:5435/ledger}\" --out-file src/db-types.ts --date-parser string"
+    "db:types": "kysely-codegen --url \"${DATABASE_URL:-postgres://postgres:postgres@localhost:5435/postgres}\" --out-file src/db-types.ts --date-parser string"
   },
   "dependencies": {
     "fastify": "^5.12.8",

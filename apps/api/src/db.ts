@@ -8,7 +8,9 @@ pg.types.setTypeParser(pg.types.builtins.DATE, (v) => v);
 export const db = new Kysely<DB>({
   dialect: new PostgresDialect({
     pool: new pg.Pool({
-      connectionString: process.env.DATABASE_URL ?? 'postgres://ledger:ledger@localhost:5435/ledger',
+      connectionString: process.env.DATABASE_URL ?? 'postgres://postgres:postgres@localhost:5435/postgres',
+      // shortcut: PGlite (dev/tests) is one shared session, so it gets 1 connection and requests queue; real Postgres uses 10.
+      max: Number(process.env.DB_POOL_MAX ?? 10),
     }),
   }),
 });

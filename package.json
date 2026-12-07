@@ -3,14 +3,15 @@
   "private": true,
   "packageManager": "pnpm@12.26.0",
   "scripts": {
-    "db:up": "docker compose up -d --wait db",
-    "db:migrate": "dbmate --url \"${DATABASE_URL:-postgres://ledger:ledger@localhost:5435/ledger?sslmode=disable}\" --no-dump-schema up",
-    "db:types": "\"$npm_execpath\" --filter api db:types",
-    "dev": "\"$npm_execpath\" -r --parallel dev",
-    "test": "DATABASE_URL=\"postgres://ledger:ledger@localhost:5435/ledger_test?sslmode=disable\" \"$npm_execpath\" db:migrate && \"$npm_execpath\" -r test",
+    "db:migrate": "dbmate --url \"${DATABASE_URL:-postgres://postgres:postgres@localhost:5435/postgres?sslmode=disable}\" --no-dump-schema migrate",
+    "db:types": "node scripts/pglite.mjs memory:// 5437 \"\\\"$npm_execpath\\\" db:migrate && \\\"$npm_execpath\\\" --filter api db:types\"",
+    "dev": "node scripts/pglite.mjs .pglite/dev 5435 \"\\\"$npm_execpath\\\" db:migrate && \\\"$npm_execpath\\\" -r --parallel dev\"",
+    "test": "node scripts/pglite.mjs memory:// 5436 \"\\\"$npm_execpath\\\" db:migrate && \\\"$npm_execpath\\\" -r test\"",
     "typecheck": "\"$npm_execpath\" -r typecheck"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.1",
+    "@electric-sql/pglite-socket": "^0.3.1",
     "dbmate": "^2.38.2"
   }
 }
