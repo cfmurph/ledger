@@ -1,15 +1,24 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, type Account, type AccountType, type TrialRow } from './api';
-import { fmt, naturalBalance } from './money';
+import { fmt, naturalBalance, sum } from './money';
+import { Empty, Menu, PageHeader, toast } from './ui';
 
 const types: AccountType[] = ['asset', 'liability', 'equity', 'income', 'expense'];
+const plural: Record<AccountType, string> = {
+  asset: 'Assets',
+  liability: 'Liabilities',
+  equity: 'Equity',
+  income: 'Income',
+  expense: 'Expenses',
+};
 
 export function Accounts({ tenant }: { tenant: string }) {
-  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [accounts, setAccounts] = useState<Account[]>();
   const [balances, setBalances] = useState<Record<string, string>>({});
   const [search, setSearch] = useState('');
   const [type, setType] = useState('');
   const [error, setError] = useState('');
+  const [formError, setFormError] = useState('');
   const panel = useRef<HTMLDialogElement>(null);
 
   const load = () => {
@@ -25,93 +34,127 @@ export function Accounts({ tenant }: { tenant: string }) {
     e.preventDefault();
     const form = e.currentTarget;
     try {
-      await api(tenant, '/accounts', Object.fromEntries(new FormData(form)));
+      const a = await api<Account>(tenant, '/accounts', Object.fromEntries(new FormData(form)));
       form.reset();
-      setError('');
+      setFormError('');
       panel.current?.close();
+      toast(`Account ${a.code} · ${a.name} added.`);
       load();
     } catch (err) {
-      setError((err as Error).message);
+      setFormError((err as Error).message);
     }
   }
 
   const q = search.toLowerCase();
-  const shown = accounts.filter(
+  const shown = (accounts ?? []).filter(
     (a) => (!type || a.type === type) && (!q || `${a.code} ${a.name}`.toLowerCase().includes(q)),
   );
+  const open = () => (setFormError(''), panel.current?.showModal());
 
   return (
-    <section className="card">
-      <div className="toolbar">
-        <input type="search" aria-label="Search accounts" placeholder="Search by name or code" value={search} onChange={(e) => setSearch(e.target.value)} />
-        <select aria-label="Filter by type" value={type} onChange={(e) => setType(e.target.value)}>
-          <option value="">All types</option>
-          {types.map((t) => (
-            <option key={t}>{t}</option>
-          ))}
-        </select>
-        <span className="spacer" />
-        <button className="primary" onClick={() => panel.current?.showModal()}>
-          New
+    <>
+      <PageHeader title="Chart of accounts">
+        <button className="button primary" onClick={open}>
+          New account
         </button>
-      </div>
-      {error && !panel.current?.open && <p role="alert">{error}</p>}
+      </PageHeader>
+      {error && <p role="alert">{error}</p>}
 
-      <table>
-        <thead>
-          <tr>
-            <th>Code</th>
-            <th>Name</th>
-            <th>Type</th>
-            <th className="num">Balance</th>
-            <th>Action</th>
-          </tr>
-        </thead>
-        <tbody>
-          {shown.map((a) => (
-            <tr key={a.id}>
-              <td>{a.code}</td>
-              <td>{a.name}</td>
-              <td className="cap">{a.type}</td>
-              <td className="num">{fmt(balances[a.id] ?? '0')}</td>
-              <td>
-                <a href={`#/journal?account=${a.id}`}>View register</a>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {!shown.length && <p className="muted">{accounts.length ? 'No accounts match.' : 'No accounts yet. Click New to add one.'}</p>}
+      <section className="card flush">
+        <div className="card-toolbar">
+          <input type="search" aria-label="Search accounts" placeholder="Search by name or number" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <select aria-label="Filter by type" value={type} onChange={(e) => setType(e.target.value)}>
+            <option value="">All types</option>
+            {types.map((t) => (
+              <option key={t} value={t}>
+                {plural[t]}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {accounts && !shown.length ? (
+          <Empty title={accounts.length ? 'No accounts match' : 'No accounts yet'}>
+            {!accounts.length && (
+              <button className="button primary" onClick={open}>
+                Add your first account
+              </button>
+            )}
+          </Empty>
+        ) : (
+          <table className="list-table">
+            <thead>
+              <tr>
+                <th className="c-code">Number</th>
+                <th>Name</th>
+                <th className="num">Balance</th>
+                <th className="c-del" />
+              </tr>
+            </thead>
+            {types.map((t) => {
+              const group = shown.filter((a) => a.type === t);
+              if (!group.length) return null;
+              return (
+                <Fragment key={t}>
+                  <tbody>
+                    <tr className="group-head">
+                      <th colSpan={2}>{plural[t]}</th>
+                      <th className="num">{fmt(sum(group.map((a) => balances[a.id] ?? '0')))}</th>
+                      <th />
+                    </tr>
+                    {group.map((a) => (
+                      <tr key={a.id}>
+                        <td className="muted">{a.code}</td>
+                        <td>
+                          <a href={`#/journal?account=${a.id}`}>{a.name}</a>
+                        </td>
+                        <td className="num">{fmt(balances[a.id] ?? '0')}</td>
+                        <td>
+                          <Menu label={`Actions for ${a.name}`}>
+                            <a href={`#/journal?account=${a.id}`}>View register</a>
+                          </Menu>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </Fragment>
+              );
+            })}
+          </table>
+        )}
+      </section>
 
       {/* Native modal dialog: focus trap and Esc-to-close for free. */}
       <dialog ref={panel} className="side-panel" aria-labelledby="new-account-title">
         <form onSubmit={add}>
           <h2 id="new-account-title">New account</h2>
-          <label>
+          <label className="field">
             Account type
             <select name="type">
               {types.map((t) => (
-                <option key={t}>{t}</option>
+                <option key={t} value={t}>
+                  {plural[t]}
+                </option>
               ))}
             </select>
           </label>
-          <label>
+          <label className="field">
             Name
             <input name="name" required />
           </label>
-          <label>
+          <label className="field">
             Number
             <input name="code" required />
           </label>
-          {error && <p role="alert">{error}</p>}
-          <div className="row">
-            <button type="button" onClick={() => panel.current?.close()}>
+          {formError && <p role="alert">{formError}</p>}
+          <div className="panel-footer">
+            <button type="button" className="button" onClick={() => panel.current?.close()}>
               Cancel
             </button>
-            <button className="primary">Save</button>
+            <button className="button primary">Save</button>
           </div>
         </form>
       </dialog>
-    </section>
+    </>
   );
 }

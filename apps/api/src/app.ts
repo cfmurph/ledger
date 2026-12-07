@@ -162,6 +162,26 @@ export function buildApp(opts: { logger?: boolean } = {}) {
     });
   });
 
+  // Income and expenses per calendar month of one year, for the dashboard chart. Months with no activity are omitted.
+  app.get('/reports/monthly', (req) => {
+    const { year } = z.object({ year: z.coerce.number().int().min(1900).max(9999) }).parse(req.query);
+    return run(req, async (trx) =>
+      (
+        await sql<{ month: number; income: string; expenses: string }>`
+          select extract(month from e.date)::int as month,
+                 coalesce(-sum(l.amount) filter (where a.type = 'income'), 0.0000) as income,
+                 coalesce(sum(l.amount) filter (where a.type = 'expense'), 0.0000) as expenses
+          from journal_lines l
+          join journal_entries e on e.id = l.entry_id and e.status = 'posted'
+          join accounts a on a.id = l.account_id
+          where a.type in ('income', 'expense')
+            and e.date >= make_date(${year}, 1, 1) and e.date < make_date(${year} + 1, 1, 1)
+          group by 1
+          order by 1`.execute(trx)
+      ).rows,
+    );
+  });
+
   app.get('/reports/balance-sheet', (req) => {
     const q = z.object({ asOf: date }).parse(req.query);
     return run(req, async (trx) => {

@@ -25,3 +25,15 @@ export function period(p: Exclude<Period, 'custom'>, now = new Date()) {
   }[p];
   return { from, to };
 }
+
+const dateFmt = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+/** '2026-12-04' → 'Dec 4, 2026'. Built as a local date: `new Date('2026-12-04')` would be UTC and show Dec 3 in the Americas. */
+export function fmtDate(s: string) {
+  const [y, m, d] = s.split('-').map(Number);
+  return dateFmt.format(new Date(y, m - 1, d));
+}
+
+/** Short month names in the user's locale: ['Jan', 'Feb', …]. */
+export const monthNames = Array.from({ length: 12 }, (_, i) =>
+  new Intl.DateTimeFormat(undefined, { month: 'short' }).format(new Date(2000, i, 1)),
+);

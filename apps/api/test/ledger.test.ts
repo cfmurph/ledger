@@ -138,6 +138,21 @@ describe('ledger', () => {
     expect((await call('999999999', 'GET', '/company')).status).toBe(404);
   });
 
+  it('totals income and expenses by month, posted entries only', async () => {
+    const { tenant, acct } = await newTenant();
+    await entry(tenant, '2026-01-31', [[acct.cash, '100'], [acct.revenue, '-100']]);
+    await entry(tenant, '2026-02-01', [[acct.rent, '40'], [acct.cash, '-40']]);
+    await entry(tenant, '2026-02-15', [[acct.cash, '25.5'], [acct.revenue, '-25.5']]);
+    await entry(tenant, '2026-02-20', [[acct.rent, '999'], [acct.cash, '-999']], false); // draft: excluded
+    await entry(tenant, '2025-12-31', [[acct.cash, '7'], [acct.revenue, '-7']]); // other year: excluded
+    const res = await call(tenant, 'GET', '/reports/monthly?year=2026');
+    expect(res.body).toEqual([
+      { month: 1, income: '100.0000', expenses: '0.0000' },
+      { month: 2, income: '25.5000', expenses: '40.0000' },
+    ]);
+    expect((await call(tenant, 'GET', '/reports/monthly?year=abc')).status).toBe(400);
+  });
+
   it('produces the expected P&L, balance sheet and trial balance', async () => {
     const { tenant, acct } = await newTenant();
     await entry(tenant, '2026-01-05', [[acct.cash, '1000'], [acct.equity, '-1000']]); // owner invests

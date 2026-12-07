@@ -1,7 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { api, type AccountType, type ReportRow, type TrialRow } from './api';
-import { period, periods, today, type Period } from './dates';
+import { fmtDate, period, periods, today, type Period } from './dates';
 import { fmt, sum } from './money';
+import { PageHeader } from './ui';
 
 const reports = {
   pnl: { title: 'Profit and Loss', blurb: 'Income and expenses for a period, and the net income left over.' },
@@ -23,7 +24,7 @@ export function ReportList() {
     <div key={name} className="report-card">
       <a href={`#/reports/${name}`}>{reports[name].title}</a>
       <button
-        className="icon star"
+        className="star"
         aria-pressed={favorites.includes(name)}
         aria-label={`Favorite ${reports[name].title}`}
         onClick={() => toggle(name)}
@@ -38,6 +39,7 @@ export function ReportList() {
 
   return (
     <>
+      <PageHeader title="Reports" />
       {favs.length > 0 && (
         <section className="card">
           <h2>Favorites</h2>
@@ -77,18 +79,35 @@ export function ReportView({ tenant, name, company }: { tenant: string; name: st
     };
   }, [from, to]);
 
-  if (!(name in reports)) return <p className="card">Unknown report.</p>;
+  if (!(name in reports)) return <PageHeader title="Unknown report" />;
   const { title } = reports[name as ReportName];
   const range =
-    name === 'pnl' ? `${from} – ${to}` : name === 'balance-sheet' ? `As of ${to}` : `All posted entries through ${today()}`;
+    name === 'pnl'
+      ? `${fmtDate(from)} – ${fmtDate(to)}`
+      : name === 'balance-sheet'
+        ? `As of ${fmtDate(to)}`
+        : `All posted entries through ${fmtDate(today())}`;
 
   return (
     <>
-      <div className="toolbar no-print">
-        <a href="#/reports">← Back to report list</a>
+      <PageHeader
+        title={
+          <>
+            <a className="crumb" href="#/reports">
+              Reports
+            </a>{' '}
+            <span className="muted">/</span> {title}
+          </>
+        }
+      >
+        <button className="button no-print" onClick={() => print()}>
+          Print
+        </button>
+      </PageHeader>
+      <div className="filter-bar no-print">
         {name !== 'trial-balance' && (
-          <label>
-            Report period{' '}
+          <label className="field">
+            Report period
             <select value={preset} onChange={(e) => setPreset(e.target.value as Period)}>
               {Object.entries(periods).map(([k, v]) => (
                 <option key={k} value={k}>
@@ -101,17 +120,22 @@ export function ReportView({ tenant, name, company }: { tenant: string; name: st
         {preset === 'custom' && name !== 'trial-balance' && (
           <>
             {name === 'pnl' && (
-              <input type="date" aria-label="From" value={custom.from} onChange={(e) => setCustom({ ...custom, from: e.target.value })} />
+              <label className="field">
+                From
+                <input type="date" value={custom.from} onChange={(e) => setCustom({ ...custom, from: e.target.value })} />
+              </label>
             )}
-            <input type="date" aria-label="To" value={custom.to} onChange={(e) => setCustom({ ...custom, to: e.target.value })} />
+            <label className="field">
+              {name === 'pnl' ? 'To' : 'As of'}
+              <input type="date" value={custom.to} onChange={(e) => setCustom({ ...custom, to: e.target.value })} />
+            </label>
           </>
         )}
-        <span className="spacer" />
-        <button onClick={() => print()}>Print</button>
+        {name === 'trial-balance' && <span className="muted">Covers every posted entry to date.</span>}
       </div>
       {error && <p role="alert">{error}</p>}
 
-      <section className="card report">
+      <section className="card report-sheet">
         <header className="report-head">
           <div>{company}</div>
           <h2>{title}</h2>
