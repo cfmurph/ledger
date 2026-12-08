@@ -17,6 +17,12 @@ export const Icon = {
   Search: svg(<path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM21 21l-5-5" />),
   More: svg(<path d="M5 12h.01M12 12h.01M19 12h.01" strokeWidth="3" />),
   Chevron: svg(<path d="M6 9l6 6 6-6" />),
+  Team: svg(<path d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21v-1a6 6 0 0 1 12 0v1M16 3.5a4 4 0 0 1 0 7M18 14a6 6 0 0 1 4 6v1" />),
+  Scissors: svg(<path d="M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM8.1 7.9L20 20M8.1 16.1L20 4" />),
+  Box: svg(<path d="M3 7l9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4M12 11v10" />),
+  Calendar: svg(<path d="M4 5h16v16H4zM4 10h16M8 3v4M16 3v4" />),
+  Register: svg(<path d="M3 10h18v11H3zM6 10V4h12v6M7 14h2M11 14h2M15 14h2M7 17h10" />),
+  Wallet: svg(<path d="M3 7h16a2 2 0 0 1 2 2v10H3zM3 7V5h13v2M16 13h2" />),
 };
 
 /** Closes the menu a clicked item belongs to. */

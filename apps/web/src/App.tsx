@@ -1,16 +1,22 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Accounts } from './Accounts';
 import { api, type Company, type Me } from './api';
+import { Products, Services } from './Catalog';
 import { Home } from './Home';
 import { Import } from './import/Import';
 import { JournalForm, JournalList } from './Journal';
 import { Login } from './Login';
 import { ReportList, ReportView } from './Reports';
 import { Settings } from './Settings';
+import { Team } from './Team';
 import { closeMenu, Empty, Icon, Toasts } from './ui';
 
+// Barbers see only the shop screens; the books are the owner's.
 const nav = [
   { href: '#/', label: 'Home', icon: Icon.Home },
+  { href: '#/team', label: 'Team', icon: Icon.Team },
+  { href: '#/services', label: 'Services', icon: Icon.Scissors, barber: true },
+  { href: '#/products', label: 'Products', icon: Icon.Box, barber: true },
   { href: '#/journal', label: 'Journal', icon: Icon.Journal },
   { href: '#/reports', label: 'Reports', icon: Icon.Reports },
   { href: '#/accounts', label: 'Chart of accounts', icon: Icon.Accounts },
@@ -68,7 +74,7 @@ export function App() {
   }, []);
 
   const screens: Record<string, ReactNode> = {
-    '': <Home tenant={tenant} company={company} />,
+    '': me?.role === 'barber' ? <Services readOnly /> : <Home tenant={tenant} company={company} />,
     accounts: <Accounts tenant={tenant} />,
     journal:
       sub === 'new' ? (
@@ -79,6 +85,9 @@ export function App() {
     reports: sub ? <ReportView tenant={tenant} name={sub} company={company} /> : <ReportList />,
     import: <Import tenant={tenant} />,
     settings: companyRow && <Settings company={companyRow} onSaved={load} />,
+    team: <Team />,
+    services: <Services readOnly={me?.role !== 'owner'} />,
+    products: <Products readOnly={me?.role !== 'owner'} />,
   };
 
   if (me === undefined) return null;
@@ -91,7 +100,7 @@ export function App() {
           <Icon.Logo /> Ledger
         </a>
         <nav aria-label="Main">
-          {nav.map(({ href, label, icon: I }) => (
+          {nav.filter((n) => me.role === 'owner' || n.barber).map(({ href, label, icon: I }) => (
             <a key={href} href={href} aria-current={`#/${section}` === href ? 'page' : undefined}>
               <I /> {label}
             </a>

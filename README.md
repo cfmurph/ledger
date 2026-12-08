@@ -21,9 +21,9 @@ Production needs a real Postgres 17+: set `DATABASE_URL` (and leave `DB_POOL_MAX
 - `audit_log` records every change and is append-only.
 
 ## API
-Sign up (`POST /signup` creates the shop, its owner login and a barber-shop chart of accounts) or sign in (`POST /login`); both set an HttpOnly `sid` session cookie that every other route needs. Only the shop owner may use the ledger routes below. The API accepts JSON bodies only.
+Sign up (`POST /signup` creates the shop, its owner login and a barber-shop chart of accounts) or sign in (`POST /login`); both set an HttpOnly `sid` session cookie that every other route needs. Barbers (logins the owner gives from Team) may read the team, services and products; everything else is owner-only. The API accepts JSON bodies only.
 
-`POST /signup` · `POST /login` · `POST /logout` · `GET /me` · `GET /company` · `PUT /settings` · `GET|POST /accounts` · `GET|POST /entries` · `POST /entries/:id/post` · `POST /entries/:id/reverse` · `PUT /period-lock` · `GET /reports/trial-balance` · `GET /reports/pnl?from=&to=` · `GET /reports/monthly?year=` · `GET /reports/balance-sheet?asOf=` · `POST /import/accounts` · `POST /import/entries`
+`POST /signup` · `POST /login` · `POST /logout` · `GET /me` · `GET /company` · `PUT /settings` · `GET|POST /staff` · `PUT /staff/:id` · `POST /staff/:id/login` · `GET|POST /services` · `PUT /services/:id` · `GET|POST /products` · `PUT /products/:id` · `GET|POST /accounts` · `GET|POST /entries` · `POST /entries/:id/post` · `POST /entries/:id/reverse` · `PUT /period-lock` · `GET /reports/trial-balance` · `GET /reports/pnl?from=&to=` · `GET /reports/monthly?year=` · `GET /reports/balance-sheet?asOf=` · `POST /import/accounts` · `POST /import/entries`
 
 ## Importing data
 **Import data** in the web app takes several files at once and parses them in the browser; only normalized rows reach the API.

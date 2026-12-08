@@ -1095,3 +1095,37 @@ p.warn-text {
   gap: 14px;
   max-width: 420px;
 }
+dialog.side-panel {
+  overflow-y: auto;
+}
+.hours {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin: 0;
+  display: grid;
+  gap: 4px;
+}
+.hours legend {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-2);
+  padding: 0 4px;
+}
+.hours-row {
+  display: grid;
+  grid-template-columns: 72px 1fr 1fr;
+  gap: 8px;
+  align-items: center;
+}
+.hours-row .check {
+  min-height: 0;
+}
+tr.muted td {
+  color: var(--muted);
+}
+.menu-panel button.link {
+  display: block;
+  width: 100%;
+  padding: 8px 12px;
+}

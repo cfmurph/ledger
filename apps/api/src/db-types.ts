@@ -75,14 +75,54 @@ export interface PeriodLocks {
   tenant_id: Generated<Int8>;
 }
 
+export interface Products {
+  active: Generated<boolean>;
+  avg_cost: Generated<Numeric>;
+  id: Generated<Int8>;
+  name: string;
+  price: Numeric;
+  reorder_at: Generated<number>;
+  sku: string | null;
+  taxable: Generated<boolean>;
+  tenant_id: Generated<Int8>;
+}
+
 export interface SchemaMigrations {
   version: string;
+}
+
+export interface Services {
+  active: Generated<boolean>;
+  id: Generated<Int8>;
+  minutes: number;
+  name: string;
+  price: Numeric;
+  taxable: Generated<boolean>;
+  tenant_id: Generated<Int8>;
 }
 
 export interface Sessions {
   expires_at: Timestamp;
   token_hash: string;
   user_id: Int8;
+}
+
+export interface Staff {
+  active: Generated<boolean>;
+  commission_pct: Generated<Numeric>;
+  id: Generated<Int8>;
+  name: string;
+  pay_type: string;
+  rent_amount: Generated<Numeric>;
+  tenant_id: Generated<Int8>;
+}
+
+export interface StaffHours {
+  end_time: string;
+  staff_id: Int8;
+  start_time: string;
+  tenant_id: Generated<Int8>;
+  weekday: number;
 }
 
 export interface Tenants {
@@ -107,6 +147,7 @@ export interface Users {
   id: Generated<Int8>;
   password_hash: string;
   role: string;
+  staff_id: Int8 | null;
   tenant_id: Int8;
 }
 
@@ -116,8 +157,12 @@ export interface DB {
   journal_entries: JournalEntries;
   journal_lines: JournalLines;
   period_locks: PeriodLocks;
+  products: Products;
   schema_migrations: SchemaMigrations;
+  services: Services;
   sessions: Sessions;
+  staff: Staff;
+  staff_hours: StaffHours;
   tenants: Tenants;
   trial_balance: TrialBalance;
   users: Users;

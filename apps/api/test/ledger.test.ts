@@ -2,6 +2,7 @@ import { sql } from 'kysely';
 import { afterAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { db } from '../src/db.js';
+import { signup } from './helpers.js';
 
 const app = buildApp();
 afterAll(async () => {
@@ -13,14 +14,6 @@ afterAll(async () => {
 async function call(tenant: string, method: 'GET' | 'POST' | 'PUT', url: string, payload?: object) {
   const res = await app.inject({ method, url, payload, headers: { cookie: tenant } });
   return { status: res.statusCode, body: res.json() };
-}
-
-let shops = 0;
-export async function signup(app: ReturnType<typeof buildApp>, email = `owner${Date.now()}-${shops++}@test.dev`) {
-  const res = await app.inject({ method: 'POST', url: '/signup', payload: { shop: 'test', email, password: 'correct horse', timezone: 'America/Chicago' } });
-  expect(res.statusCode).toBe(201);
-  const cookie = String(res.headers['set-cookie']).split(';')[0];
-  return { cookie, tenantId: res.json().tenantId as string, email };
 }
 
 // A fresh signed-in shop plus a small test chart of accounts; returns its cookie, id and account ids by name.

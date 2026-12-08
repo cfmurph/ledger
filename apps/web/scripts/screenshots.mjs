@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 
 const [email, password, out = 'screenshots', base = 'http://localhost:5173'] = process.argv.slice(2);
-const routes = { home: '/', journal: '/journal', 'journal-new': '/journal/new', accounts: '/accounts', reports: '/reports', pnl: '/reports/pnl', 'balance-sheet': '/reports/balance-sheet', import: '/import', settings: '/settings' };
+const routes = { home: '/', journal: '/journal', 'journal-new': '/journal/new', accounts: '/accounts', reports: '/reports', pnl: '/reports/pnl', 'balance-sheet': '/reports/balance-sheet', import: '/import', settings: '/settings', team: '/team', services: '/services', products: '/products' };
 const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
