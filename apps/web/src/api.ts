@@ -24,7 +24,7 @@ export type Entry = {
 };
 export type TrialRow = { account_id: string; code: string; name: string; type: AccountType; debit: string; credit: string };
 export type ReportRow = { account_id: string | null; code: string | null; name: string; type: AccountType; amount: string };
-export type Me = { userId: string; tenantId: string; role: 'owner' | 'barber'; staffId: string | null };
+export type Me = { userId: string; tenantId: string; role: 'owner' | 'admin' | 'barber'; staffId: string | null };
 export type Company = {
   id: string;
   name: string;

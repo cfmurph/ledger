@@ -227,7 +227,9 @@ const t4Boxes = [
 
 /** Saves rows as a CSV file the accountant or tax software can open. */
 function downloadCsv(name: string, rows: (string | number)[][]) {
-  const text = rows.map((r) => r.map((c) => `"${String(c).replaceAll('"', '""')}"`).join(',')).join('\r\n');
+  // A text cell starting with = + - @ would run as a formula in Excel; the leading ' keeps it text. Numbers stay numbers.
+  const cell = (c: string | number) => (typeof c === 'string' && /^[=+\-@]/.test(c) && !/^-?\d/.test(c) ? `'${c}` : String(c));
+  const text = rows.map((r) => r.map((c) => `"${cell(c).replaceAll('"', '""')}"`).join(',')).join('\r\n');
   const a = Object.assign(document.createElement('a'), {
     href: URL.createObjectURL(new Blob([text], { type: 'text/csv' })),
     download: name,

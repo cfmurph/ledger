@@ -7,7 +7,7 @@ import { db, withTenant } from './db.js';
 import type { DB } from './db-types.js';
 import { SHOP_ACCOUNTS } from './shop/accounts.js';
 
-export type Role = 'owner' | 'barber';
+export type Role = 'owner' | 'admin' | 'barber';
 export type Session = { userId: string; tenantId: string; role: Role; staffId: string | null };
 
 declare module 'fastify' {
@@ -50,7 +50,7 @@ async function startSession(reply: FastifyReply, userId: string) {
     .insertInto('sessions')
     .values({ token_hash: sha256(token), user_id: userId, expires_at: sql`now() + make_interval(days => ${DAYS})` })
     .execute();
-  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  const secure = process.env.NODE_ENV === 'development' ? '' : '; Secure'; // https-only everywhere but local dev
   reply.header('set-cookie', `sid=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${DAYS * 86400}${secure}`);
 }
 
@@ -62,18 +62,28 @@ export async function sessionOf(req: FastifyRequest): Promise<Session | undefine
   const row = await db
     .selectFrom('sessions')
     .innerJoin('users', 'users.id', 'sessions.user_id')
+    .leftJoin('staff', 'staff.id', 'users.staff_id')
     .select(['users.id as userId', 'users.tenant_id as tenantId', 'users.role', 'users.staff_id as staffId'])
     .where('sessions.token_hash', '=', sha256(token))
+    .where((eb) => eb.or([eb('users.staff_id', 'is', null), eb('staff.active', '=', true)])) // a deactivated barber is signed out
     .where('sessions.expires_at', '>', sql<Date>`now()`)
     .executeTakeFirst();
   return row && { ...row, role: row.role as Role };
 }
 
-/** Runs fn in the session's tenant as ledger_app. Owner-only unless the route lists other roles. */
+/** The signed-in session, if it may manage the shop (the owner or an admin). */
+function manager(req: FastifyRequest) {
+  const s = req.session;
+  if (!s) throw httpError(401, 'please sign in');
+  if (s.role === 'barber') throw httpError(403, 'only the shop owner or an admin can do that');
+  return s;
+}
+
+/** Runs fn in the session's tenant as ledger_app. Owner (and admin) only unless the route lists other roles. */
 export function run<T>(req: FastifyRequest, fn: (trx: Transaction<DB>) => Promise<T>, roles: Role[] = ['owner']) {
   const s = req.session;
   if (!s) throw httpError(401, 'please sign in');
-  if (!roles.includes(s.role)) throw httpError(403, 'only the shop owner can do that');
+  if (!roles.includes(s.role === 'admin' ? 'owner' : s.role)) manager(req); // admins can do whatever the owner can
   return withTenant(s.tenantId, `user:${s.userId}`, fn);
 }
 
@@ -85,9 +95,12 @@ const Login = z.object({ email, password: z.string() });
 const slugify = (s: string) =>
   `${s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'shop'}-${randomBytes(2).toString('hex')}`;
 
+// Password guessing and scrypt-heavy floods: a few tries a minute per IP.
+const tight = { max: 10, timeWindow: '1 minute' };
+
 export function authRoutes(app: FastifyInstance) {
   // Creates the shop, its owner login and the shop's chart of accounts in one transaction.
-  app.post('/signup', async (req, reply) => {
+  app.post('/signup', { config: { rateLimit: tight } }, async (req, reply) => {
     const b = Signup.parse(req.body);
     if (!validZone(b.timezone)) throw httpError(400, 'unknown timezone');
     const hash = await hashPassword(b.password);
@@ -111,11 +124,12 @@ export function authRoutes(app: FastifyInstance) {
     return reply.code(201).send({ tenantId: user.tenant_id, role: 'owner' });
   });
 
-  app.post('/login', async (req, reply) => {
+  app.post('/login', { config: { rateLimit: tight } }, async (req, reply) => {
     const b = Login.parse(req.body);
-    const user = await db.selectFrom('users').selectAll().where('email', '=', b.email).executeTakeFirst();
+    const user = await db.selectFrom('users').leftJoin('staff', 'staff.id', 'users.staff_id').selectAll('users').select('staff.active').where('email', '=', b.email).executeTakeFirst();
     const ok = await checkPassword(b.password, user?.password_hash ?? (await dummyHash));
     if (!user || !ok) throw httpError(401, 'wrong email or password');
+    if (user.active === false) throw httpError(401, 'this sign-in has been turned off; ask the shop owner');
     await startSession(reply, user.id);
     return { tenantId: user.tenant_id, role: user.role };
   });
@@ -125,5 +139,54 @@ export function authRoutes(app: FastifyInstance) {
     if (token) await db.deleteFrom('sessions').where('token_hash', '=', sha256(token)).execute();
     reply.header('set-cookie', 'sid=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
     return { ok: true };
+  });
+
+  // Who can sign in to this shop. Users live outside row-level security, so every query names the tenant.
+  app.get('/users', (req) => {
+    const s = manager(req);
+    return db
+      .selectFrom('users')
+      .leftJoin('staff', 'staff.id', 'users.staff_id')
+      .select(['users.id', 'users.email', 'users.role', 'users.staff_id', 'staff.name as staff_name'])
+      .where('users.tenant_id', '=', s.tenantId)
+      .orderBy('users.id')
+      .execute();
+  });
+
+  // Adds an admin: someone who manages the shop (a manager or bookkeeper) without being a barber.
+  app.post('/users', async (req, reply) => {
+    const s = manager(req);
+    const b = z.object({ email, password }).parse(req.body);
+    if (await db.selectFrom('users').select('id').where('email', '=', b.email).executeTakeFirst()) throw httpError(409, 'that email already has a login');
+    const user = await db
+      .insertInto('users')
+      .values({ tenant_id: s.tenantId, email: b.email, password_hash: await hashPassword(b.password), role: 'admin' })
+      .returning(['id', 'email', 'role', 'staff_id'])
+      .executeTakeFirstOrThrow();
+    return reply.code(201).send(user);
+  });
+
+  // Makes a login an admin, or back to a barber who sees only their own work. The owner's login can't be changed.
+  app.put('/users/:id', async (req) => {
+    const s = manager(req);
+    const { id: userId } = z.object({ id: z.string().regex(/^\d+$/) }).parse(req.params);
+    const { role } = z.object({ role: z.enum(['admin', 'barber']) }).parse(req.body);
+    const user = await db.selectFrom('users').selectAll().where('id', '=', userId).where('tenant_id', '=', s.tenantId).executeTakeFirst();
+    if (!user) throw httpError(404, 'no such login');
+    if (user.role === 'owner') throw httpError(400, "the owner's login can't be changed");
+    if (role === 'barber' && !user.staff_id) throw httpError(400, 'only a login linked to a barber can be a barber');
+    return db.updateTable('users').set({ role }).where('id', '=', userId).returning(['id', 'email', 'role', 'staff_id']).executeTakeFirstOrThrow();
+  });
+
+  // Removes a login and signs it out everywhere (sessions go with it).
+  app.delete('/users/:id', async (req) => {
+    const s = manager(req);
+    const { id: userId } = z.object({ id: z.string().regex(/^\d+$/) }).parse(req.params);
+    const user = await db.selectFrom('users').select(['id', 'role']).where('id', '=', userId).where('tenant_id', '=', s.tenantId).executeTakeFirst();
+    if (!user) throw httpError(404, 'no such login');
+    if (user.role === 'owner') throw httpError(400, "the owner's login can't be removed");
+    if (user.id === s.userId) throw httpError(400, "you can't remove your own login");
+    await db.deleteFrom('users').where('id', '=', userId).execute();
+    return { removed: userId };
   });
 }

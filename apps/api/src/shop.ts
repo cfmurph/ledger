@@ -41,7 +41,10 @@ export function shopRoutes(app: FastifyInstance) {
       async (trx) => {
         const staff = await trx.selectFrom('staff').selectAll().orderBy('name').execute();
         const hours = await trx.selectFrom('staff_hours').selectAll().orderBy('weekday').execute();
-        return staff.map((s) => ({ ...s, hours: hours.filter((h) => h.staff_id === s.id) }));
+        const me = req.session!;
+        // Barbers see colleagues' names and hours for the calendar, but only their own pay.
+        const shown = me.role === 'barber' ? staff.map((s) => (s.id === me.staffId ? s : { id: s.id, name: s.name, active: s.active })) : staff;
+        return shown.map((s) => ({ ...s, hours: hours.filter((h) => h.staff_id === s.id) }));
       },
       [...everyone],
     ),

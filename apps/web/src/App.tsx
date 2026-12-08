@@ -96,12 +96,12 @@ export function App() {
     reports: sub === 'gst' ? companyRow && <Gst company={companyRow} /> : sub === 'tax-pack' ? <TaxPack /> : sub ? <ReportView tenant={tenant} name={sub} company={company} /> : <ReportList />,
     expense: companyRow && <Expense company={companyRow} />,
     import: <Import tenant={tenant} />,
-    settings: companyRow && <Settings company={companyRow} onSaved={load} />,
+    settings: companyRow && me && <Settings company={companyRow} me={me} onSaved={load} />,
     team: <Team />,
     pay: me && <BarberPay me={me} />,
     close: <Close />,
-    services: <Services readOnly={me?.role !== 'owner'} />,
-    products: me?.role === 'owner' ? <Inventory /> : <Products readOnly />,
+    services: <Services readOnly={me?.role === 'barber'} />,
+    products: me?.role !== 'barber' ? <Inventory /> : <Products readOnly />,
     checkout: me && companyRow && <Checkout me={me} company={companyRow} prefill={Object.fromEntries(params)} />,
   };
 
@@ -115,7 +115,7 @@ export function App() {
           <Icon.Logo /> Ledger
         </a>
         <nav aria-label="Main">
-          {nav.filter((n) => me.role === 'owner' || n.barber).map(({ href, label, icon: I }) => (
+          {nav.filter((n) => me.role !== 'barber' || n.barber).map(({ href, label, icon: I }) => (
             <a key={href} href={href} aria-current={`#/${section}` === href ? 'page' : undefined}>
               <I /> {label}
             </a>
@@ -130,7 +130,7 @@ export function App() {
               {company} <Icon.Chevron />
             </summary>
             <div className="menu-panel" onClick={closeMenu}>
-              {me.role === 'owner' && <a href="#/settings">Settings</a>}
+              {me.role !== 'barber' && <a href="#/settings">Settings</a>}
               <button className="link" onClick={() => api('/logout', {}).then(() => setMe(null))}>
                 Sign out
               </button>

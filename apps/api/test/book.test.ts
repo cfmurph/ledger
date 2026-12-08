@@ -10,8 +10,9 @@ afterAll(async () => {
   await db.destroy();
 });
 
+let customers = 0;
 const pub = async (method: 'GET' | 'POST', url: string, payload?: object) => {
-  const res = await app.inject({ method, url, payload });
+  const res = await app.inject({ method, url, payload, remoteAddress: `10.1.0.${(customers++ % 250) + 1}` }); // a different customer each time
   return { status: res.statusCode, body: res.json() };
 };
 const allWeek = (start: string, end: string) => [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({ weekday, start_time: start, end_time: end }));

@@ -23,7 +23,7 @@ export function Calendar({ me, company, date }: { me: Me; company: Company; date
       (e: Error) => setError(e.message),
     );
   useEffect(() => {
-    api<Staff[]>('/staff').then((s) => setStaff(s.filter((x) => x.active && (me.role === 'owner' || x.id === me.staffId))), (e: Error) => setError(e.message));
+    api<Staff[]>('/staff').then((s) => setStaff(s.filter((x) => x.active && (me.role !== 'barber' || x.id === me.staffId))), (e: Error) => setError(e.message));
     load();
   }, []);
   const go = (d: string) => (setAppts(undefined), load(d));
@@ -66,7 +66,7 @@ export function Calendar({ me, company, date }: { me: Me; company: Company; date
       {error && <p role="alert">{error}</p>}
 
       {!staff.length ? (
-        <Empty title="No barbers yet">{me.role === 'owner' && <a href="#/team">Add your team and their hours</a>}</Empty>
+        <Empty title="No barbers yet">{me.role !== 'barber' && <a href="#/team">Add your team and their hours</a>}</Empty>
       ) : (
         <section className="card flush calendar" style={{ gridTemplateColumns: `56px repeat(${staff.length}, minmax(140px, 1fr))` }}>
           <div className="cal-head" />

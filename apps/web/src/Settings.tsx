@@ -1,10 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { api, type Company } from './api';
+import { api, type Company, type Me } from './api';
 import { PageHeader, toast } from './ui';
 
 const zones = Intl.supportedValuesOf('timeZone');
 
-export function Settings({ company, onSaved }: { company: Company; onSaved: () => void }) {
+export function Settings({ company, me, onSaved }: { company: Company; me: Me; onSaved: () => void }) {
   const [error, setError] = useState('');
   const bookingLink = `${location.origin}/book.html#${company.slug}`;
 
@@ -66,6 +66,7 @@ export function Settings({ company, onSaved }: { company: Company; onSaved: () =
         </form>
       </section>
       <CardReader />
+      <Logins me={me} />
     </>
   );
 }
@@ -139,6 +140,88 @@ function CardReader() {
           </div>
         </form>
       )}
+    </section>
+  );
+}
+
+type Login = { id: string; email: string; role: Me['role']; staff_id: string | null; staff_name: string | null };
+
+/** Who can sign in: admins manage the shop like the owner; barbers see only their own calendar, sales and pay. */
+function Logins({ me }: { me: Me }) {
+  const [logins, setLogins] = useState<Login[]>([]);
+  const [error, setError] = useState('');
+  const load = () => api<Login[]>('/users').then(setLogins, (e: Error) => setError(e.message));
+  useEffect(() => void load(), []);
+
+  async function act(p: Promise<unknown>, done: string) {
+    try {
+      await p;
+      toast(done);
+      setError('');
+      load();
+      return true;
+    } catch (err) {
+      setError((err as Error).message);
+      return false;
+    }
+  }
+
+  async function addAdmin(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const f = Object.fromEntries(new FormData(form)) as Record<string, string>;
+    if (await act(api('/users', f), `${f.email} can now sign in as an admin.`)) form.reset();
+  }
+
+  return (
+    <section className="card">
+      <h2>Who can sign in</h2>
+      <p className="muted">Admins can do everything you can. Barbers see only their own calendar, sales and pay. Give a barber a sign-in from Team.</p>
+      {error && <p role="alert">{error}</p>}
+      <table className="list-table">
+        <tbody>
+          {logins.map((u) => (
+            <tr key={u.id}>
+              <td>
+                {u.email} {u.staff_name && <span className="muted">· {u.staff_name}</span>}
+              </td>
+              <td>
+                {u.role === 'owner' ? (
+                  'Owner'
+                ) : (
+                  <select
+                    aria-label={`Role for ${u.email}`}
+                    value={u.role}
+                    disabled={u.id === me.userId}
+                    onChange={(e) => act(api(`/users/${u.id}`, { role: e.target.value }, 'PUT'), `${u.email} is now ${e.target.value === 'admin' ? 'an admin' : 'a barber'}.`)}
+                  >
+                    <option value="admin">Admin</option>
+                    {u.staff_id && <option value="barber">Barber (own data only)</option>}
+                  </select>
+                )}
+              </td>
+              <td className="num">
+                {u.role !== 'owner' && u.id !== me.userId && (
+                  <button className="link" onClick={() => confirm(`Remove ${u.email}'s sign-in?`) && act(api(`/users/${u.id}`, undefined, 'DELETE'), `${u.email} can no longer sign in.`)}>
+                    Remove
+                  </button>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <form className="row" onSubmit={addAdmin}>
+        <label className="field">
+          Admin email
+          <input name="email" type="email" required autoComplete="off" />
+        </label>
+        <label className="field">
+          Temporary password
+          <input name="password" type="password" required minLength={8} autoComplete="new-password" />
+        </label>
+        <button className="button">Add admin</button>
+      </form>
     </section>
   );
 }

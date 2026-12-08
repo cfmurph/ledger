@@ -21,7 +21,7 @@ export function BarberPay({ me }: { me: Me }) {
   const [{ from, to }, setRange] = useState(period('this-month'));
   const [rows, setRows] = useState<Row[]>();
   const [error, setError] = useState('');
-  const owner = me.role === 'owner';
+  const owner = me.role !== 'barber'; // the owner or an admin
   const [remit, setRemit] = useState<{
     cpp: string;
     ei: string;

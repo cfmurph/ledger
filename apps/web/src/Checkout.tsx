@@ -21,7 +21,7 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
   const [busy, setBusy] = useState(false);
   const [card, setCard] = useState<{ configured: boolean; testMode: boolean; reader: string | null }>();
   const [waiting, setWaiting] = useState<Sale>(); // a card sale on the reader
-  const owner = me.role === 'owner';
+  const owner = me.role !== 'barber'; // the owner or an admin
 
   const loadSales = () => api<Sale[]>('/sales').then(setSales, (e: Error) => setError(e.message));
   useEffect(() => {

@@ -92,7 +92,7 @@ export function stripeRoutes(app: FastifyInstance) {
   app.register(async (scope) => {
     scope.removeContentTypeParser('application/json');
     scope.addContentTypeParser('application/json', { parseAs: 'buffer' }, (_req, body, done) => done(null, body));
-    scope.post('/webhooks/stripe', async (req, reply) => {
+    scope.post('/webhooks/stripe', { config: { rateLimit: false } }, async (req, reply) => {
       const secret = process.env.STRIPE_WEBHOOK_SECRET;
       if (!secret) throw httpError(400, 'STRIPE_WEBHOOK_SECRET is not set');
       let event: Stripe.Event;
@@ -145,7 +145,12 @@ export function stripeRoutes(app: FastifyInstance) {
     const { sale, shop } = await run(
       req,
       async (trx) => ({
-        sale: await trx.selectFrom('sales').selectAll().where('id', '=', saleId).executeTakeFirst(),
+        sale: await trx
+          .selectFrom('sales')
+          .selectAll()
+          .where('id', '=', saleId)
+          .$if(req.session!.role === 'barber', (qb) => qb.where('staff_id', '=', req.session!.staffId ?? '0'))
+          .executeTakeFirst(),
         shop: await trx.selectFrom('tenants').select(['id', 'stripe_reader_id']).executeTakeFirstOrThrow(),
       }),
       ['owner', 'barber'],

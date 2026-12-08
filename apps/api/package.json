@@ -3,13 +3,14 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "tsx watch src/server.ts",
+    "dev": "NODE_ENV=development tsx watch src/server.ts",
     "start": "tsx src/server.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "db:types": "kysely-codegen --url \"${DATABASE_URL:-postgres://postgres:postgres@localhost:5435/postgres}\" --out-file src/db-types.ts --date-parser string"
   },
   "dependencies": {
+    "@fastify/rate-limit": "^11.3.0",
     "fastify": "^5.12.8",
     "kysely": "^0.29.9",
     "pg": "^8.23.1",

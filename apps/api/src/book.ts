@@ -75,7 +75,7 @@ const Booking = z.object({
 });
 
 export function bookingRoutes(app: FastifyInstance) {
-  // shortcut: no rate limit or captcha on the public booking routes; add both before advertising the link.
+  // shortcut: bookings are rate-limited per IP but there's no captcha; add one if spam gets past the limit.
   app.get('/public/:slug', (req) => {
     const { slug } = z.object({ slug: z.string() }).parse(req.params);
     return asShop(slug, async (trx) => ({
@@ -107,7 +107,7 @@ export function bookingRoutes(app: FastifyInstance) {
     });
   });
 
-  app.post('/public/:slug/appointments', async (req, reply) => {
+  app.post('/public/:slug/appointments', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
     const { slug } = z.object({ slug: z.string() }).parse(req.params);
     const b = Booking.parse(req.body);
     const token = randomBytes(24).toString('base64url');
@@ -170,7 +170,7 @@ export function bookingRoutes(app: FastifyInstance) {
           where a.starts_at >= ${day}::timestamp at time zone t.timezone
             and a.starts_at < (${day}::date + 1)::timestamp at time zone t.timezone
             and a.status <> 'cancelled'
-            and (${s.role} = 'owner' or a.staff_id = ${s.staffId ?? '0'})
+            and (${s.role} <> 'barber' or a.staff_id = ${s.staffId ?? '0'})
           order by a.starts_at`.execute(trx);
         return { date: day, appointments: rows };
       },

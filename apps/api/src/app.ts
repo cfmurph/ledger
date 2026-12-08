@@ -1,3 +1,4 @@
+import rateLimit from '@fastify/rate-limit';
 import Fastify from 'fastify';
 import { sql } from 'kysely';
 import { z, ZodError } from 'zod';
@@ -17,7 +18,12 @@ const AccountBody = z.object({
   parentId: id.optional(),
 });
 const IdParams = z.object({ id });
-const ImportAccountsBody = z.object({ accounts: z.array(AccountBody.omit({ parentId: true })).min(1).max(2000) });
+const ImportAccountsBody = z.object({
+  accounts: z
+    .array(AccountBody.omit({ parentId: true }))
+    .min(1)
+    .max(2000),
+});
 const ImportEntriesBody = z.object({
   source: z.enum(['csv', 'xlsx', 'ofx', 'iif', 'sage50']),
   entries: z
@@ -43,190 +49,193 @@ export function buildApp(opts: { logger?: boolean } = {}) {
     if (!req.session) throw httpError(401, 'please sign in');
   });
 
-  app.setErrorHandler((err, _req, reply) => {
+  app.setErrorHandler((err, req, reply) => {
     if (err instanceof ZodError) return reply.code(400).send({ error: 'invalid request', issues: err.issues });
-    const { code = '', message, statusCode } = err as { code?: string; message: string; statusCode?: number };
+    const { code = '', message, statusCode, constraint } = err as { code?: string; message: string; statusCode?: number; constraint?: string };
     const status = pgStatus[code] ?? (/^(23|22)/.test(code) ? 400 : statusCode && statusCode < 500 ? statusCode : undefined);
+    // Postgres's own constraint and data errors name tables and columns; the ledger's rules raise plain sentences.
+    if (status && (constraint || code.startsWith('22') || code === '42501'))
+      return reply.code(status).send({ error: status === 409 ? 'that already exists' : status === 403 ? 'not allowed' : 'invalid value' });
     if (status) return reply.code(status).send({ error: message });
-    return reply.send(err);
+    req.log.error(err);
+    return reply.code(500).send({ error: 'something went wrong' });
   });
 
-  app.get('/', () => ({ status: 'ok', note: 'API only; sign in with POST /login, then call the routes in the README' }));
-  authRoutes(app);
-  shopRoutes(app);
-  salesRoutes(app);
-  bookingRoutes(app);
-  stripeRoutes(app);
-  payRoutes(app);
-  taxRoutes(app);
+  // shortcut: limits count per process and per client IP; set trustProxy and a shared store behind a load balancer.
+  app.register(rateLimit, { max: 300, timeWindow: '1 minute' });
+  // Routes load after the limiter so it sees every one of them.
+  app.register(async (app) => {
+    app.get('/', () => ({ status: 'ok', note: 'API only; sign in with POST /login, then call the routes in the README' }));
+    authRoutes(app);
+    shopRoutes(app);
+    salesRoutes(app);
+    bookingRoutes(app);
+    stripeRoutes(app);
+    payRoutes(app);
+    taxRoutes(app);
 
-  app.get('/me', (req) => ({ ...req.session }));
+    app.get('/me', (req) => ({ ...req.session }));
 
-  app.put('/settings', (req) => {
-    const b = z
-      .object({
-        name: z.string().trim().min(1).max(100),
-        timezone: z.string().min(1),
-        salesTaxRate: z.string().regex(/^0(\.\d{1,5})?$/),
-        gstNumber: z.string().trim().toUpperCase().regex(/^\d{9}RT\d{4}$/, 'GST number looks like 123456789RT0001').or(z.literal('')).optional(),
-        gstPeriod: z.enum(['monthly', 'quarterly', 'annual']).optional(),
-      })
-      .parse(req.body);
-    if (!validZone(b.timezone)) throw httpError(400, 'unknown timezone');
-    return run(req, (trx) =>
-      trx
-        .updateTable('tenants')
-        .set({ name: b.name, timezone: b.timezone, sales_tax_rate: b.salesTaxRate, ...(b.gstNumber !== undefined && { gst_number: b.gstNumber || null }), ...(b.gstPeriod && { gst_period: b.gstPeriod }) })
-        .returningAll()
-        .executeTakeFirstOrThrow(),
-    );
-  });
-
-  // Row-level security narrows tenants to the caller's own row.
-  app.get('/company', async (req, reply) => {
-    const row = await run(req, (trx) => trx.selectFrom('tenants').selectAll().executeTakeFirst(), ['owner', 'barber']);
-    return row ?? reply.code(404).send({ error: 'company not found' });
-  });
-
-  app.get('/accounts', (req) =>
-    run(req, (trx) => trx.selectFrom('accounts').selectAll().orderBy('code').execute()),
-  );
-
-  app.post('/accounts', async (req, reply) => {
-    const b = AccountBody.parse(req.body);
-    const row = await run(req, (trx) =>
-      trx
-        .insertInto('accounts')
-        .values({ code: b.code, name: b.name, type: b.type, parent_id: b.parentId ?? null })
-        .returningAll()
-        .executeTakeFirstOrThrow(),
-    );
-    return reply.code(201).send(row);
-  });
-
-  // shortcut: newest 100 entries only; add paging when a company outgrows it.
-  app.get('/entries', (req) =>
-    run(req, async (trx) => {
-      const entries = await trx
-        .selectFrom('journal_entries')
-        .selectAll()
-        .orderBy('date', 'desc')
-        .orderBy('id', 'desc')
-        .limit(100)
-        .execute();
-      if (!entries.length) return [];
-      // A second query, not json_agg: JSON would turn numeric amounts into floats.
-      const lines = await trx
-        .selectFrom('journal_lines')
-        .selectAll()
-        .where('entry_id', 'in', entries.map((e) => e.id))
-        .orderBy('id')
-        .execute();
-      return entries.map((e) => ({ ...e, lines: lines.filter((l) => l.entry_id === e.id) }));
-    }),
-  );
-
-  app.post('/entries', async (req, reply) => {
-    const b = EntryBody.parse(req.body);
-    return reply.code(201).send(await run(req, (trx) => createEntry(trx, b)));
-  });
-
-  app.post('/import/accounts', async (req) => {
-    const { accounts } = ImportAccountsBody.parse(req.body);
-    const created = await run(req, (trx) =>
-      trx
-        .insertInto('accounts')
-        .values(accounts)
-        .onConflict((oc) => oc.columns(['tenant_id', 'code']).doNothing())
-        .returning('id')
-        .execute(),
-    );
-    return { created: created.length, skipped: accounts.length - created.length };
-  });
-
-  // All or nothing: one bad entry rolls back the batch, and the error names it. Known external ids are skipped.
-  app.post('/import/entries', async (req) => {
-    const b = ImportEntriesBody.parse(req.body);
-    return run(req, async (trx) => {
-      const ids = b.entries.flatMap((e) => (e.externalId ? [e.externalId] : []));
-      const seen = new Set(
-        ids.length
-          ? (await trx.selectFrom('journal_entries').select('external_id').where('external_id', 'in', ids).execute()).map((r) => r.external_id)
-          : [],
+    app.put('/settings', (req) => {
+      const b = z
+        .object({
+          name: z.string().trim().min(1).max(100),
+          timezone: z.string().min(1),
+          salesTaxRate: z.string().regex(/^0(\.\d{1,5})?$/),
+          gstNumber: z
+            .string()
+            .trim()
+            .toUpperCase()
+            .regex(/^\d{9}RT\d{4}$/, 'GST number looks like 123456789RT0001')
+            .or(z.literal(''))
+            .optional(),
+          gstPeriod: z.enum(['monthly', 'quarterly', 'annual']).optional(),
+        })
+        .parse(req.body);
+      if (!validZone(b.timezone)) throw httpError(400, 'unknown timezone');
+      return run(req, (trx) =>
+        trx
+          .updateTable('tenants')
+          .set({
+            name: b.name,
+            timezone: b.timezone,
+            sales_tax_rate: b.salesTaxRate,
+            ...(b.gstNumber !== undefined && { gst_number: b.gstNumber || null }),
+            ...(b.gstPeriod && { gst_period: b.gstPeriod }),
+          })
+          .returningAll()
+          .executeTakeFirstOrThrow(),
       );
-      let created = 0;
-      for (const [i, e] of b.entries.entries()) {
-        if (e.externalId && seen.has(e.externalId)) continue;
-        if (e.externalId) seen.add(e.externalId);
-        try {
-          await createEntry(trx, { ...e, source: b.source }, e.post);
-        } catch (err) {
-          throw Object.assign(err as Error, { message: `Entry ${i + 1} (${e.date}${e.memo ? `, ${e.memo}` : ''}): ${(err as Error).message}` });
-        }
-        created++;
-      }
-      return { created, skipped: b.entries.length - created };
     });
-  });
 
-  app.post('/entries/:id/post', async (req, reply) => {
-    const { id: entryId } = IdParams.parse(req.params);
-    const row = await run(req, (trx) =>
-      trx
-        .updateTable('journal_entries')
-        .set({ status: 'posted' })
-        .where('id', '=', entryId)
-        .returningAll()
-        .executeTakeFirst(),
+    // Row-level security narrows tenants to the caller's own row.
+    app.get('/company', async (req, reply) => {
+      const row = await run(req, (trx) => trx.selectFrom('tenants').selectAll().executeTakeFirst(), ['owner', 'barber']);
+      return row ?? reply.code(404).send({ error: 'company not found' });
+    });
+
+    app.get('/accounts', (req) => run(req, (trx) => trx.selectFrom('accounts').selectAll().orderBy('code').execute()));
+
+    app.post('/accounts', async (req, reply) => {
+      const b = AccountBody.parse(req.body);
+      const row = await run(req, (trx) =>
+        trx
+          .insertInto('accounts')
+          .values({ code: b.code, name: b.name, type: b.type, parent_id: b.parentId ?? null })
+          .returningAll()
+          .executeTakeFirstOrThrow(),
+      );
+      return reply.code(201).send(row);
+    });
+
+    // shortcut: newest 100 entries only; add paging when a company outgrows it.
+    app.get('/entries', (req) =>
+      run(req, async (trx) => {
+        const entries = await trx.selectFrom('journal_entries').selectAll().orderBy('date', 'desc').orderBy('id', 'desc').limit(100).execute();
+        if (!entries.length) return [];
+        // A second query, not json_agg: JSON would turn numeric amounts into floats.
+        const lines = await trx
+          .selectFrom('journal_lines')
+          .selectAll()
+          .where(
+            'entry_id',
+            'in',
+            entries.map((e) => e.id),
+          )
+          .orderBy('id')
+          .execute();
+        return entries.map((e) => ({ ...e, lines: lines.filter((l) => l.entry_id === e.id) }));
+      }),
     );
-    return row ?? reply.code(404).send({ error: `entry ${entryId} not found` });
-  });
 
-  app.post('/entries/:id/reverse', async (req, reply) => {
-    const { id: entryId } = IdParams.parse(req.params);
-    // Date is required: the DB's current_date is UTC, which is already "tomorrow" in the evening in the Americas.
-    const b = z.object({ date }).parse(req.body);
-    const { rows } = await run(req, (trx) =>
-      sql<{ id: string }>`select reverse_entry(${entryId}, ${b.date}::date) as id`.execute(trx),
-    );
-    return reply.code(201).send(rows[0]);
-  });
+    app.post('/entries', async (req, reply) => {
+      const b = EntryBody.parse(req.body);
+      return reply.code(201).send(await run(req, (trx) => createEntry(trx, b)));
+    });
 
-  app.put('/period-lock', (req) => {
-    const b = z.object({ lockedThrough: date }).parse(req.body);
-    return run(req, (trx) =>
-      trx
-        .insertInto('period_locks')
-        .values({ locked_through: b.lockedThrough })
-        .onConflict((oc) => oc.column('tenant_id').doUpdateSet({ locked_through: b.lockedThrough }))
-        .returningAll()
-        .executeTakeFirstOrThrow(),
-    );
-  });
+    app.post('/import/accounts', async (req) => {
+      const { accounts } = ImportAccountsBody.parse(req.body);
+      const created = await run(req, (trx) =>
+        trx
+          .insertInto('accounts')
+          .values(accounts)
+          .onConflict((oc) => oc.columns(['tenant_id', 'code']).doNothing())
+          .returning('id')
+          .execute(),
+      );
+      return { created: created.length, skipped: accounts.length - created.length };
+    });
 
-  app.get('/reports/trial-balance', (req) =>
-    run(req, (trx) => trx.selectFrom('trial_balance').selectAll().execute()),
-  );
+    // All or nothing: one bad entry rolls back the batch, and the error names it. Known external ids are skipped.
+    app.post('/import/entries', async (req) => {
+      const b = ImportEntriesBody.parse(req.body);
+      return run(req, async (trx) => {
+        const ids = b.entries.flatMap((e) => (e.externalId ? [e.externalId] : []));
+        const seen = new Set(ids.length ? (await trx.selectFrom('journal_entries').select('external_id').where('external_id', 'in', ids).execute()).map((r) => r.external_id) : []);
+        let created = 0;
+        for (const [i, e] of b.entries.entries()) {
+          if (e.externalId && seen.has(e.externalId)) continue;
+          if (e.externalId) seen.add(e.externalId);
+          try {
+            await createEntry(trx, { ...e, source: b.source }, e.post);
+          } catch (err) {
+            throw Object.assign(err as Error, { message: `Entry ${i + 1} (${e.date}${e.memo ? `, ${e.memo}` : ''}): ${(err as Error).message}` });
+          }
+          created++;
+        }
+        return { created, skipped: b.entries.length - created };
+      });
+    });
 
-  app.get('/reports/pnl', (req) => {
-    const q = z.object({ from: date, to: date }).parse(req.query);
-    return run(req, async (trx) => {
-      const rows = (await sql`select * from profit_and_loss(${q.from}, ${q.to})`.execute(trx)).rows;
-      const [totals] = (
-        await sql<{ net_income: string }>`
+    app.post('/entries/:id/post', async (req, reply) => {
+      const { id: entryId } = IdParams.parse(req.params);
+      const row = await run(req, (trx) => trx.updateTable('journal_entries').set({ status: 'posted' }).where('id', '=', entryId).returningAll().executeTakeFirst());
+      return row ?? reply.code(404).send({ error: `entry ${entryId} not found` });
+    });
+
+    app.post('/entries/:id/reverse', async (req, reply) => {
+      const { id: entryId } = IdParams.parse(req.params);
+      // Date is required: the DB's current_date is UTC, which is already "tomorrow" in the evening in the Americas.
+      const b = z.object({ date }).parse(req.body);
+      const { rows } = await run(req, (trx) => sql<{ id: string }>`select reverse_entry(${entryId}, ${b.date}::date) as id`.execute(trx));
+      return reply.code(201).send(rows[0]);
+    });
+
+    app.put('/period-lock', (req) => {
+      const b = z.object({ lockedThrough: date }).parse(req.body);
+      return run(req, (trx) =>
+        trx
+          .insertInto('period_locks')
+          .values({ locked_through: b.lockedThrough })
+          .onConflict((oc) => oc.column('tenant_id').doUpdateSet({ locked_through: b.lockedThrough }))
+          .returningAll()
+          .executeTakeFirstOrThrow(),
+      );
+    });
+
+    app.get('/reports/trial-balance', (req) => run(req, (trx) => trx.selectFrom('trial_balance').selectAll().execute()));
+
+    app.get('/reports/pnl', (req) => {
+      const q = z.object({ from: date, to: date }).parse(req.query);
+      return run(req, async (trx) => {
+        const rows = (await sql`select * from profit_and_loss(${q.from}, ${q.to})`.execute(trx)).rows;
+        const [totals] = (
+          await sql<{ net_income: string }>`
           select coalesce(sum(case when type = 'income' then amount else -amount end), 0.0000) as net_income
           from profit_and_loss(${q.from}, ${q.to})`.execute(trx)
-      ).rows;
-      return { rows, netIncome: totals.net_income };
+        ).rows;
+        return { rows, netIncome: totals.net_income };
+      });
     });
-  });
 
-  // Income and expenses per calendar month of one year, for the dashboard chart. Months with no activity are omitted.
-  app.get('/reports/monthly', (req) => {
-    const { year } = z.object({ year: z.coerce.number().int().min(1900).max(9999) }).parse(req.query);
-    return run(req, async (trx) =>
-      (
-        await sql<{ month: number; income: string; expenses: string }>`
+    // Income and expenses per calendar month of one year, for the dashboard chart. Months with no activity are omitted.
+    app.get('/reports/monthly', (req) => {
+      const { year } = z.object({ year: z.coerce.number().int().min(1900).max(9999) }).parse(req.query);
+      return run(
+        req,
+        async (trx) =>
+          (
+            await sql<{ month: number; income: string; expenses: string }>`
           select extract(month from e.date)::int as month,
                  coalesce(-sum(l.amount) filter (where a.type = 'income'), 0.0000) as income,
                  coalesce(sum(l.amount) filter (where a.type = 'expense'), 0.0000) as expenses
@@ -237,21 +246,22 @@ export function buildApp(opts: { logger?: boolean } = {}) {
             and e.date >= make_date(${year}, 1, 1) and e.date < make_date(${year} + 1, 1, 1)
           group by 1
           order by 1`.execute(trx)
-      ).rows,
-    );
-  });
+          ).rows,
+      );
+    });
 
-  app.get('/reports/balance-sheet', (req) => {
-    const q = z.object({ asOf: date }).parse(req.query);
-    return run(req, async (trx) => {
-      const rows = (await sql`select * from balance_sheet(${q.asOf})`.execute(trx)).rows;
-      const [totals] = (
-        await sql<{ assets: string; liabilities_and_equity: string }>`
+    app.get('/reports/balance-sheet', (req) => {
+      const q = z.object({ asOf: date }).parse(req.query);
+      return run(req, async (trx) => {
+        const rows = (await sql`select * from balance_sheet(${q.asOf})`.execute(trx)).rows;
+        const [totals] = (
+          await sql<{ assets: string; liabilities_and_equity: string }>`
           select coalesce(sum(amount) filter (where type = 'asset'), 0.0000) as assets,
                  coalesce(sum(amount) filter (where type <> 'asset'), 0.0000) as liabilities_and_equity
           from balance_sheet(${q.asOf})`.execute(trx)
-      ).rows;
-      return { rows, assets: totals.assets, liabilitiesAndEquity: totals.liabilities_and_equity };
+        ).rows;
+        return { rows, assets: totals.assets, liabilitiesAndEquity: totals.liabilities_and_equity };
+      });
     });
   });
 
