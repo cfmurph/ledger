@@ -96,7 +96,7 @@ export function authRoutes(app: FastifyInstance) {
     const user = await db.transaction().execute(async (trx) => {
       const t = await trx
         .insertInto('tenants')
-        .values({ name: b.shop, slug: slugify(b.shop), timezone: b.timezone })
+        .values({ name: b.shop, slug: slugify(b.shop), timezone: b.timezone, sales_tax_rate: '0.05' }) // Alberta: 5% GST
         .returning('id')
         .executeTakeFirstOrThrow();
       await sql`select set_config('app.tenant_id', ${t.id}, true), set_config('app.actor', 'signup', true)`.execute(trx);

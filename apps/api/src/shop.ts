@@ -21,7 +21,7 @@ const ServiceBody = z.object({
   name: z.string().trim().min(1).max(100),
   minutes: z.number().int().min(5).max(600),
   price,
-  taxable: z.boolean().default(false),
+  taxable: z.boolean().default(true), // haircuts carry GST
   active: z.boolean().default(true),
 });
 const ProductBody = z.object({

@@ -8,6 +8,8 @@ it('finds period bounds, including leap February and quarter ends', () => {
   expect(period('this-quarter', new Date(2026, 11, 31))).toEqual({ from: '2026-10-01', to: '2026-12-31' });
   expect(period('this-year', feb)).toEqual({ from: '2028-01-01', to: '2028-12-31' });
   expect(period('last-year', feb)).toEqual({ from: '2027-01-01', to: '2027-12-31' });
+  expect(period('last-month', new Date(2027, 0, 10))).toEqual({ from: '2026-12-01', to: '2026-12-31' }); // across a year end
+  expect(period('last-quarter', feb)).toEqual({ from: '2027-10-01', to: '2027-12-31' });
 });
 
 it('formats a stored date as that same local calendar day', () => {

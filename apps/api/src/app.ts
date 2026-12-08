@@ -5,6 +5,7 @@ import { authRoutes, httpError, run, sessionOf, validZone } from './auth.js';
 import { createEntry, date, EntryBody, id } from './entries.js';
 import { bookingRoutes } from './book.js';
 import { payRoutes } from './pay.js';
+import { taxRoutes } from './tax.js';
 import { salesRoutes } from './sales.js';
 import { shopRoutes } from './shop.js';
 import { stripeRoutes } from './stripe.js';
@@ -57,16 +58,27 @@ export function buildApp(opts: { logger?: boolean } = {}) {
   bookingRoutes(app);
   stripeRoutes(app);
   payRoutes(app);
+  taxRoutes(app);
 
   app.get('/me', (req) => ({ ...req.session }));
 
   app.put('/settings', (req) => {
     const b = z
-      .object({ name: z.string().trim().min(1).max(100), timezone: z.string().min(1), salesTaxRate: z.string().regex(/^0(\.\d{1,5})?$/) })
+      .object({
+        name: z.string().trim().min(1).max(100),
+        timezone: z.string().min(1),
+        salesTaxRate: z.string().regex(/^0(\.\d{1,5})?$/),
+        gstNumber: z.string().trim().toUpperCase().regex(/^\d{9}RT\d{4}$/, 'GST number looks like 123456789RT0001').or(z.literal('')).optional(),
+        gstPeriod: z.enum(['monthly', 'quarterly', 'annual']).optional(),
+      })
       .parse(req.body);
     if (!validZone(b.timezone)) throw httpError(400, 'unknown timezone');
     return run(req, (trx) =>
-      trx.updateTable('tenants').set({ name: b.name, timezone: b.timezone, sales_tax_rate: b.salesTaxRate }).returningAll().executeTakeFirstOrThrow(),
+      trx
+        .updateTable('tenants')
+        .set({ name: b.name, timezone: b.timezone, sales_tax_rate: b.salesTaxRate, ...(b.gstNumber !== undefined && { gst_number: b.gstNumber || null }), ...(b.gstPeriod && { gst_period: b.gstPeriod }) })
+        .returningAll()
+        .executeTakeFirstOrThrow(),
     );
   });
 

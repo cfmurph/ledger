@@ -8,6 +8,7 @@ const reports = {
   pnl: { title: 'Profit and Loss', blurb: 'Income and expenses for a period, and the net income left over.' },
   'balance-sheet': { title: 'Balance Sheet', blurb: 'What you own, what you owe, and equity, as of a date.' },
   'trial-balance': { title: 'Trial Balance', blurb: 'Debit and credit totals for every account. They should match.' },
+  gst: { title: 'GST Return', blurb: 'The numbers for your GST return (lines 101–109), and recording it as filed.' },
 };
 type ReportName = keyof typeof reports;
 

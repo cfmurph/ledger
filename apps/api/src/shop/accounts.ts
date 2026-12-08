@@ -7,7 +7,8 @@ export const SHOP_ACCOUNTS = {
   stripe: { code: '1050', name: 'Stripe clearing', type: 'asset' },
   inventory: { code: '1200', name: 'Inventory', type: 'asset' },
   rentReceivable: { code: '1300', name: 'Booth rent receivable', type: 'asset' },
-  salesTax: { code: '2100', name: 'Sales tax payable', type: 'liability' },
+  itc: { code: '1410', name: 'GST paid on purchases (ITC)', type: 'asset' },
+  salesTax: { code: '2100', name: 'GST/sales tax payable', type: 'liability' },
   tips: { code: '2200', name: 'Tips payable', type: 'liability' },
   dueToBarbers: { code: '2300', name: 'Due to barbers', type: 'liability' },
   ownerEquity: { code: '3000', name: "Owner's equity", type: 'equity' },
@@ -19,7 +20,9 @@ export const SHOP_ACCOUNTS = {
   commission: { code: '6200', name: 'Commission expense', type: 'expense' },
   wages: { code: '6300', name: 'Wages', type: 'expense' },
   shrinkage: { code: '6400', name: 'Inventory shrinkage', type: 'expense' },
+  shopRent: { code: '6500', name: 'Rent and utilities', type: 'expense' },
   overShort: { code: '6600', name: 'Cash over/short', type: 'expense' },
+  supplies: { code: '6700', name: 'Shop supplies', type: 'expense' },
 } as const satisfies Record<string, { code: string; name: string; type: AccountType }>;
 
 export type ShopAccount = keyof typeof SHOP_ACCOUNTS;

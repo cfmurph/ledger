@@ -28,7 +28,7 @@ async function cardSale(pi: string) {
   await call('PUT', '/settings', { name: 'test', timezone: 'America/Chicago', salesTaxRate: '0.0825' });
   const ana = (await call('POST', '/staff', { name: 'Ana', pay_type: 'hourly' })).body.id;
   const pomade = (await call('POST', '/products', { name: 'Pomade', price: '44' })).body.id;
-  const cut = (await call('POST', '/services', { name: 'Cut', minutes: 30, price: '40' })).body.id;
+  const cut = (await call('POST', '/services', { name: 'Cut', minutes: 30, price: '40', taxable: false })).body.id;
   const sale = (await call('POST', '/sales', { staff_id: ana, items: [{ service_id: cut }, { product_id: pomade }], tip: '8', method: 'card' })).body;
   await sql`update sales set stripe_pi = ${pi} where id = ${sale.id}`.execute(db);
   const tb = async () =>

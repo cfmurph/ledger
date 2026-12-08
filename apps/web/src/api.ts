@@ -25,7 +25,15 @@ export type Entry = {
 export type TrialRow = { account_id: string; code: string; name: string; type: AccountType; debit: string; credit: string };
 export type ReportRow = { account_id: string | null; code: string | null; name: string; type: AccountType; amount: string };
 export type Me = { userId: string; tenantId: string; role: 'owner' | 'barber'; staffId: string | null };
-export type Company = { id: string; name: string; slug: string; timezone: string; sales_tax_rate: string };
+export type Company = {
+  id: string;
+  name: string;
+  slug: string;
+  timezone: string;
+  sales_tax_rate: string;
+  gst_number: string | null;
+  gst_period: 'monthly' | 'quarterly' | 'annual';
+};
 export type PayType = 'commission' | 'booth_rent' | 'hourly';
 export type Hours = { weekday: number; start_time: string; end_time: string };
 export type Staff = { id: string; name: string; pay_type: PayType; commission_pct: string; rent_amount: string; active: boolean; hours: Hours[] };

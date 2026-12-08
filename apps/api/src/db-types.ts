@@ -193,6 +193,8 @@ export interface StockMoves {
 }
 
 export interface Tenants {
+  gst_number: string | null;
+  gst_period: Generated<string>;
   id: Generated<Int8>;
   name: string;
   sales_tax_rate: Generated<Numeric>;

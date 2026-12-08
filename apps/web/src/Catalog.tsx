@@ -144,7 +144,7 @@ export function Services({ readOnly }: { readOnly?: boolean }) {
         { name: 'name', label: 'Name', kind: 'text', required: true },
         { name: 'minutes', label: 'Length (minutes)', kind: 'int', required: true },
         { name: 'price', label: 'Price', kind: 'money', required: true },
-        { name: 'taxable', label: 'Charge sales tax', kind: 'check' },
+        { name: 'taxable', label: 'Charge GST', kind: 'check', checked: true },
         { name: 'active', label: 'Offered (shows on the booking page)', kind: 'check', checked: true },
       ]}
       columns={[
@@ -176,7 +176,7 @@ export function Products({ readOnly, actions, extra, columns = [] }: {
         { name: 'sku', label: 'SKU (optional)', kind: 'text' },
         { name: 'price', label: 'Retail price', kind: 'money', required: true },
         { name: 'reorder_at', label: 'Reorder when stock is at or below', kind: 'int' },
-        { name: 'taxable', label: 'Charge sales tax', kind: 'check', checked: true },
+        { name: 'taxable', label: 'Charge GST', kind: 'check', checked: true },
         { name: 'active', label: 'For sale', kind: 'check', checked: true },
       ]}
       columns={[

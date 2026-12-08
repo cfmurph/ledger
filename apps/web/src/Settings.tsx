@@ -13,7 +13,7 @@ export function Settings({ company, onSaved }: { company: Company; onSaved: () =
     const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
     try {
       // A setting, not money: float percent → 5-place fraction is exact enough (8.25 → 0.08250).
-      await api('/settings', { name: f.name, timezone: f.timezone, salesTaxRate: (Number(f.tax) / 100).toFixed(5) }, 'PUT');
+      await api('/settings', { name: f.name, timezone: f.timezone, salesTaxRate: (Number(f.tax) / 100).toFixed(5), gstNumber: f.gstNumber, gstPeriod: f.gstPeriod }, 'PUT');
       setError('');
       toast('Settings saved.');
       onSaved();
@@ -40,9 +40,22 @@ export function Settings({ company, onSaved }: { company: Company; onSaved: () =
             </select>
           </label>
           <label className="field">
-            Sales tax rate (%)
+            GST rate (%)
             <input name="tax" type="number" min="0" max="99" step="0.001" defaultValue={+(Number(company.sales_tax_rate) * 100).toFixed(3)} />
           </label>
+          <label className="field">
+            GST registration number
+            <input name="gstNumber" defaultValue={company.gst_number ?? ''} placeholder="123456789RT0001" pattern="\d{9}[Rr][Tt]\d{4}" />
+          </label>
+          <label className="field">
+            GST filing period
+            <select name="gstPeriod" defaultValue={company.gst_period}>
+              <option value="monthly">Monthly</option>
+              <option value="quarterly">Quarterly</option>
+              <option value="annual">Annual</option>
+            </select>
+          </label>
+          <p className="muted">Once registered for GST, booth rent is charged with GST. Register once taxable sales pass $30,000 in four quarters in a row.</p>
           <p className="muted">
             Booking link for customers: <a href={bookingLink}>{bookingLink}</a>
           </p>

@@ -7,7 +7,7 @@ import type { DB } from './db-types.js';
 import { createEntry, date, id } from './entries.js';
 import { shopAccounts, shopToday } from './sales.js';
 import { SHOP_ACCOUNTS } from './shop/accounts.js';
-import { fromUnits, toUnits } from './shop/post.js';
+import { fromUnits, mulToCents, toUnits } from './shop/post.js';
 
 type Trx = Transaction<DB>;
 const IdParams = z.object({ id });
@@ -105,9 +105,14 @@ export function payRoutes(app: FastifyInstance) {
       const externalId = `rent:${staffId}:${month}`;
       if (await trx.selectFrom('journal_entries').select('id').where('external_id', '=', externalId).executeTakeFirst()) throw httpError(409, `${staff.name}'s rent for ${month} is already charged`);
       const acct = await shopAccounts(trx);
+      // A GST-registered shop charges GST on booth rent.
+      const t = await trx.selectFrom('tenants').select(['gst_number', 'sales_tax_rate']).executeTakeFirstOrThrow();
+      const rent = toUnits(staff.rent_amount);
+      const gst = t.gst_number ? mulToCents(rent, t.sales_tax_rate) : 0n;
       return post(trx, `Booth rent ${month}: ${staff.name}`, externalId, `${month}-01`, [
-        { accountId: acct.rentReceivable, amount: staff.rent_amount, staffId },
-        { accountId: acct.rent, amount: fromUnits(-toUnits(staff.rent_amount)) },
+        { accountId: acct.rentReceivable, amount: fromUnits(rent + gst), staffId },
+        { accountId: acct.rent, amount: fromUnits(-rent) },
+        ...(gst ? [{ accountId: acct.salesTax, amount: fromUnits(-gst), description: 'GST on booth rent' }] : []),
       ]);
     });
     return reply.code(201).send(entry);

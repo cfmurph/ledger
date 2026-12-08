@@ -5,7 +5,9 @@ export const today = () => new Date().toLocaleDateString('en-CA');
 
 export const periods = {
   'this-month': 'This month',
+  'last-month': 'Last month',
   'this-quarter': 'This quarter',
+  'last-quarter': 'Last quarter',
   'this-year': 'This year',
   'last-year': 'Last year',
   custom: 'Custom',
@@ -19,7 +21,9 @@ export function period(p: Exclude<Period, 'custom'>, now = new Date()) {
   const q = m - (m % 3);
   const [from, to] = {
     'this-month': [iso(y, m, 1), iso(y, m + 1, 0)],
+    'last-month': [iso(y, m - 1, 1), iso(y, m, 0)],
     'this-quarter': [iso(y, q, 1), iso(y, q + 3, 0)],
+    'last-quarter': [iso(y, q - 3, 1), iso(y, q, 0)],
     'this-year': [iso(y, 0, 1), iso(y, 11, 31)],
     'last-year': [iso(y - 1, 0, 1), iso(y - 1, 11, 31)],
   }[p];

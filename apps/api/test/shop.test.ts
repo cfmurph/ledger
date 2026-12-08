@@ -38,7 +38,7 @@ describe('team and catalog', () => {
     const email = `bo${Date.now()}@test.dev`;
     expect((await owner.call('POST', `/staff/${staff.body.id}/login`, { email, password: 'bo-password' })).status).toBe(201);
     expect((await owner.call('POST', `/staff/${staff.body.id}/login`, { email, password: 'bo-password' })).status).toBe(409);
-    await owner.call('POST', '/services', { name: 'Cut', minutes: 30, price: '40' });
+    await owner.call('POST', '/services', { name: 'Cut', minutes: 30, price: '40', taxable: false });
 
     const login = await app.inject({ method: 'POST', url: '/login', payload: { email, password: 'bo-password' } });
     const bo = caller(app, String(login.headers['set-cookie']).split(';')[0]);
@@ -70,7 +70,7 @@ describe('checkout and inventory', () => {
     await s.call('PUT', '/settings', { name: 'test', timezone: 'America/Chicago', salesTaxRate: '0.0825' });
     const ana = (await s.call('POST', '/staff', { name: 'Ana', pay_type: 'commission', commission_pct: '45' })).body.id;
     const bo = (await s.call('POST', '/staff', { name: 'Bo', pay_type: 'booth_rent', rent_amount: '900' })).body.id;
-    const cut = (await s.call('POST', '/services', { name: 'Cut', minutes: 30, price: '40' })).body.id;
+    const cut = (await s.call('POST', '/services', { name: 'Cut', minutes: 30, price: '40', taxable: false })).body.id;
     const pomade = (await s.call('POST', '/products', { name: 'Pomade', price: '22' })).body.id;
     // Net debit balance per account code, from posted entries.
     const tb = async () =>

@@ -16,7 +16,7 @@ export function fromUnits(u: bigint): string {
 /** n / d rounded half away from zero (n, d > 0 in practice). */
 const divRound = (n: bigint, d: bigint) => (n >= 0n ? (2n * n + d) / (2n * d) : -((-2n * n + d) / (2n * d)));
 /** amount × (rate ÷ divisor), rounded half-up to whole cents. rate is a decimal string like '0.0825' or '45.00'. */
-function mulToCents(amount: bigint, rate: string, divisor = 1n) {
+export function mulToCents(amount: bigint, rate: string, divisor = 1n) {
   const [i, f = ''] = rate.split('.');
   return divRound(amount * BigInt(i + f), 10n ** BigInt(f.length) * divisor * 100n) * 100n;
 }

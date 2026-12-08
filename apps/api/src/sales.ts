@@ -25,17 +25,14 @@ const SaleBody = z.object({
   appointment_id: id.optional(), // checking out a booking marks it done
 });
 
-/** The shop's account ids by role. */
+/** The shop's account ids by role; adds any standard account the shop doesn't have yet (shops made before it existed). */
 export async function shopAccounts(trx: Trx) {
-  const rows = await trx.selectFrom('accounts').select(['id', 'code']).where('code', 'in', Object.values(SHOP_ACCOUNTS).map((a) => a.code)).execute();
+  const all = Object.values(SHOP_ACCOUNTS);
+  const rows = await trx.selectFrom('accounts').select(['id', 'code']).where('code', 'in', all.map((a) => a.code)).execute();
+  const missing = all.filter((a) => !rows.some((r) => r.code === a.code));
+  if (missing.length) rows.push(...(await trx.insertInto('accounts').values(missing).returning(['id', 'code']).execute()));
   const byCode = new Map(rows.map((r) => [r.code, r.id]));
-  return Object.fromEntries(
-    Object.entries(SHOP_ACCOUNTS).map(([role, a]) => {
-      const accountId = byCode.get(a.code);
-      if (!accountId) throw httpError(400, `account ${a.code} (${a.name}) is missing from the chart of accounts`);
-      return [role, accountId];
-    }),
-  ) as Record<ShopAccount, string>;
+  return Object.fromEntries(Object.entries(SHOP_ACCOUNTS).map(([role, a]) => [role, byCode.get(a.code)!])) as Record<ShopAccount, string>;
 }
 
 /** Today in the shop's time zone (the server runs in UTC). */
@@ -209,13 +206,14 @@ export function salesRoutes(app: FastifyInstance) {
 
   app.post('/products/:id/receive', async (req, reply) => {
     const { id: productId } = IdParams.parse(req.params);
-    const b = z.object({ qty: z.number().int().min(1).max(100000), unit_cost: price, paid_from: z.enum(['checking', 'cash']) }).parse(req.body);
+    const b = z.object({ qty: z.number().int().min(1).max(100000), unit_cost: price, gst: price.default('0'), paid_from: z.enum(['checking', 'cash']) }).parse(req.body);
     const result = await run(req, async (trx) => {
       const today = await shopToday(trx);
       const move = await addStock(trx, { productId, qty: b.qty, unitCost: b.unit_cost, kind: 'receive', date: today });
       const amount = fromUnits(toUnits(b.unit_cost) * BigInt(b.qty));
       const acct = await shopAccounts(trx);
-      if (toUnits(amount) !== 0n)
+      const paid = fromUnits(toUnits(amount) + toUnits(b.gst));
+      if (toUnits(paid) !== 0n)
         await createEntry(
           trx,
           {
@@ -225,8 +223,9 @@ export function salesRoutes(app: FastifyInstance) {
             source: 'shop',
             lines: [
               { accountId: acct.inventory, amount },
-              { accountId: acct[b.paid_from], amount: `-${amount}` },
-            ],
+              { accountId: acct.itc, amount: b.gst },
+              { accountId: acct[b.paid_from], amount: `-${paid}` },
+            ].filter((l) => toUnits(l.amount) !== 0n),
           },
           true,
         );

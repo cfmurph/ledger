@@ -19,7 +19,7 @@ export function Inventory() {
     const { product, kind, reload } = mode!;
     try {
       if (kind === 'receive') {
-        await api(`/products/${product.id}/receive`, { qty: Number(f.qty), unit_cost: f.unit_cost, paid_from: f.paid_from });
+        await api(`/products/${product.id}/receive`, { qty: Number(f.qty), unit_cost: f.unit_cost, gst: f.gst || '0', paid_from: f.paid_from });
         toast(`Received ${f.qty} × ${product.name}.`);
       } else {
         const r = await api<{ diff: number }>(`/products/${product.id}/count`, { counted: Number(f.counted) });
@@ -73,6 +73,10 @@ export function Inventory() {
               <label className="field">
                 Cost per item
                 <input name="unit_cost" required inputMode="decimal" pattern="\d+(\.\d{1,4})?" />
+              </label>
+              <label className="field">
+                GST paid on the invoice
+                <input name="gst" inputMode="decimal" pattern="\d+(\.\d{1,2})?" placeholder="0.00" />
               </label>
               <label className="field">
                 Paid from

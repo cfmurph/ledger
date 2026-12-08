@@ -5,4 +5,13 @@ import { buildApp } from './app.js';
 if (existsSync('.env')) process.loadEnvFile('.env');
 
 const app = buildApp({ logger: true });
-await app.listen({ port: Number(process.env.PORT ?? 3000) });
+// tsx watch can start the new server before the old one has let go of the port; wait up to 5 s for it.
+for (let i = 0; ; i++) {
+  try {
+    await app.listen({ port: Number(process.env.PORT ?? 3000) });
+    break;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EADDRINUSE' || i >= 20) throw err;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+}
