@@ -1,0 +1,46 @@
+import type { FastifyBaseLogger } from 'fastify';
+import { sql } from 'kysely';
+import { db } from './db.js';
+import { sendEmail } from './email.js';
+
+/** Sends a push notification to every phone the customer is signed in on, through Expo's push service. */
+export async function pushTo(log: FastifyBaseLogger, customerId: string, title: string, body: string) {
+  const tokens = (await db.selectFrom('push_tokens').select('token').where('customer_id', '=', customerId).execute()).map((t) => t.token);
+  if (!tokens.length) return;
+  const res = await fetch('https://exp.host/--/api/v2/push/send', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...(process.env.EXPO_ACCESS_TOKEN && { authorization: `Bearer ${process.env.EXPO_ACCESS_TOKEN}` }) },
+    body: JSON.stringify(tokens.map((to) => ({ to, title, body, sound: 'default' }))),
+  });
+  if (!res.ok) return log.error({ status: res.status, body: await res.text() }, 'push failed');
+  // Expo answers one ticket per message, in order; uninstalled apps come back as DeviceNotRegistered.
+  const { data } = (await res.json()) as { data: { status: string; details?: { error?: string } }[] };
+  const gone = tokens.filter((_, i) => data[i]?.details?.error === 'DeviceNotRegistered');
+  if (gone.length) await db.deleteFrom('push_tokens').where('token', 'in', gone).execute();
+}
+
+/**
+ * Reminds customers of visits starting in 23 to 25 hours, by email and push. Each visit is claimed by setting
+ * reminded_at in the same statement, so overlapping runs (or several API processes) remind it once.
+ * shortcut: a fixed 24-hour reminder, and visits booked less than 23 hours ahead get none; add shop settings if asked.
+ */
+export async function sendReminders(log: FastifyBaseLogger) {
+  const { rows } = await sql<{ customer_id: string | null; email: string | null; shop: string; service: string; barber: string; at: string }>`
+    update appointments a set reminded_at = now()
+    from tenants t, staff s, services sv
+    where t.id = a.tenant_id and s.id = a.staff_id and sv.id = a.service_id
+      and a.status = 'booked' and a.reminded_at is null
+      and a.starts_at between now() + interval '23 hours' and now() + interval '25 hours'
+    returning a.customer_id, a.email, t.name as shop, sv.name as service, s.name as barber,
+              to_char(a.starts_at at time zone t.timezone, 'FMDay, FMMonth FMDD "at" HH24:MI') as at`.execute(db);
+  for (const r of rows) {
+    const text = `${r.service} with ${r.barber} at ${r.shop}, ${r.at}.`;
+    try {
+      if (r.email) await sendEmail(log, r.email, `Reminder: ${r.service} tomorrow at ${r.shop}`, `See you tomorrow: ${text}\n\nCan't make it? Cancel or move it from the booking page.`);
+      if (r.customer_id) await pushTo(log, r.customer_id, 'See you tomorrow', text);
+    } catch (err) {
+      log.error(err, 'reminder failed'); // one bad address shouldn't stop the rest
+    }
+  }
+  return rows.length;
+}

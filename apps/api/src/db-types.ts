@@ -48,6 +48,7 @@ export interface Appointments {
   ends_at: Timestamp;
   id: Generated<Int8>;
   phone: string;
+  reminded_at: Timestamp | null;
   sale_id: Int8 | null;
   service_id: Int8;
   staff_id: Int8;
@@ -169,6 +170,14 @@ export interface Products {
 export interface ProductStock {
   on_hand: number | null;
   product_id: Int8 | null;
+}
+
+export interface PushTokens {
+  customer_id: Int8;
+  platform: string;
+  session_hash: string;
+  token: string;
+  updated_at: Generated<Timestamp>;
 }
 
 export interface SaleLines {
@@ -306,6 +315,7 @@ export interface DB {
   period_locks: PeriodLocks;
   product_stock: ProductStock;
   products: Products;
+  push_tokens: PushTokens;
   sale_lines: SaleLines;
   sales: Sales;
   schema_migrations: SchemaMigrations;

@@ -81,6 +81,11 @@ export async function endCustomerSession(req: FastifyRequest, reply: FastifyRepl
   reply.header('set-cookie', 'cid=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
 }
 
+export const customerSessionHash = (req: FastifyRequest) => {
+  const token = customerToken(req);
+  return token && sha256(token);
+};
+
 /** The signed-in customer's id, if any. */
 export async function customerOf(req: FastifyRequest) {
   const token = customerToken(req);

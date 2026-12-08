@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { sql } from 'kysely';
 import { z } from 'zod';
-import { customerOf, endCustomerSession, httpError, startCustomerSession, tight } from './auth.js';
+import { customerOf, customerSessionHash as sessionHash, endCustomerSession, httpError, startCustomerSession, tight } from './auth.js';
 import { bookSlot } from './book.js';
 import { db, withTenant } from './db.js';
 import { sendEmail } from './email.js';
@@ -102,6 +102,19 @@ export function customerRoutes(app: FastifyInstance) {
 
   app.post('/customer/logout', async (req, reply) => {
     await endCustomerSession(req, reply);
+    return { ok: true };
+  });
+
+  // The phone app registers its push token after sign-in; it's dropped when that session signs out.
+  app.post('/customer/push-token', async (req) => {
+    const c = await signedIn(req);
+    const b = z.object({ token: z.string().regex(/^Expo(nent)?PushToken\[[\w-]+\]$/), platform: z.enum(['ios', 'android']) }).parse(req.body);
+    const session = sessionHash(req)!;
+    await db
+      .insertInto('push_tokens')
+      .values({ token: b.token, customer_id: c, session_hash: session, platform: b.platform })
+      .onConflict((oc) => oc.column('token').doUpdateSet({ customer_id: c, session_hash: session, platform: b.platform, updated_at: sql`now()` }))
+      .execute();
     return { ok: true };
   });
 

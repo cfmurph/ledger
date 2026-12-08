@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { buildApp } from './app.js';
+import { sendReminders } from './notify.js';
 
 // Local secrets (STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET) live in apps/api/.env, which git ignores.
 if (existsSync('.env')) process.loadEnvFile('.env');
@@ -17,3 +18,8 @@ for (let i = 0; ; i++) {
     await new Promise((r) => setTimeout(r, 250));
   }
 }
+
+// Appointment reminders: every 10 minutes, in this process.
+const remind = () => sendReminders(app.log).catch((err) => app.log.error(err, 'reminders failed'));
+void remind();
+setInterval(remind, 10 * 60_000);
