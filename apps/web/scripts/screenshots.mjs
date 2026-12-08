@@ -1,10 +1,10 @@
 // Screenshots every route via headless Chrome (CDP over Node's built-in WebSocket; no dependencies).
-// Usage: node apps/web/scripts/screenshots.mjs <companyId> <outDir> [baseUrl]
+// Usage: node apps/web/scripts/screenshots.mjs <email> <password> <outDir> [baseUrl]
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 
-const [tenant = '1', out = 'screenshots', base = 'http://localhost:5173'] = process.argv.slice(2);
-const routes = { home: '/', journal: '/journal', 'journal-new': '/journal/new', accounts: '/accounts', reports: '/reports', pnl: '/reports/pnl', 'balance-sheet': '/reports/balance-sheet', import: '/import' };
+const [email, password, out = 'screenshots', base = 'http://localhost:5173'] = process.argv.slice(2);
+const routes = { home: '/', journal: '/journal', 'journal-new': '/journal/new', accounts: '/accounts', reports: '/reports', pnl: '/reports/pnl', 'balance-sheet': '/reports/balance-sheet', import: '/import', settings: '/settings' };
 const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -22,7 +22,11 @@ try {
   const go = async (url) => { await send('Page.navigate', { url: 'about:blank' }); await send('Page.navigate', { url }); await sleep(1200); };
 
   await go(`${base}/`);
-  await send('Runtime.evaluate', { expression: `localStorage.setItem('tenant', ${JSON.stringify(tenant)})` });
+  const login = `fetch('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(${JSON.stringify({ email, password })}) }).then((r) => r.status)`;
+  const { result: signedIn } = await send('Runtime.evaluate', { expression: login, awaitPromise: true, returnByValue: true });
+  if (signedIn.value !== 200) throw new Error(`sign-in failed: ${signedIn.value}`);
+  const { data: loginShot } = await send('Page.captureScreenshot', { format: 'png' }); // the sign-in screen, before reload
+  writeFileSync(`${out}/login.png`, Buffer.from(loginShot, 'base64'));
   for (const [name, hash] of Object.entries(routes)) {
     await go(`${base}/#${hash}`);
     const { data } = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true });

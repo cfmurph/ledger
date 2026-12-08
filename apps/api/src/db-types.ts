@@ -79,9 +79,18 @@ export interface SchemaMigrations {
   version: string;
 }
 
+export interface Sessions {
+  expires_at: Timestamp;
+  token_hash: string;
+  user_id: Int8;
+}
+
 export interface Tenants {
   id: Generated<Int8>;
   name: string;
+  sales_tax_rate: Generated<Numeric>;
+  slug: string | null;
+  timezone: Generated<string>;
 }
 
 export interface TrialBalance {
@@ -93,6 +102,14 @@ export interface TrialBalance {
   type: AccountType | null;
 }
 
+export interface Users {
+  email: string;
+  id: Generated<Int8>;
+  password_hash: string;
+  role: string;
+  tenant_id: Int8;
+}
+
 export interface DB {
   accounts: Accounts;
   audit_log: AuditLog;
@@ -100,6 +117,8 @@ export interface DB {
   journal_lines: JournalLines;
   period_locks: PeriodLocks;
   schema_migrations: SchemaMigrations;
+  sessions: Sessions;
   tenants: Tenants;
   trial_balance: TrialBalance;
+  users: Users;
 }

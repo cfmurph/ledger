@@ -9,23 +9,32 @@ afterAll(async () => {
   await db.destroy();
 });
 
+/** `tenant` is the session cookie of a signed-in owner. */
 async function call(tenant: string, method: 'GET' | 'POST' | 'PUT', url: string, payload?: object) {
-  const res = await app.inject({ method, url, payload, headers: { 'x-tenant-id': tenant } });
+  const res = await app.inject({ method, url, payload, headers: { cookie: tenant } });
   return { status: res.statusCode, body: res.json() };
 }
 
-// A fresh tenant with a small chart of accounts; returns the tenant id and account ids by name.
+let shops = 0;
+export async function signup(app: ReturnType<typeof buildApp>, email = `owner${Date.now()}-${shops++}@test.dev`) {
+  const res = await app.inject({ method: 'POST', url: '/signup', payload: { shop: 'test', email, password: 'correct horse', timezone: 'America/Chicago' } });
+  expect(res.statusCode).toBe(201);
+  const cookie = String(res.headers['set-cookie']).split(';')[0];
+  return { cookie, tenantId: res.json().tenantId as string, email };
+}
+
+// A fresh signed-in shop plus a small test chart of accounts; returns its cookie, id and account ids by name.
 async function newTenant() {
-  const { id: tenant } = await db.insertInto('tenants').values({ name: 'test' }).returning('id').executeTakeFirstOrThrow();
+  const { cookie: tenant, tenantId } = await signup(app);
   const chart = { cash: 'asset', equity: 'equity', revenue: 'income', rent: 'expense' } as const;
   const acct: Record<keyof typeof chart, string> = { cash: '', equity: '', revenue: '', rent: '' };
-  let code = 1000;
+  let code = 9000;
   for (const [name, type] of Object.entries(chart) as [keyof typeof chart, string][]) {
     const res = await call(tenant, 'POST', '/accounts', { code: String(code++), name, type });
     expect(res.status).toBe(201);
     acct[name] = res.body.id;
   }
-  return { tenant, acct };
+  return { tenant, tenantId, acct };
 }
 
 async function entry(tenant: string, date: string, lines: [string, string][], post = true) {
@@ -37,6 +46,40 @@ async function entry(tenant: string, date: string, lines: [string, string][], po
   const posted = post ? await call(tenant, 'POST', `/entries/${res.body.id}/post`) : undefined;
   return { id: res.body.id as string, posted };
 }
+
+describe('sign-in', () => {
+  it('signs up a shop with its chart of accounts, and signs in and out', async () => {
+    const { cookie, email } = await signup(app);
+    const codes = (await call(cookie, 'GET', '/accounts')).body.map((a: { code: string }) => a.code);
+    expect(codes).toEqual(expect.arrayContaining(['1010', '2200', '4000', '5000']));
+    expect((await call(cookie, 'GET', '/me')).body.role).toBe('owner');
+
+    const login = (password: string) => app.inject({ method: 'POST', url: '/login', payload: { email: email.toUpperCase(), password } });
+    expect((await login('wrong password')).statusCode).toBe(401);
+    expect((await app.inject({ method: 'POST', url: '/login', payload: { email: 'nobody@test.dev', password: 'x' } })).statusCode).toBe(401);
+    const ok = await login('correct horse');
+    expect(ok.statusCode).toBe(200);
+    const second = String(ok.headers['set-cookie']).split(';')[0];
+
+    await app.inject({ method: 'POST', url: '/logout', headers: { cookie: second } });
+    expect((await call(second, 'GET', '/me')).status).toBe(401);
+    expect((await call(cookie, 'GET', '/me')).status).toBe(200); // other sessions stay signed in
+    expect((await app.inject({ method: 'POST', url: '/signup', payload: { shop: 'x', email, password: 'another one', timezone: 'UTC' } })).statusCode).toBe(409);
+  });
+
+  it('refuses plain-text bodies, so a cross-site form cannot post', async () => {
+    const { cookie } = await signup(app);
+    const res = await app.inject({ method: 'POST', url: '/accounts', headers: { cookie, 'content-type': 'text/plain' }, payload: '{"code":"1","name":"x","type":"asset"}' });
+    expect(res.statusCode).toBe(415);
+  });
+
+  it('lets the owner change shop settings', async () => {
+    const { cookie } = await signup(app);
+    const res = await call(cookie, 'PUT', '/settings', { name: 'Fade Co', timezone: 'America/Denver', salesTaxRate: '0.0825' });
+    expect(res.body).toMatchObject({ name: 'Fade Co', timezone: 'America/Denver', sales_tax_rate: '0.08250' });
+    expect((await call(cookie, 'PUT', '/settings', { name: 'x', timezone: 'Mars/Base', salesTaxRate: '0' })).status).toBe(400);
+  });
+});
 
 describe('ledger', () => {
   it('rejects an unbalanced entry and posts a balanced one exactly', async () => {
@@ -55,13 +98,13 @@ describe('ledger', () => {
   });
 
   it('never changes a posted entry or its lines', async () => {
-    const { tenant, acct } = await newTenant();
+    const { tenant, tenantId, acct } = await newTenant();
     const { id } = await entry(tenant, '2026-03-01', [[acct.cash, '50'], [acct.revenue, '-50']]);
     await expect(sql`update journal_entries set memo = 'x' where id = ${id}`.execute(db)).rejects.toThrow(/posted/);
     await expect(sql`delete from journal_entries where id = ${id}`.execute(db)).rejects.toThrow(/posted/);
     await expect(sql`update journal_lines set amount = 1 where entry_id = ${id}`.execute(db)).rejects.toThrow(/posted/);
     await expect(
-      sql`insert into journal_lines (tenant_id, entry_id, account_id, amount) values (${tenant}, ${id}, ${acct.cash}, 1)`.execute(db),
+      sql`insert into journal_lines (tenant_id, entry_id, account_id, amount) values (${tenantId}, ${id}, ${acct.cash}, 1)`.execute(db),
     ).rejects.toThrow(/posted/);
     await expect(sql`delete from audit_log`.execute(db)).rejects.toThrow(/append-only/);
   });
@@ -107,7 +150,8 @@ describe('ledger', () => {
       lines: [{ accountId: a.acct.cash, amount: '1' }, { accountId: b.acct.revenue, amount: '-1' }],
     });
     expect(cross.status).toBe(400);
-    expect((await call('x', 'GET', '/accounts')).status).toBe(400);
+    expect((await call('sid=forged', 'GET', '/accounts')).status).toBe(401);
+    expect((await call('', 'GET', '/accounts')).status).toBe(401);
   });
 
   it('lists entries newest first with their lines', async () => {
@@ -133,16 +177,15 @@ describe('ledger', () => {
   });
 
   it("returns only the caller's company", async () => {
-    const { tenant } = await newTenant();
-    expect((await call(tenant, 'GET', '/company')).body).toEqual({ id: tenant, name: 'test' });
-    expect((await call('999999999', 'GET', '/company')).status).toBe(404);
+    const { tenant, tenantId } = await newTenant();
+    expect((await call(tenant, 'GET', '/company')).body).toMatchObject({ id: tenantId, name: 'test', timezone: 'America/Chicago' });
   });
 
   it('imports accounts, skipping codes that already exist', async () => {
-    const { tenant } = await newTenant(); // already has codes 1000-1003
+    const { tenant } = await newTenant(); // already has codes 9000-9003
     const res = await call(tenant, 'POST', '/import/accounts', {
       accounts: [
-        { code: '1000', name: 'dup of cash', type: 'asset' },
+        { code: '9000', name: 'dup of cash', type: 'asset' },
         { code: '2000', name: 'Credit card', type: 'liability' },
         { code: '2000', name: 'same code twice in one file', type: 'liability' },
       ],

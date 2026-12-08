@@ -21,9 +21,9 @@ Production needs a real Postgres 17+: set `DATABASE_URL` (and leave `DB_POOL_MAX
 - `audit_log` records every change and is append-only.
 
 ## API
-Every call needs an `x-tenant-id` header (a stand-in for auth until phase 2).
+Sign up (`POST /signup` creates the shop, its owner login and a barber-shop chart of accounts) or sign in (`POST /login`); both set an HttpOnly `sid` session cookie that every other route needs. Only the shop owner may use the ledger routes below. The API accepts JSON bodies only.
 
-`GET|POST /accounts` · `GET|POST /entries` · `POST /entries/:id/post` · `POST /entries/:id/reverse` · `PUT /period-lock` · `GET /reports/trial-balance` · `GET /reports/pnl?from=&to=` · `GET /reports/monthly?year=` · `GET /reports/balance-sheet?asOf=` · `POST /import/accounts` · `POST /import/entries`
+`POST /signup` · `POST /login` · `POST /logout` · `GET /me` · `GET /company` · `PUT /settings` · `GET|POST /accounts` · `GET|POST /entries` · `POST /entries/:id/post` · `POST /entries/:id/reverse` · `PUT /period-lock` · `GET /reports/trial-balance` · `GET /reports/pnl?from=&to=` · `GET /reports/monthly?year=` · `GET /reports/balance-sheet?asOf=` · `POST /import/accounts` · `POST /import/entries`
 
 ## Importing data
 **Import data** in the web app takes several files at once and parses them in the browser; only normalized rows reach the API.

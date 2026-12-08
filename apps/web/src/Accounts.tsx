@@ -22,8 +22,8 @@ export function Accounts({ tenant }: { tenant: string }) {
   const panel = useRef<HTMLDialogElement>(null);
 
   const load = () => {
-    api<Account[]>(tenant, '/accounts').then(setAccounts, (e: Error) => setError(e.message));
-    api<TrialRow[]>(tenant, '/reports/trial-balance').then(
+    api<Account[]>('/accounts').then(setAccounts, (e: Error) => setError(e.message));
+    api<TrialRow[]>('/reports/trial-balance').then(
       (rows) => setBalances(Object.fromEntries(rows.map((r) => [r.account_id, naturalBalance(r.type, r.debit, r.credit)]))),
       (e: Error) => setError(e.message),
     );
@@ -34,7 +34,7 @@ export function Accounts({ tenant }: { tenant: string }) {
     e.preventDefault();
     const form = e.currentTarget;
     try {
-      const a = await api<Account>(tenant, '/accounts', Object.fromEntries(new FormData(form)));
+      const a = await api<Account>('/accounts', Object.fromEntries(new FormData(form)));
       form.reset();
       setFormError('');
       panel.current?.close();

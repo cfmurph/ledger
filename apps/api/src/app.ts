@@ -1,23 +1,14 @@
-import Fastify, { type FastifyRequest } from 'fastify';
-import { sql, type Transaction } from 'kysely';
+import Fastify from 'fastify';
+import { sql } from 'kysely';
 import { z, ZodError } from 'zod';
-import { withTenant } from './db.js';
-import type { DB } from './db-types.js';
-
-const id = z.string().regex(/^\d+$/); // bigint ids stay strings end to end
-const money = z.string().regex(/^-?\d{1,15}(\.\d{1,4})?$/); // numeric(19,4) as a string, never a JS float
-const date = z.iso.date();
+import { authRoutes, httpError, run, sessionOf } from './auth.js';
+import { createEntry, date, EntryBody, id } from './entries.js';
 
 const AccountBody = z.object({
   code: z.string().min(1),
   name: z.string().min(1),
   type: z.enum(['asset', 'liability', 'equity', 'income', 'expense']),
   parentId: id.optional(),
-});
-const EntryBody = z.object({
-  date,
-  memo: z.string().optional(),
-  lines: z.array(z.object({ accountId: id, amount: money, description: z.string().optional() })).min(1),
 });
 const IdParams = z.object({ id });
 const ImportAccountsBody = z.object({ accounts: z.array(AccountBody.omit({ parentId: true })).min(1).max(2000) });
@@ -29,55 +20,49 @@ const ImportEntriesBody = z.object({
     .max(2000),
 });
 
-type NewEntry = z.infer<typeof EntryBody> & { externalId?: string; source?: string };
-
-/** The one path that writes journal entries; the database triggers check balance, locks and tenancy. */
-async function createEntry(trx: Transaction<DB>, b: NewEntry, post = false) {
-  const e = await trx
-    .insertInto('journal_entries')
-    .values({ date: b.date, memo: b.memo ?? null, external_id: b.externalId ?? null, source: b.source ?? 'manual' })
-    .returningAll()
-    .executeTakeFirstOrThrow();
-  const lines = await trx
-    .insertInto('journal_lines')
-    .values(
-      b.lines.map((l) => ({ entry_id: e.id, account_id: l.accountId, amount: l.amount, description: l.description || null })),
-    )
-    .returningAll()
-    .execute();
-  if (!post) return { ...e, lines };
-  const posted = await trx
-    .updateTable('journal_entries')
-    .set({ status: 'posted' })
-    .where('id', '=', e.id)
-    .returningAll()
-    .executeTakeFirstOrThrow();
-  return { ...posted, lines };
-}
-
 // Postgres error code → HTTP status. Ledger rules raise check_violation (23514).
 const pgStatus: Record<string, number> = { P0002: 404, '23505': 409, '42501': 403 };
 
 export function buildApp(opts: { logger?: boolean } = {}) {
   const app = Fastify({ ...opts, bodyLimit: 10 * 1024 * 1024 }); // import batches run to a few MB
 
-  // shortcut: tenant comes from a header with no auth; replace with real sessions in phase 2.
-  const run = <T>(req: FastifyRequest, fn: (trx: Transaction<DB>) => Promise<T>) =>
-    withTenant(id.parse(req.headers['x-tenant-id']), 'api', fn);
+  // JSON bodies only: text/plain is a type a cross-site form may send without a CORS preflight.
+  app.removeContentTypeParser('text/plain');
+
+  // Every route but these needs a signed-in session; run() then scopes the request to its tenant.
+  const open = /^\/($|\?|signup|login|logout|public\/|webhooks\/)/;
+  app.addHook('onRequest', async (req) => {
+    if (open.test(req.url)) return;
+    req.session = await sessionOf(req);
+    if (!req.session) throw httpError(401, 'please sign in');
+  });
 
   app.setErrorHandler((err, _req, reply) => {
     if (err instanceof ZodError) return reply.code(400).send({ error: 'invalid request', issues: err.issues });
-    const { code = '', message } = err as { code?: string; message: string };
-    const status = pgStatus[code] ?? (/^(23|22)/.test(code) ? 400 : undefined);
+    const { code = '', message, statusCode } = err as { code?: string; message: string; statusCode?: number };
+    const status = pgStatus[code] ?? (/^(23|22)/.test(code) ? 400 : statusCode && statusCode < 500 ? statusCode : undefined);
     if (status) return reply.code(status).send({ error: message });
     return reply.send(err);
   });
 
-  app.get('/', () => ({ status: 'ok', note: 'API only; send an x-tenant-id header to the routes in the README' }));
+  app.get('/', () => ({ status: 'ok', note: 'API only; sign in with POST /login, then call the routes in the README' }));
+  authRoutes(app);
+
+  app.get('/me', (req) => ({ ...req.session }));
+
+  app.put('/settings', (req) => {
+    const b = z
+      .object({ name: z.string().trim().min(1).max(100), timezone: z.string().min(1), salesTaxRate: z.string().regex(/^0(\.\d{1,5})?$/) })
+      .parse(req.body);
+    if (!Intl.supportedValuesOf('timeZone').includes(b.timezone) && b.timezone !== 'UTC') throw httpError(400, 'unknown timezone');
+    return run(req, (trx) =>
+      trx.updateTable('tenants').set({ name: b.name, timezone: b.timezone, sales_tax_rate: b.salesTaxRate }).returningAll().executeTakeFirstOrThrow(),
+    );
+  });
 
   // Row-level security narrows tenants to the caller's own row.
   app.get('/company', async (req, reply) => {
-    const row = await run(req, (trx) => trx.selectFrom('tenants').selectAll().executeTakeFirst());
+    const row = await run(req, (trx) => trx.selectFrom('tenants').selectAll().executeTakeFirst(), ['owner', 'barber']);
     return row ?? reply.code(404).send({ error: 'company not found' });
   });
 

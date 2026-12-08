@@ -71,9 +71,9 @@ export function ReportView({ tenant, name, company }: { tenant: string; name: st
     let live = true; // drop responses for dates the user has already moved past
     const fail = (e: Error) => live && setError(e.message);
     setError('');
-    if (name === 'pnl') api<Pnl>(tenant, `/reports/pnl?from=${from}&to=${to}`).then((d) => live && setPnl(d), fail);
-    if (name === 'balance-sheet') api<Bs>(tenant, `/reports/balance-sheet?asOf=${to}`).then((d) => live && setBs(d), fail);
-    if (name === 'trial-balance') api<TrialRow[]>(tenant, '/reports/trial-balance').then((d) => live && setTb(d), fail);
+    if (name === 'pnl') api<Pnl>(`/reports/pnl?from=${from}&to=${to}`).then((d) => live && setPnl(d), fail);
+    if (name === 'balance-sheet') api<Bs>(`/reports/balance-sheet?asOf=${to}`).then((d) => live && setBs(d), fail);
+    if (name === 'trial-balance') api<TrialRow[]>('/reports/trial-balance').then((d) => live && setTb(d), fail);
     return () => {
       live = false;
     };

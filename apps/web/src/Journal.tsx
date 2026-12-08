@@ -10,7 +10,7 @@ const blankRows = () => Array.from({ length: 4 }, blank);
 
 const useAccounts = (tenant: string, fail: (e: Error) => void) => {
   const [accounts, setAccounts] = useState<Account[]>();
-  useEffect(() => void api<Account[]>(tenant, '/accounts').then(setAccounts, fail), []);
+  useEffect(() => void api<Account[]>('/accounts').then(setAccounts, fail), []);
   return accounts;
 };
 
@@ -47,7 +47,7 @@ export function JournalForm({ tenant }: { tenant: string }) {
     }
     let entry: Entry;
     try {
-      entry = await api<Entry>(tenant, '/entries', { date, memo: memo || undefined, lines });
+      entry = await api<Entry>('/entries', { date, memo: memo || undefined, lines });
     } catch (err) {
       return fail(err);
     }
@@ -56,7 +56,7 @@ export function JournalForm({ tenant }: { tenant: string }) {
     setError('');
     if (!close) return toast(`Journal entry #${entry.id} saved as a draft.`);
     try {
-      await api(tenant, `/entries/${entry.id}/post`, {});
+      await api(`/entries/${entry.id}/post`, {});
       toast(`Journal entry #${entry.id} posted.`);
       location.hash = '#/journal';
     } catch (err) {
@@ -188,11 +188,11 @@ export function JournalList({ tenant, account, q }: { tenant: string; account: s
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'date', desc: true });
   const fail = (e: unknown) => setError((e as Error).message);
   const accounts = useAccounts(tenant, fail) ?? [];
-  const load = () => api<Entry[]>(tenant, '/entries').then(setEntries, fail);
+  const load = () => api<Entry[]>('/entries').then(setEntries, fail);
   useEffect(() => void load(), []);
 
   const act = (path: string, done: string, body = {}) =>
-    api(tenant, path, body)
+    api(path, body)
       .then(() => (setError(''), toast(done)), fail)
       .then(load);
   const name = Object.fromEntries(accounts.map((a) => [a.id, a.name]));

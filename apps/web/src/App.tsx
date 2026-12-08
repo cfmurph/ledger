@@ -1,10 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Accounts } from './Accounts';
-import { api } from './api';
+import { api, type Company, type Me } from './api';
 import { Home } from './Home';
 import { Import } from './import/Import';
 import { JournalForm, JournalList } from './Journal';
+import { Login } from './Login';
 import { ReportList, ReportView } from './Reports';
+import { Settings } from './Settings';
 import { closeMenu, Empty, Icon, Toasts } from './ui';
 
 const nav = [
@@ -35,20 +37,27 @@ function useHash() {
 }
 
 export function App() {
-  // shortcut: company is picked by raw ID with no login; replace with real auth sessions next.
-  const [tenant, setTenant] = useState(localStorage.getItem('tenant') ?? '');
-  const [company, setCompany] = useState('');
+  const [me, setMe] = useState<Me | null>(); // undefined while loading, null when signed out
+  const [companyRow, setCompanyRow] = useState<Company>();
   const hash = useHash();
   const [path, query] = hash.split('?');
   const params = new URLSearchParams(query);
   const [, section = '', sub] = path.split('/');
   const [search, setSearch] = useState(params.get('q') ?? '');
-  const valid = /^\d+$/.test(tenant);
+  const tenant = me?.tenantId ?? '';
+  const company = companyRow?.name ?? '';
 
+  const load = () =>
+    api<Me>('/me').then(
+      (m) => (setMe(m), api<Company>('/company').then(setCompanyRow)),
+      () => setMe(null),
+    );
   useEffect(() => {
-    setCompany('');
-    if (valid) api<{ name: string }>(tenant, '/company').then((c) => setCompany(c.name), () => setCompany(''));
-  }, [tenant]);
+    load();
+    const out = () => setMe(null);
+    addEventListener('signed-out', out);
+    return () => removeEventListener('signed-out', out);
+  }, []);
 
   // <details> menus don't close on outside clicks by themselves.
   useEffect(() => {
@@ -69,7 +78,11 @@ export function App() {
       ),
     reports: sub ? <ReportView tenant={tenant} name={sub} company={company} /> : <ReportList />,
     import: <Import tenant={tenant} />,
+    settings: companyRow && <Settings company={companyRow} onSaved={load} />,
   };
+
+  if (me === undefined) return null;
+  if (me === null) return <Login onDone={load} />;
 
   return (
     <div className="shell">
@@ -90,21 +103,13 @@ export function App() {
         <header className="topbar">
           <details className="menu">
             <summary className="company-switch">
-              {company || 'Select a company'} <Icon.Chevron />
+              {company} <Icon.Chevron />
             </summary>
-            <div className="menu-panel">
-              <label>
-                Company ID
-                <input
-                  value={tenant}
-                  inputMode="numeric"
-                  size={8}
-                  onChange={(e) => {
-                    setTenant(e.target.value);
-                    localStorage.setItem('tenant', e.target.value);
-                  }}
-                />
-              </label>
+            <div className="menu-panel" onClick={closeMenu}>
+              {me.role === 'owner' && <a href="#/settings">Settings</a>}
+              <button className="link" onClick={() => api('/logout', {}).then(() => setMe(null))}>
+                Sign out
+              </button>
             </div>
           </details>
           <form
@@ -144,11 +149,7 @@ export function App() {
         </header>
 
         <main>
-          {!valid ? (
-            <Empty title="Choose a company">
-              <p>Open the company menu at the top left and enter a company ID.</p>
-            </Empty>
-          ) : section in screens ? (
+          {section in screens ? (
             <div key={tenant + hash}>{screens[section]}</div>
           ) : (
             <Empty title="Page not found">

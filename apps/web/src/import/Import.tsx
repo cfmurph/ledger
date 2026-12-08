@@ -114,7 +114,7 @@ function FileImport({ file, tenant, onDone }: { file: File; tenant: string; onDo
       },
       (e: Error) => setError(`Couldn’t read ${file.name}: ${e.message}`),
     );
-    api<Account[]>(tenant, '/accounts').then(setAccounts, (e: Error) => setError(e.message));
+    api<Account[]>('/accounts').then(setAccounts, (e: Error) => setError(e.message));
   }, []);
 
   /** Picks a kind, restores a saved column mapping for this exact header layout, and detects formats. */
@@ -218,7 +218,7 @@ function FileImport({ file, tenant, onDone }: { file: File; tenant: string; onDo
       let existed = 0;
       for (let i = 0; i < fileAccounts.length; i += 1000) {
         setBusy(`Importing accounts ${i + 1}–${Math.min(i + 1000, fileAccounts.length)} of ${fileAccounts.length}…`);
-        const r = await api<{ created: number; skipped: number }>(tenant, '/import/accounts', { accounts: fileAccounts.slice(i, i + 1000) });
+        const r = await api<{ created: number; skipped: number }>('/import/accounts', { accounts: fileAccounts.slice(i, i + 1000) });
         added += r.created;
         existed += r.skipped;
       }
@@ -226,9 +226,9 @@ function FileImport({ file, tenant, onDone }: { file: File; tenant: string; onDo
       if (!entries.length) return done(accountSummary);
       if (toCreate.length) {
         setBusy(`Creating ${toCreate.length} account(s)…`);
-        await api(tenant, '/import/accounts', { accounts: toCreate.map(({ code, name, type }) => ({ code, name, type })) });
+        await api('/import/accounts', { accounts: toCreate.map(({ code, name, type }) => ({ code, name, type })) });
       }
-      const fresh = await api<Account[]>(tenant, '/accounts');
+      const fresh = await api<Account[]>('/accounts');
       const final = finalize(entries, resolver(fresh));
       // Rows flagged in review are skipped as promised; anything new failing here means the accounts changed underneath us.
       if (final.entries.length < preview.entries.length) throw new Error(final.issues.at(-1)!.message);
@@ -236,7 +236,7 @@ function FileImport({ file, tenant, onDone }: { file: File; tenant: string; onDo
       let skipped = 0;
       for (let i = 0; i < final.entries.length; i += 500) {
         setBusy(`Importing entries ${i + 1}–${Math.min(i + 500, final.entries.length)} of ${final.entries.length}…`);
-        const r = await api<{ created: number; skipped: number }>(tenant, '/import/entries', { source, entries: final.entries.slice(i, i + 500) });
+        const r = await api<{ created: number; skipped: number }>('/import/entries', { source, entries: final.entries.slice(i, i + 500) });
         created += r.created;
         skipped += r.skipped;
       }

@@ -21,11 +21,11 @@ export function Home({ tenant, company }: { tenant: string; company: string }) {
 
   useEffect(() => {
     const fail = (e: Error) => setError(e.message);
-    api<Account[]>(tenant, '/accounts').then(setAccounts, fail);
-    api<Pnl>(tenant, `/reports/pnl?from=${period('this-year').from}&to=${today()}`).then(setYtd, fail);
-    api<Month[]>(tenant, `/reports/monthly?year=${year}`).then(setMonths, fail);
-    api<TrialRow[]>(tenant, '/reports/trial-balance').then(setTb, fail);
-    api<Entry[]>(tenant, '/entries').then(setEntries, fail);
+    api<Account[]>('/accounts').then(setAccounts, fail);
+    api<Pnl>(`/reports/pnl?from=${period('this-year').from}&to=${today()}`).then(setYtd, fail);
+    api<Month[]>(`/reports/monthly?year=${year}`).then(setMonths, fail);
+    api<TrialRow[]>('/reports/trial-balance').then(setTb, fail);
+    api<Entry[]>('/entries').then(setEntries, fail);
   }, []);
 
   if (accounts && !accounts.length) {
