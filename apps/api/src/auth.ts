@@ -20,6 +20,16 @@ const scryptAsync = promisify(scrypt) as (pw: string, salt: Buffer, len: number)
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 const DAYS = 30;
 
+/** True for any IANA zone name, aliases included (Intl.supportedValuesOf lists canonical names only, e.g. not Asia/Kolkata). */
+export function validZone(tz: string) {
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export const httpError = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
 
 export async function hashPassword(pw: string) {
@@ -79,7 +89,7 @@ export function authRoutes(app: FastifyInstance) {
   // Creates the shop, its owner login and the shop's chart of accounts in one transaction.
   app.post('/signup', async (req, reply) => {
     const b = Signup.parse(req.body);
-    if (!Intl.supportedValuesOf('timeZone').includes(b.timezone) && b.timezone !== 'UTC') throw httpError(400, 'unknown timezone');
+    if (!validZone(b.timezone)) throw httpError(400, 'unknown timezone');
     const hash = await hashPassword(b.password);
     const taken = await db.selectFrom('users').select('id').where('email', '=', b.email).executeTakeFirst();
     if (taken) throw httpError(409, 'that email already has an account; sign in instead');

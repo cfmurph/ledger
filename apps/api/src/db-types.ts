@@ -38,6 +38,22 @@ export interface Accounts {
   type: AccountType;
 }
 
+export interface Appointments {
+  cancel_token_hash: string | null;
+  created_at: Generated<Timestamp>;
+  customer_name: string;
+  email: string | null;
+  ends_at: Timestamp;
+  id: Generated<Int8>;
+  phone: string;
+  sale_id: Int8 | null;
+  service_id: Int8;
+  staff_id: Int8;
+  starts_at: Timestamp;
+  status: Generated<string>;
+  tenant_id: Generated<Int8>;
+}
+
 export interface AuditLog {
   action: string;
   actor: string | null;
@@ -108,6 +124,7 @@ export interface SaleLines {
 }
 
 export interface Sales {
+  appointment_id: Int8 | null;
   created_at: Generated<Timestamp>;
   customer: string | null;
   date: string;
@@ -202,6 +219,7 @@ export interface Users {
 
 export interface DB {
   accounts: Accounts;
+  appointments: Appointments;
   audit_log: AuditLog;
   journal_entries: JournalEntries;
   journal_lines: JournalLines;

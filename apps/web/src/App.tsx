@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Accounts } from './Accounts';
 import { api, type Company, type Me } from './api';
+import { Calendar } from './Calendar';
 import { Products, Services } from './Catalog';
 import { Checkout } from './Checkout';
 import { Inventory } from './Inventory';
@@ -16,6 +17,7 @@ import { closeMenu, Empty, Icon, Toasts } from './ui';
 // Barbers see only the shop screens; the books are the owner's.
 const nav = [
   { href: '#/', label: 'Home', icon: Icon.Home },
+  { href: '#/calendar', label: 'Calendar', icon: Icon.Calendar, barber: true },
   { href: '#/checkout', label: 'Checkout', icon: Icon.Register, barber: true },
   { href: '#/team', label: 'Team', icon: Icon.Team },
   { href: '#/services', label: 'Services', icon: Icon.Scissors, barber: true },
@@ -77,7 +79,8 @@ export function App() {
   }, []);
 
   const screens: Record<string, ReactNode> = {
-    '': me?.role === 'barber' && companyRow ? <Checkout me={me} company={companyRow} /> : <Home tenant={tenant} company={company} />,
+    '': me?.role === 'barber' && companyRow ? <Calendar me={me} company={companyRow} /> : <Home tenant={tenant} company={company} />,
+    calendar: me && companyRow && <Calendar me={me} company={companyRow} date={params.get('date') ?? undefined} />,
     accounts: <Accounts tenant={tenant} />,
     journal:
       sub === 'new' ? (

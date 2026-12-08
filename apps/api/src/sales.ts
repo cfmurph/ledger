@@ -21,6 +21,7 @@ const SaleBody = z.object({
     .refine((items) => items.every((i) => !!i.service_id !== !!i.product_id), 'each item is a service or a product'),
   tip: price.default('0'),
   method: z.enum(['cash', 'card']),
+  appointment_id: id.optional(), // checking out a booking marks it done
 });
 
 /** The shop's account ids by role. */
@@ -91,6 +92,18 @@ async function createSale(trx: Trx, b: z.infer<typeof SaleBody>, s: Session) {
     .returningAll()
     .executeTakeFirstOrThrow();
   await trx.insertInto('sale_lines').values(lines.map((l) => ({ ...l, sale_id: sale.id }))).execute();
+  if (b.appointment_id) {
+    const done = await trx
+      .updateTable('appointments')
+      .set({ status: 'done', sale_id: sale.id })
+      .where('id', '=', b.appointment_id)
+      .where('staff_id', '=', staffId)
+      .where('status', '=', 'booked')
+      .returning('id')
+      .executeTakeFirst();
+    if (!done) throw httpError(400, `appointment ${b.appointment_id} isn't an open booking for this barber`);
+    return trx.updateTable('sales').set({ appointment_id: done.id }).where('id', '=', sale.id).returningAll().executeTakeFirstOrThrow();
+  }
   return sale;
 }
 

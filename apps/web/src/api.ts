@@ -24,7 +24,7 @@ export type Entry = {
 };
 export type TrialRow = { account_id: string; code: string; name: string; type: AccountType; debit: string; credit: string };
 export type ReportRow = { account_id: string | null; code: string | null; name: string; type: AccountType; amount: string };
-export type Me = { userId: string; tenantId: string; role: 'owner' | 'barber' };
+export type Me = { userId: string; tenantId: string; role: 'owner' | 'barber'; staffId: string | null };
 export type Company = { id: string; name: string; slug: string; timezone: string; sales_tax_rate: string };
 export type PayType = 'commission' | 'booth_rent' | 'hourly';
 export type Hours = { weekday: number; start_time: string; end_time: string };
@@ -46,4 +46,17 @@ export type Sale = {
   status: 'open' | 'paid' | 'refunded';
   created_at: string;
   lines: SaleLine[];
+};
+export type Appointment = {
+  id: string;
+  staff_id: string;
+  service_id: string;
+  service: string;
+  status: 'booked' | 'done' | 'no_show';
+  customer_name: string;
+  phone: string;
+  email: string | null;
+  sale_id: string | null;
+  start: string; // shop-local 'HH:MM'
+  end: string;
 };

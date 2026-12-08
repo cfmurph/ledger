@@ -1,8 +1,9 @@
 import Fastify from 'fastify';
 import { sql } from 'kysely';
 import { z, ZodError } from 'zod';
-import { authRoutes, httpError, run, sessionOf } from './auth.js';
+import { authRoutes, httpError, run, sessionOf, validZone } from './auth.js';
 import { createEntry, date, EntryBody, id } from './entries.js';
+import { bookingRoutes } from './book.js';
 import { salesRoutes } from './sales.js';
 import { shopRoutes } from './shop.js';
 
@@ -51,6 +52,7 @@ export function buildApp(opts: { logger?: boolean } = {}) {
   authRoutes(app);
   shopRoutes(app);
   salesRoutes(app);
+  bookingRoutes(app);
 
   app.get('/me', (req) => ({ ...req.session }));
 
@@ -58,7 +60,7 @@ export function buildApp(opts: { logger?: boolean } = {}) {
     const b = z
       .object({ name: z.string().trim().min(1).max(100), timezone: z.string().min(1), salesTaxRate: z.string().regex(/^0(\.\d{1,5})?$/) })
       .parse(req.body);
-    if (!Intl.supportedValuesOf('timeZone').includes(b.timezone) && b.timezone !== 'UTC') throw httpError(400, 'unknown timezone');
+    if (!validZone(b.timezone)) throw httpError(400, 'unknown timezone');
     return run(req, (trx) =>
       trx.updateTable('tenants').set({ name: b.name, timezone: b.timezone, sales_tax_rate: b.salesTaxRate }).returningAll().executeTakeFirstOrThrow(),
     );

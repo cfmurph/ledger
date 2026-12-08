@@ -29,7 +29,7 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
       const active = s.filter((x) => x.active);
       setServices(active);
       const pre = active.find((x) => x.id === prefill?.service);
-      if (pre) add({ key: `s${pre.id}`, service_id: pre.id, name: pre.name, price: pre.price, taxable: pre.taxable, qty: 1 });
+      if (pre) setCart([{ key: `s${pre.id}`, service_id: pre.id, name: pre.name, price: pre.price, taxable: pre.taxable, qty: 1 }]); // set, not add: effects may run twice
     }, fail);
     api<Product[]>('/products').then((p) => setProducts(p.filter((x) => x.active)), fail);
     loadSales();
