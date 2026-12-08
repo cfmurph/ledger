@@ -1,5 +1,5 @@
 import { sql } from 'kysely';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { db } from '../src/db.js';
 import { caller, signup } from './helpers.js';
@@ -51,6 +51,27 @@ describe('online booking', () => {
     // Two customers racing for the same time: one gets it.
     const race = await Promise.all([s.book('11:00'), s.book('11:00')]);
     expect(race.map((r) => r.status).sort()).toEqual([201, 409]);
+  });
+
+  it('asks for the robot check once a captcha key is set, and checks it with Cloudflare', async () => {
+    const s = await setup();
+    vi.stubEnv('TURNSTILE_SITE_KEY', 'site-key');
+    vi.stubEnv('TURNSTILE_SECRET_KEY', 'secret-key');
+    const verify = vi.fn(async (_url: string, init: RequestInit) => Response.json({ success: (init.body as URLSearchParams).get('response') === 'good' }));
+    vi.stubGlobal('fetch', verify);
+    try {
+      expect((await pub('GET', `/public/${s.slug}`)).body.captcha).toBe('site-key');
+      const booking = (captcha?: string) =>
+        pub('POST', `/public/${s.slug}/appointments`, { service_id: s.cut, staff_id: s.ana, date: s.day, time: '09:00', name: 'Jo', phone: '555 123 4567', 'cf-turnstile-response': captcha });
+      expect((await booking()).body.error).toBe("please tick the box to show you're not a robot");
+      expect((await booking('bad')).status).toBe(400);
+      expect((await booking('good')).status).toBe(201);
+      expect(verify.mock.calls[0][0]).toBe('https://challenges.cloudflare.com/turnstile/v0/siteverify');
+      expect((verify.mock.calls[0][1].body as URLSearchParams).get('secret')).toBe('secret-key');
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("stores the shop's local time as the right instant", async () => {

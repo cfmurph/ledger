@@ -72,14 +72,25 @@ const Booking = z.object({
   name: z.string().trim().min(1).max(100),
   phone: z.string().trim().regex(/^[\d\s()+.-]{7,30}$/, 'enter a phone number'),
   email: z.union([z.literal(''), z.string().trim().toLowerCase().pipe(z.email())]).optional(),
+  'cf-turnstile-response': z.string().max(4096).optional(), // the captcha widget adds this to the form
 });
 
+/** Cloudflare Turnstile: checks a person, not a script, filled in the booking form. Off when TURNSTILE_SECRET_KEY isn't set (local dev). */
+export async function checkCaptcha(token: string | undefined, ip: string) {
+  const secret = process.env.TURNSTILE_SECRET_KEY;
+  if (!secret) return;
+  if (!token) throw httpError(400, "please tick the box to show you're not a robot");
+  const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', { method: 'POST', body: new URLSearchParams({ secret, response: token, remoteip: ip }) });
+  const { success } = (await res.json()) as { success: boolean };
+  if (!success) throw httpError(400, 'the robot check expired; please try again');
+}
+
 export function bookingRoutes(app: FastifyInstance) {
-  // shortcut: bookings are rate-limited per IP but there's no captcha; add one if spam gets past the limit.
   app.get('/public/:slug', (req) => {
     const { slug } = z.object({ slug: z.string() }).parse(req.params);
     return asShop(slug, async (trx) => ({
       shop: await trx.selectFrom('tenants').select(['name', 'timezone']).executeTakeFirstOrThrow(),
+      captcha: process.env.TURNSTILE_SITE_KEY ?? null, // public by design: the widget needs it
       services: await trx.selectFrom('services').select(['id', 'name', 'minutes', 'price']).where('active', '=', true).orderBy('name').execute(),
       staff: await trx
         .selectFrom('staff')
@@ -110,6 +121,7 @@ export function bookingRoutes(app: FastifyInstance) {
   app.post('/public/:slug/appointments', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
     const { slug } = z.object({ slug: z.string() }).parse(req.params);
     const b = Booking.parse(req.body);
+    await checkCaptcha(b['cf-turnstile-response'], req.ip);
     const token = randomBytes(24).toString('base64url');
     const appt = await asShop(slug, async (trx) => {
       await checkDay(trx, b.date);

@@ -144,7 +144,7 @@ function CardReader() {
   );
 }
 
-type Login = { id: string; email: string; role: Me['role']; staff_id: string | null; staff_name: string | null };
+type Login = { id: string; email: string; role: Me['role']; staff_id: string | null; staff_name: string | null; two_step: boolean };
 
 /** Who can sign in: admins manage the shop like the owner; barbers see only their own calendar, sales and pay. */
 function Logins({ me }: { me: Me }) {
@@ -183,7 +183,7 @@ function Logins({ me }: { me: Me }) {
           {logins.map((u) => (
             <tr key={u.id}>
               <td>
-                {u.email} {u.staff_name && <span className="muted">· {u.staff_name}</span>}
+                {u.email} {u.staff_name && <span className="muted">· {u.staff_name}</span>} {u.two_step && <span className="pill">2-step</span>}
               </td>
               <td>
                 {u.role === 'owner' ? (
@@ -201,6 +201,11 @@ function Logins({ me }: { me: Me }) {
                 )}
               </td>
               <td className="num">
+                {u.role !== 'owner' && u.two_step && (
+                  <button className="link" onClick={() => confirm(`Turn off two-step sign-in for ${u.email}? Do this if they lost their phone.`) && act(api(`/users/${u.id}/2fa`, undefined, 'DELETE'), `Two-step sign-in is off for ${u.email}.`)}>
+                    Turn off 2-step
+                  </button>
+                )}{' '}
                 {u.role !== 'owner' && u.id !== me.userId && (
                   <button className="link" onClick={() => confirm(`Remove ${u.email}'s sign-in?`) && act(api(`/users/${u.id}`, undefined, 'DELETE'), `${u.email} can no longer sign in.`)}>
                     Remove

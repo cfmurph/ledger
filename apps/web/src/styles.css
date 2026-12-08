@@ -1441,3 +1441,5 @@ tr.muted td {
 }
 .partners-form > .button { justify-self: start; }
 .table-scroll { overflow-x: auto; }
+.captcha { min-height: 65px; }
+code.secret { font-size: 18px; letter-spacing: 1px; user-select: all; }

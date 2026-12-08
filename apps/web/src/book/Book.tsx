@@ -1,10 +1,10 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { fmtDate } from '../dates';
 import { fmt } from '../money';
 import { Icon } from '../ui';
 
-type Info = { shop: { name: string }; services: { id: string; name: string; minutes: number; price: string }[]; staff: { id: string; name: string }[] };
+type Info = { shop: { name: string }; captcha: string | null; services: { id: string; name: string; minutes: number; price: string }[]; staff: { id: string; name: string }[] };
 type Slot = { time: string; staff_id: string };
 type Booked = { id: string; date: string; time: string; staff: string; service: string; cancel_token: string };
 
@@ -162,6 +162,7 @@ export function Book() {
               Email (optional)
               <input name="email" type="email" autoComplete="email" />
             </label>
+            {info?.captcha && <Captcha siteKey={info.captcha} />}
             <button className="button primary" disabled={busy}>
               Book it
             </button>
@@ -193,4 +194,31 @@ function Cancel() {
       </section>
     </main>
   );
+}
+
+type Turnstile = { render(el: HTMLElement, opts: { sitekey: string }): string; remove(id: string): void };
+const SCRIPT = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+
+/** Cloudflare Turnstile's "not a robot" box. It adds a cf-turnstile-response field to the form it sits in. */
+function Captcha({ siteKey }: { siteKey: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let live = true;
+    let id: string | undefined;
+    const w = window as unknown as { turnstile?: Turnstile };
+    const draw = () => {
+      if (live && box.current && w.turnstile) id = w.turnstile.render(box.current, { sitekey: siteKey });
+    };
+    if (w.turnstile) draw();
+    else {
+      // One script tag, however many times the form mounts.
+      const tag = document.querySelector<HTMLScriptElement>(`script[src="${SCRIPT}"]`) ?? document.head.appendChild(Object.assign(document.createElement('script'), { src: SCRIPT, async: true }));
+      tag.addEventListener('load', draw);
+    }
+    return () => {
+      live = false;
+      if (id) w.turnstile?.remove(id);
+    };
+  }, [siteKey]);
+  return <div ref={box} className="captcha" />;
 }

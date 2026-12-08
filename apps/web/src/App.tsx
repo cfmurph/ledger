@@ -12,6 +12,7 @@ import { Import } from './import/Import';
 import { JournalForm, JournalList } from './Journal';
 import { Login } from './Login';
 import { ReportList, ReportView } from './Reports';
+import { Security } from './Security';
 import { Expense, Gst, TaxPack } from './Tax';
 import { Settings } from './Settings';
 import { Team } from './Team';
@@ -100,6 +101,7 @@ export function App() {
     team: <Team />,
     pay: me && <BarberPay me={me} />,
     close: <Close />,
+    security: <Security />,
     services: <Services readOnly={me?.role === 'barber'} />,
     products: me?.role !== 'barber' ? <Inventory /> : <Products readOnly />,
     checkout: me && companyRow && <Checkout me={me} company={companyRow} prefill={Object.fromEntries(params)} />,
@@ -131,6 +133,7 @@ export function App() {
             </summary>
             <div className="menu-panel" onClick={closeMenu}>
               {me.role !== 'barber' && <a href="#/settings">Settings</a>}
+              <a href="#/security">Two-step sign-in</a>
               <button className="link" onClick={() => api('/logout', {}).then(() => setMe(null))}>
                 Sign out
               </button>

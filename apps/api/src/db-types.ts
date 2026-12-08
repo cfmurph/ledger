@@ -95,6 +95,12 @@ export interface PartnerShares {
   tenant_id: Generated<Int8>;
 }
 
+export interface PasswordResets {
+  expires_at: Timestamp;
+  token_hash: string;
+  user_id: Int8;
+}
+
 export interface PayRuns {
   cpp: Generated<Numeric>;
   cpp2: Generated<Numeric>;
@@ -248,6 +254,9 @@ export interface Users {
   role: string;
   staff_id: Int8 | null;
   tenant_id: Int8;
+  totp_last_step: Int8 | null;
+  totp_pending: string | null;
+  totp_secret: string | null;
 }
 
 export interface DB {
@@ -257,6 +266,7 @@ export interface DB {
   journal_entries: JournalEntries;
   journal_lines: JournalLines;
   partner_shares: PartnerShares;
+  password_resets: PasswordResets;
   pay_runs: PayRuns;
   period_locks: PeriodLocks;
   product_stock: ProductStock;

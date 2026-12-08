@@ -1,4 +1,5 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
+import { totp } from '../src/totp.js';
 import { buildApp } from '../src/app.js';
 import { db } from '../src/db.js';
 import { caller, signup } from './helpers.js';
@@ -91,5 +92,55 @@ describe('security', () => {
     const owner = caller(app, (await signup(app)).cookie);
     await owner('POST', '/accounts', { code: '9100', name: 'Dup', type: 'expense' });
     expect((await owner('POST', '/accounts', { code: '9100', name: 'Dup', type: 'expense' })).body).toEqual({ error: 'that already exists' });
+  });
+
+  it('resets a forgotten password by an emailed one-time link, and signs out old sessions', async () => {
+    const s = await shop();
+    const sent: { to: string; text: string }[] = [];
+    vi.stubEnv('RESEND_API_KEY', 'test-key');
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => (sent.push(JSON.parse(String(init.body))), Response.json({ id: 'email-1' }))));
+    try {
+      const forgot = (email: string) => app.inject({ method: 'POST', url: '/password/forgot', payload: { email }, remoteAddress: `10.3.0.${++ips}` });
+      expect((await forgot('nobody-here@test.dev')).json()).toEqual({ ok: true }); // same answer: no hint whether the email exists
+      expect((await forgot(s.email)).json()).toEqual({ ok: true });
+      await vi.waitFor(() => expect(sent).toHaveLength(1));
+      expect(sent[0].to).toBe(s.email);
+      const token = /#\/reset\/([\w-]+)/.exec(sent[0].text)![1];
+
+      const reset = (password: string) => app.inject({ method: 'POST', url: '/password/reset', payload: { token, password }, remoteAddress: `10.3.0.${++ips}` });
+      expect((await reset('new-password-1')).statusCode).toBe(200);
+      expect((await reset('another-password-1')).json().error).toBe('this link has expired or was already used; ask for a new one');
+      expect((await s.owner('GET', '/me')).status).toBe(401); // the old session is gone
+      expect((await login(s.email, 'correct horse')).status).toBe(401);
+      expect((await login(s.email, 'new-password-1')).status).toBe(200);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('asks for an authenticator code after the password, once two-step sign-in is on', async () => {
+    const s = await shop();
+    const anaLogin = await login(s.anaEmail, 'ana-pass-1');
+    const ana = anaLogin.call;
+    const { secret, uri } = (await ana('POST', '/2fa/setup')).body;
+    expect(uri).toContain(`secret=${secret}`);
+    const step = Math.floor(Date.now() / 30_000);
+    expect((await ana('POST', '/2fa/enable', { code: '000000' === totp(secret, step) ? '111111' : '000000' })).status).toBe(400);
+    expect((await ana('POST', '/2fa/enable', { code: totp(secret, step) })).body).toEqual({ enabled: true });
+
+    expect((await login(s.anaEmail, 'ana-pass-1')).body).toEqual({ error: 'enter the 6-digit code from your authenticator app', twoStep: true });
+    const withCode = (code: string) => app.inject({ method: 'POST', url: '/login', payload: { email: s.anaEmail, password: 'ana-pass-1', code }, remoteAddress: `10.4.0.${++ips}` });
+    expect((await withCode(totp(secret, step))).statusCode).toBe(401); // already used to turn it on: no replays
+    expect((await withCode(totp(secret, step + 1))).statusCode).toBe(200);
+    expect((await withCode(totp(secret, step + 1))).statusCode).toBe(401);
+
+    // Lost phone: an admin or the owner turns it off; nobody but the owner can turn off the owner's.
+    const users = (await s.owner('GET', '/users')).body as { id: string; email: string; role: string; two_step: boolean }[];
+    const anaUser = users.find((u) => u.email === s.anaEmail)!;
+    expect(anaUser.two_step).toBe(true);
+    expect((await s.owner('DELETE', `/users/${anaUser.id}/2fa`)).status).toBe(200);
+    expect((await login(s.anaEmail, 'ana-pass-1')).status).toBe(200);
+    expect((await s.owner('DELETE', `/users/${users.find((u) => u.role === 'owner')!.id}/2fa`)).status).toBe(400);
   });
 });
