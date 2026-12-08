@@ -14,6 +14,7 @@ const StaffBody = z.object({
   pay_type: z.enum(['commission', 'booth_rent', 'hourly']),
   commission_pct: z.string().regex(/^\d{1,3}(\.\d{1,2})?$/).default('0'),
   rent_amount: price.default('0'),
+  hourly_rate: price.default('0'),
   active: z.boolean().default(true),
   hours: z.array(z.object({ weekday: z.number().int().min(0).max(6), start_time: time, end_time: time })).max(7).default([]),
 });

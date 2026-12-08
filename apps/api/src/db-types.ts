@@ -87,6 +87,25 @@ export interface JournalLines {
   tenant_id: Generated<Int8>;
 }
 
+export interface PayRuns {
+  cpp: Generated<Numeric>;
+  cpp2: Generated<Numeric>;
+  date: string;
+  earnings: Generated<Numeric>;
+  ei: Generated<Numeric>;
+  employer_cpp: Generated<Numeric>;
+  employer_ei: Generated<Numeric>;
+  entry_id: Int8;
+  gross: Numeric;
+  hours: Generated<Numeric>;
+  id: Generated<Int8>;
+  net: Numeric;
+  staff_id: Int8;
+  tax: Generated<Numeric>;
+  tenant_id: Generated<Int8>;
+  wages: Generated<Numeric>;
+}
+
 export interface PeriodLocks {
   locked_through: string;
   tenant_id: Generated<Int8>;
@@ -165,6 +184,7 @@ export interface Sessions {
 export interface Staff {
   active: Generated<boolean>;
   commission_pct: Generated<Numeric>;
+  hourly_rate: Generated<Numeric>;
   id: Generated<Int8>;
   name: string;
   pay_type: string;
@@ -228,6 +248,7 @@ export interface DB {
   audit_log: AuditLog;
   journal_entries: JournalEntries;
   journal_lines: JournalLines;
+  pay_runs: PayRuns;
   period_locks: PeriodLocks;
   product_stock: ProductStock;
   products: Products;

@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, type Me, type PayType } from './api';
 import { period } from './dates';
-import { fmt, toUnits } from './money';
+import { fmt, fromUnits, timesRate, toUnits } from './money';
 import { Empty, Menu, PageHeader, toast } from './ui';
 
-type Row = { id: string; name: string; pay_type: PayType; tips: string; earnings: string; paid: string; owed: string; rent_due: string };
+type Row = { id: string; name: string; pay_type: PayType; hourly_rate: string; tips: string; earnings: string; paid: string; owed: string; rent_due: string };
 
 /** What each barber earned (tips, commission or booth-renter sales), was paid, and is owed; booth rent. */
 export function BarberPay({ me }: { me: Me }) {
@@ -12,7 +12,12 @@ export function BarberPay({ me }: { me: Me }) {
   const [rows, setRows] = useState<Row[]>();
   const [error, setError] = useState('');
   const owner = me.role === 'owner';
-  const load = () => api<Row[]>(`/barbers/statement?from=${from}&to=${to}`).then(setRows, (e: Error) => setError(e.message));
+  const [remit, setRemit] = useState<{ cpp: string; ei: string; tax: string; total: string }>();
+  const [paying, setPaying] = useState<Row>();
+  const load = () => {
+    api<Row[]>(`/barbers/statement?from=${from}&to=${to}`).then(setRows, (e: Error) => setError(e.message));
+    if (owner) api<typeof remit>('/payroll/remittance').then(setRemit);
+  };
   useEffect(() => void load(), [from, to]);
 
   async function act(path: string, body: object, done: string) {
@@ -21,8 +26,10 @@ export function BarberPay({ me }: { me: Me }) {
       toast(done);
       setError('');
       load();
+      return true;
     } catch (err) {
       setError((err as Error).message);
+      return false;
     }
   }
   const month = to.slice(0, 7);
@@ -71,7 +78,12 @@ export function BarberPay({ me }: { me: Me }) {
                   <td>
                     {owner && (
                       <Menu label={`Actions for ${r.name}`}>
-                        {positive(r.owed) && (
+                        {r.pay_type !== 'booth_rent' && (
+                          <button className="link" onClick={() => setPaying(r)}>
+                            Run payroll…
+                          </button>
+                        )}
+                        {r.pay_type === 'booth_rent' && positive(r.owed) && (
                           <>
                             <button className="link" onClick={() => act(`/barbers/${r.id}/pay`, { paid_from: 'cash' }, `Paid ${r.name} ${fmt(r.owed)} from the cash drawer.`)}>
                               Pay {fmt(r.owed)} in cash
@@ -100,7 +112,6 @@ export function BarberPay({ me }: { me: Me }) {
                               })}
                           </>
                         )}
-                        {r.pay_type === 'hourly' && <span className="menu-note">Record wages in the Journal (account 6300).</span>}
                       </Menu>
                     )}
                   </td>
@@ -111,6 +122,88 @@ export function BarberPay({ me }: { me: Me }) {
         )}
       </section>
       <p className="muted">Tips and commission build up as Owed when sales are paid. Paying a barber clears what they're owed as of today.</p>
+      {owner && remit && (
+        <section className="card">
+          <div className="card-head">
+            <h2>Owing to CRA for payroll</h2>
+            <strong>{fmt(remit.total)}</strong>
+          </div>
+          <p className="muted">
+            CPP {fmt(remit.cpp)} · EI {fmt(remit.ei)} · Income tax {fmt(remit.tax)}. Includes the shop's share. Usually due by the 15th of the next month.
+          </p>
+          {positive(remit.total) && (
+            <button className="button" onClick={() => act('/payroll/remittance', {}, `Recorded ${fmt(remit.total)} sent to CRA from checking.`)}>
+              Record remittance from checking
+            </button>
+          )}
+        </section>
+      )}
+      {paying && <Payroll row={paying} onClose={() => setPaying(undefined)} act={act} />}
     </>
+  );
+}
+
+const PDOC = 'https://www.canada.ca/en/revenue-agency/services/e-services/digital-services-businesses/payroll-deductions-online-calculator.html';
+
+/** Pays an employee what they're owed (plus hours × rate), less the deductions from CRA's calculator. */
+function Payroll({ row, onClose, act }: { row: Row; onClose: () => void; act: (path: string, body: object, done: string) => Promise<boolean> }) {
+  const panel = useRef<HTMLDialogElement>(null);
+  const [f, setF] = useState({ hours: '', cpp: '', cpp2: '', ei: '', tax: '' });
+  useEffect(() => panel.current?.showModal(), []);
+  const u = (v: string) => toUnits(v || '0') ?? 0n;
+  const owed = u(row.owed) > 0n ? u(row.owed) : 0n;
+  const wages = /^\d+(\.\d{1,2})?$/.test(f.hours) ? u(timesRate(row.hourly_rate, f.hours)) : 0n;
+  const gross = owed + wages;
+  const net = gross - u(f.cpp) - u(f.cpp2) - u(f.ei) - u(f.tax);
+  const field = (k: keyof typeof f, label: string) => (
+    <label className="field">
+      {label}
+      <input inputMode="decimal" pattern="\d+(\.\d{1,2})?" placeholder="0.00" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} />
+    </label>
+  );
+
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const paid_from = String(new FormData(e.currentTarget).get('paid_from'));
+    if (await act(`/barbers/${row.id}/payroll`, { paid_from, ...Object.fromEntries(Object.entries(f).map(([k, v]) => [k, v || '0'])) }, `Paid ${row.name} ${fmt(fromUnits(net))} net.`)) panel.current?.close();
+  }
+
+  return (
+    <dialog ref={panel} className="side-panel" aria-labelledby="payroll-title" onClose={onClose}>
+      <form onSubmit={submit}>
+        <h2 id="payroll-title">Payroll: {row.name}</h2>
+        <p className="muted">Owed from commission and tips: {fmt(fromUnits(owed))}</p>
+        {row.pay_type === 'hourly' && field('hours', `Hours worked (at ${fmt(row.hourly_rate)}/hour)`)}
+        <p>
+          Gross pay <strong>{fmt(fromUnits(gross))}</strong>. Enter it in{' '}
+          <a href={PDOC} target="_blank" rel="noreferrer">
+            CRA's payroll deductions calculator
+          </a>{' '}
+          (Alberta, your pay period) and copy the amounts it gives:
+        </p>
+        {field('cpp', 'CPP')}
+        {field('cpp2', 'CPP2 (second additional CPP)')}
+        {field('ei', 'EI')}
+        {field('tax', 'Income tax (federal + Alberta)')}
+        <label className="field">
+          Paid from
+          <select name="paid_from">
+            <option value="checking">Checking</option>
+            <option value="cash">Cash drawer</option>
+          </select>
+        </label>
+        <p>
+          Net pay <strong>{fmt(fromUnits(net))}</strong>
+        </p>
+        <div className="panel-footer">
+          <button type="button" className="button" onClick={() => panel.current?.close()}>
+            Cancel
+          </button>
+          <button className="button primary" disabled={gross <= 0n || net < 0n}>
+            Pay {fmt(fromUnits(net > 0n ? net : 0n))}
+          </button>
+        </div>
+      </form>
+    </dialog>
   );
 }

@@ -36,7 +36,7 @@ export type Company = {
 };
 export type PayType = 'commission' | 'booth_rent' | 'hourly';
 export type Hours = { weekday: number; start_time: string; end_time: string };
-export type Staff = { id: string; name: string; pay_type: PayType; commission_pct: string; rent_amount: string; active: boolean; hours: Hours[] };
+export type Staff = { id: string; name: string; pay_type: PayType; commission_pct: string; rent_amount: string; hourly_rate: string; active: boolean; hours: Hours[] };
 export type Service = { id: string; name: string; minutes: number; price: string; taxable: boolean; active: boolean };
 export type Product = { id: string; sku: string | null; name: string; price: string; taxable: boolean; avg_cost: string; reorder_at: number; active: boolean; on_hand: number };
 export type SaleLine = { id: string; name: string; qty: number; amount: string; service_id: string | null; product_id: string | null };

@@ -10,7 +10,7 @@ const hm = (t: string) => t.slice(0, 5);
 function payText(s: Staff) {
   if (s.pay_type === 'commission') return `${Number(s.commission_pct)}% commission`;
   if (s.pay_type === 'booth_rent') return `${fmt(s.rent_amount)}/month booth rent`;
-  return payLabel.hourly;
+  return `${fmt(s.hourly_rate)}/hour`;
 }
 
 export function Team() {
@@ -33,7 +33,7 @@ export function Team() {
     const hours = days.flatMap((_, weekday) =>
       f.has(`on${weekday}`) ? [{ weekday, start_time: get(`start${weekday}`), end_time: get(`end${weekday}`) }] : [],
     );
-    const body = { name: get('name'), pay_type: pay, commission_pct: get('commission_pct') || '0', rent_amount: get('rent_amount') || '0', active: f.has('active'), hours };
+    const body = { name: get('name'), pay_type: pay, commission_pct: get('commission_pct') || '0', rent_amount: get('rent_amount') || '0', hourly_rate: get('hourly_rate') || '0', active: f.has('active'), hours };
     try {
       await api(editing ? `/staff/${editing.id}` : '/staff', body, editing ? 'PUT' : 'POST');
       panel.current?.close();
@@ -130,6 +130,13 @@ export function Team() {
               <input name="rent_amount" required inputMode="decimal" pattern="\d+(\.\d{1,4})?" defaultValue={editing ? Number(editing.rent_amount) : ''} />
             </label>
           )}
+          {pay === 'hourly' && (
+            <label className="field">
+              Hourly rate
+              <input name="hourly_rate" required inputMode="decimal" pattern="\d+(\.\d{1,4})?" defaultValue={editing ? Number(editing.hourly_rate) : ''} />
+            </label>
+          )}
+          {pay !== 'booth_rent' && <p className="muted">Employees are paid through payroll, with CPP, EI and income tax withheld.</p>}
           <fieldset className="hours">
             <legend>Booking hours</legend>
             {days.map((d, i) => {

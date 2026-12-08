@@ -40,11 +40,32 @@ describe('barber pay', () => {
     expect((await s.call('POST', `/sales/${refunded.id}/refund`)).body).toMatchObject({ status: 'refunded' });
     expect((await s.statement()).Ana).toEqual({ tips: '8.0000', earnings: '18.0000', paid: '0.0000', owed: '26.0000', rent_due: '0.0000' });
 
-    expect((await s.call('POST', `/barbers/${s.ana}/pay`, { paid_from: 'cash' })).status).toBe(201);
+    expect((await s.call('POST', `/barbers/${s.ana}/pay`, { paid_from: 'cash' })).body.error).toBe('Ana is an employee; run payroll instead');
+    expect((await s.call('POST', `/barbers/${s.ana}/payroll`, { paid_from: 'cash' })).status).toBe(201);
     expect((await s.statement()).Ana).toMatchObject({ paid: '26.0000', owed: '0.0000' });
-    expect((await s.call('POST', `/barbers/${s.ana}/pay`, { paid_from: 'cash' })).body.error).toBe('nothing owed to Ana');
+    expect((await s.call('POST', `/barbers/${s.ana}/payroll`, { paid_from: 'cash' })).body.error).toBe('nothing to pay Ana');
     const tb = await s.tb();
     expect([tb['2200'], tb['2300'], tb['1010']]).toEqual([undefined, undefined, '22.00']); // 48 in, 26 out
+  });
+
+  it('withholds CPP, EI and income tax on payroll, adds the employer share, and remits it to CRA', async () => {
+    const s = await setup();
+    const dan = (await s.call('POST', '/staff', { name: 'Dan', pay_type: 'hourly', hourly_rate: '20' })).body.id;
+    await s.sell(s.ana, '10'); // owed: 18 commission + 10 tips
+    expect((await s.call('POST', `/barbers/${s.ana}/payroll`, { paid_from: 'cash', cpp: '29', ei: '0.5' })).body.error).toBe('deductions are more than the pay');
+    expect((await s.call('POST', `/barbers/${s.bo}/payroll`, { paid_from: 'cash' })).status).toBe(400);
+
+    const ana = (await s.call('POST', `/barbers/${s.ana}/payroll`, { paid_from: 'cash', cpp: '1', ei: '0.5', tax: '2' })).body;
+    expect(ana).toMatchObject({ earnings: '28.0000', wages: '0.0000', gross: '28.0000', net: '24.5000', employer_cpp: '1.0000', employer_ei: '0.7000' });
+    const dan1 = (await s.call('POST', `/barbers/${dan}/payroll`, { paid_from: 'cash', hours: '7.5', cpp: '7.5', ei: '2.4', tax: '10' })).body;
+    expect(dan1).toMatchObject({ wages: '150.0000', gross: '150.0000', net: '130.1000', employer_ei: '3.3600' });
+
+    expect((await s.call('GET', '/payroll/remittance')).body).toEqual({ cpp: '17.0000', ei: '6.9600', tax: '12.0000', total: '35.9600' });
+    expect((await s.call('POST', '/payroll/remittance')).status).toBe(201);
+    expect((await s.call('POST', '/payroll/remittance')).status).toBe(400);
+    const tb = await s.tb();
+    expect([tb['2200'], tb['2300'], tb['2410'], tb['2420'], tb['2430']]).toEqual([undefined, undefined, undefined, undefined, undefined]);
+    expect(tb).toMatchObject({ '1010': '-104.60', '1000': '-35.96', '6300': '150.00', '6310': '12.56' });
   });
 
   it('charges booth rent once a month and takes it from cash or earnings', async () => {
