@@ -52,13 +52,16 @@ describe('barber pay', () => {
     expect((await s.call('POST', `/barbers/${s.bo}/rent/charge`, { month: '2026-12' })).status).toBe(201);
     expect((await s.call('POST', `/barbers/${s.bo}/rent/charge`, { month: '2026-12' })).status).toBe(409);
     expect((await s.call('POST', `/barbers/${s.cy}/rent/charge`, { month: '2026-12' })).status).toBe(400);
-    await s.sell(s.bo, '0');
-    expect((await s.statement()).Bo).toMatchObject({ earnings: '40.0000', owed: '40.0000', rent_due: '900.0000' });
+    await s.sell(s.bo, '5');
+    expect((await s.statement()).Bo).toMatchObject({ tips: '5.0000', earnings: '40.0000', owed: '45.0000', rent_due: '900.0000' });
 
-    await s.call('POST', `/barbers/${s.bo}/rent/receive`, { amount: '40', from: 'earnings' });
-    await s.call('POST', `/barbers/${s.bo}/rent/receive`, { amount: '860', from: 'checking' });
-    expect((await s.statement()).Bo).toMatchObject({ earnings: '40.0000', paid: '40.0000', owed: '0.0000', rent_due: '0.0000' });
-    expect(await s.tb()).toMatchObject({ '4200': '-900.00', '1000': '860.00', '1010': '40.00' });
+    expect((await s.call('POST', `/barbers/${s.bo}/rent/receive`, { amount: '46', from: 'earnings' })).status).toBe(400); // more than owed
+    await s.call('POST', `/barbers/${s.bo}/rent/receive`, { amount: '45', from: 'earnings' }); // 40 from sales, 5 from tips
+    await s.call('POST', `/barbers/${s.bo}/rent/receive`, { amount: '855', from: 'checking' });
+    expect((await s.statement()).Bo).toMatchObject({ paid: '45.0000', owed: '0.0000', rent_due: '0.0000' });
+    const tb = await s.tb();
+    expect(tb).toMatchObject({ '4200': '-900.00', '1000': '855.00', '1010': '45.00' });
+    expect([tb['2200'], tb['2300']]).toEqual([undefined, undefined]); // each liability cleared, not offset against the other
   });
 
   it('shows a barber only their own statement', async () => {

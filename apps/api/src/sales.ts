@@ -220,7 +220,7 @@ export function salesRoutes(app: FastifyInstance) {
           trx,
           {
             date: today,
-            memo: `Stock received: ${b.qty} × product ${productId}`,
+            memo: `Stock received: ${b.qty} × ${(await trx.selectFrom('products').select('name').where('id', '=', productId).executeTakeFirstOrThrow()).name}`,
             externalId: `stock:${move.id}`,
             source: 'shop',
             lines: [

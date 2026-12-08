@@ -122,10 +122,28 @@ export function payRoutes(app: FastifyInstance) {
       const staff = await trx.selectFrom('staff').select(['id', 'name']).where('id', '=', staffId).executeTakeFirst();
       if (!staff) throw httpError(404, `barber ${staffId} not found`);
       const acct = await shopAccounts(trx);
-      const debit = b.from === 'earnings' ? { accountId: acct.dueToBarbers, staffId, description: 'Rent kept from earnings' } : { accountId: acct[b.from] };
+      const amount = toUnits(b.amount);
+      let debits: { accountId: string; amount: string; description?: string; staffId?: string }[] = [{ accountId: acct[b.from === 'earnings' ? 'cash' : b.from], amount: b.amount }];
+      if (b.from === 'earnings') {
+        // Kept back from what the shop owes them: from their sales/commission first, then their tips.
+        const { rows } = await sql<{ code: string; owed: string }>`
+          select a.code, -sum(l.amount) as owed from journal_lines l
+          join journal_entries e on e.id = l.entry_id and e.status = 'posted' join accounts a on a.id = l.account_id
+          where l.staff_id = ${staffId} and a.code in (${tips.code}, ${dueToBarbers.code}) group by a.code`.execute(trx);
+        const owed = (code: string) => {
+          const u = toUnits(String(rows.find((r) => r.code === code)?.owed ?? '0'));
+          return u > 0n ? u : 0n;
+        };
+        if (amount > owed(dueToBarbers.code) + owed(tips.code)) throw httpError(400, `${staff.name} isn't owed that much`);
+        const fromDue = amount < owed(dueToBarbers.code) ? amount : owed(dueToBarbers.code);
+        debits = [
+          { accountId: acct.dueToBarbers, amount: fromUnits(fromDue), description: 'Rent kept from earnings', staffId },
+          { accountId: acct.tips, amount: fromUnits(amount - fromDue), description: 'Rent kept from tips', staffId },
+        ].filter((d) => d.amount !== '0.0000');
+      }
       return post(trx, `Booth rent received: ${staff.name}`, `rentpaid:${staffId}:${randomUUID()}`, await shopToday(trx), [
-        { ...debit, amount: b.amount },
-        { accountId: acct.rentReceivable, amount: fromUnits(-toUnits(b.amount)), staffId },
+        ...debits,
+        { accountId: acct.rentReceivable, amount: fromUnits(-amount), staffId },
       ]);
     });
     return reply.code(201).send(entry);
@@ -146,7 +164,7 @@ export function payRoutes(app: FastifyInstance) {
       const acct = await shopAccounts(trx);
       // An entry needs two non-zero lines, so a drawer that matches records nothing but the count.
       if (diff !== 0n)
-        await post(trx, `Cash count ${b.date}: counted ${b.counted}, expected ${d.expected}`, `close:${b.date}`, b.date, [
+        await post(trx, `Cash count ${b.date}: counted ${b.counted}, expected ${d.expected.replace(/(\.\d\d)00$/, '$1')}`, `close:${b.date}`, b.date, [
           { accountId: acct.cash, amount: fromUnits(diff) },
           { accountId: acct.overShort, amount: fromUnits(-diff) },
         ]);
