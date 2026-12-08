@@ -42,6 +42,7 @@ export interface Accounts {
 export interface Appointments {
   cancel_token_hash: string | null;
   created_at: Generated<Timestamp>;
+  customer_id: Int8 | null;
   customer_name: string;
   email: string | null;
   ends_at: Timestamp;
@@ -63,6 +64,34 @@ export interface AuditLog {
   entity: string;
   entity_id: Int8 | null;
   id: Generated<Int8>;
+  tenant_id: Int8;
+}
+
+export interface CustomerCodes {
+  attempts: Generated<number>;
+  code_hash: string;
+  email: string;
+  expires_at: Timestamp;
+}
+
+export interface Customers {
+  created_at: Generated<Timestamp>;
+  email: string;
+  id: Generated<Int8>;
+  name: string | null;
+  phone: string | null;
+  stripe_customer_id: string | null;
+}
+
+export interface CustomerSessions {
+  customer_id: Int8;
+  expires_at: Timestamp;
+  token_hash: string;
+}
+
+export interface CustomerShops {
+  added_at: Generated<Timestamp>;
+  customer_id: Int8;
   tenant_id: Int8;
 }
 
@@ -160,6 +189,7 @@ export interface Sales {
   appointment_id: Int8 | null;
   created_at: Generated<Timestamp>;
   customer: string | null;
+  customer_id: Int8 | null;
   date: string;
   entry_id: Int8 | null;
   id: Generated<Int8>;
@@ -264,6 +294,10 @@ export interface DB {
   accounts: Accounts;
   appointments: Appointments;
   audit_log: AuditLog;
+  customer_codes: CustomerCodes;
+  customer_sessions: CustomerSessions;
+  customer_shops: CustomerShops;
+  customers: Customers;
   journal_entries: JournalEntries;
   journal_lines: JournalLines;
   partner_shares: PartnerShares;

@@ -6,7 +6,9 @@ import { Icon } from '../ui';
 
 type Info = { shop: { name: string }; captcha: string | null; services: { id: string; name: string; minutes: number; price: string }[]; staff: { id: string; name: string }[] };
 type Slot = { time: string; staff_id: string };
-type Booked = { id: string; date: string; time: string; staff: string; service: string; cancel_token: string };
+type Booked = { id: string; date: string; time: string; staff: string; service: string; cancel_token?: string };
+type Customer = { email: string; name: string | null; phone: string | null };
+type Visit = { id: string; shop: string; slug: string; staff_id: string; barber: string; service_id: string; service: string; date: string; time: string; status: string; upcoming: boolean };
 
 // The page's address is book.html#<shop slug>, or book.html#<slug>/cancel/<token> from a confirmation.
 const [slug = '', action, token] = location.hash.slice(1).split('/');
@@ -25,9 +27,14 @@ export function Book() {
   const [slot, setSlot] = useState<Slot>();
   const [booked, setBooked] = useState<Booked>();
   const [busy, setBusy] = useState(false);
+  const [me, setMe] = useState<Customer | null>(); // the signed-in customer, if any
+  const [view, setView] = useState<'book' | 'signin' | 'visits'>(slug ? 'book' : 'visits');
+  const [moving, setMoving] = useState<Visit>(); // a visit being moved: picking a time moves it instead of booking
 
+  const loadMe = () => api<Customer>('/customer/me').then(setMe, () => setMe(null));
+  useEffect(() => void loadMe(), []);
   useEffect(() => {
-    if (action !== 'cancel') api<Info>(`/public/${slug}`).then((i) => (setInfo(i), (document.title = `Book · ${i.shop.name}`)), (e: Error) => setError(e.message));
+    if (slug && action !== 'cancel') api<Info>(`/public/${slug}`).then((i) => (setInfo(i), (document.title = `Book · ${i.shop.name}`)), (e: Error) => setError(e.message));
   }, []);
   useEffect(() => {
     if (!service || barber === undefined) return;
@@ -42,6 +49,7 @@ export function Book() {
       const f = Object.fromEntries(new FormData(e.currentTarget));
       setBooked(await api<Booked>(`/public/${slug}/appointments`, { ...f, service_id: service!.id, staff_id: slot!.staff_id, date: day, time: slot!.time }));
       setError('');
+      if (me) loadMe(); // the booking filled in their name and phone
     } catch (err) {
       setError((err as Error).message);
       setSlot(undefined); // the time may be gone: pick again
@@ -53,6 +61,28 @@ export function Book() {
   }
 
   if (action === 'cancel') return <Cancel />;
+
+  // Picking a time while moving a visit moves it at once: the details are already on the visit.
+  async function pick(s: Slot) {
+    if (!moving) return setSlot(s);
+    try {
+      setBooked(await api<Booked>(`/customer/appointments/${moving.id}/move`, { date: day, time: s.time, staff_id: s.staff_id }));
+      setMoving(undefined);
+      setError('');
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+  function move(v: Visit) {
+    setMoving(v);
+    setService(info?.services.find((x) => x.id === v.service_id));
+    setBarber(info?.staff.some((x) => x.id === v.staff_id) ? v.staff_id : '');
+    setDay(v.date);
+    setSlot(undefined);
+    setBooked(undefined);
+    setView('book');
+  }
+  const startOver = () => (setBooked(undefined), setService(undefined), setBarber(undefined), setSlot(undefined), setMoving(undefined), setView('book'));
 
   const name = (id: string) => info?.staff.find((s) => s.id === id)?.name;
   const back = (fn: () => void) => (
@@ -66,10 +96,39 @@ export function Book() {
       <header className="book-head">
         <Icon.Scissors />
         <h1>{info?.shop.name ?? 'Book an appointment'}</h1>
+        <nav className="book-account">
+          {me ? (
+            <>
+              {view === 'visits' && slug ? (
+                <button className="link" onClick={startOver}>
+                  Book
+                </button>
+              ) : (
+                <button className="link" onClick={() => setView('visits')}>
+                  My visits
+                </button>
+              )}
+              <button className="link" onClick={() => api('/customer/logout', {}).then(() => (setMe(null), setView(slug ? 'book' : 'signin')))}>
+                Sign out
+              </button>
+            </>
+          ) : (
+            me === null &&
+            view !== 'signin' && (
+              <button className="link" onClick={() => setView('signin')}>
+                Sign in
+              </button>
+            )
+          )}
+        </nav>
       </header>
       {error && <p role="alert">{error}</p>}
 
-      {booked ? (
+      {view === 'signin' || (view === 'visits' && me === null) ? (
+        <SignIn onDone={() => (loadMe(), setView(slug ? 'book' : 'visits'))} onCancel={slug ? () => setView('book') : undefined} />
+      ) : view === 'visits' ? (
+        me && <Visits onMove={move} slug={slug} />
+      ) : booked ? (
         <section className="card book-card">
           <h2>You're booked</h2>
           <p>
@@ -79,9 +138,21 @@ export function Book() {
               {fmtDate(booked.date)} at {booked.time}
             </strong>
           </p>
-          <p className="muted">
-            Can't make it? <a href={`#${slug}/cancel/${booked.cancel_token}`}>Cancel this booking</a>. Save this link; it's the only way to cancel online.
-          </p>
+          {me ? (
+            <p>
+              <button className="link" onClick={() => setView('visits')}>
+                See or change my visits
+              </button>
+            </p>
+          ) : (
+            <p className="muted">
+              Can't make it? <a href={`#${slug}/cancel/${booked.cancel_token}`}>Cancel this booking</a>. Save this link, or{' '}
+              <button className="link" onClick={() => setView('signin')}>
+                sign in with your email
+              </button>{' '}
+              to see and change your visits.
+            </p>
+          )}
         </section>
       ) : !service ? (
         <section className="card book-card">
@@ -116,8 +187,15 @@ export function Book() {
         </section>
       ) : !slot ? (
         <section className="card book-card">
-          {back(() => setBarber(undefined))}
+          {moving ? (
+            <button className="link back" onClick={() => (setMoving(undefined), setView('visits'))}>
+              ← Keep my current time
+            </button>
+          ) : (
+            back(() => setBarber(undefined))
+          )}
           <h2>
+            {moving ? 'Move: ' : ''}
             {service.name} {barber ? `with ${name(barber)}` : ''}
           </h2>
           <div className="days" role="group" aria-label="Day">
@@ -133,7 +211,7 @@ export function Book() {
           ) : slots.length ? (
             <div className="slots">
               {slots.map((s) => (
-                <button key={s.time} className="button" onClick={() => setSlot(s)}>
+                <button key={s.time} className="button" onClick={() => pick(s)}>
                   {s.time}
                 </button>
               ))}
@@ -152,17 +230,21 @@ export function Book() {
           <form className="book-form" onSubmit={submit}>
             <label className="field">
               Name
-              <input name="name" required autoComplete="name" />
+              <input name="name" required autoComplete="name" defaultValue={me?.name ?? ''} />
             </label>
             <label className="field">
               Phone
-              <input name="phone" type="tel" required autoComplete="tel" />
+              <input name="phone" type="tel" required autoComplete="tel" defaultValue={me?.phone ?? ''} />
             </label>
-            <label className="field">
-              Email (optional)
-              <input name="email" type="email" autoComplete="email" />
-            </label>
-            {info?.captcha && <Captcha siteKey={info.captcha} />}
+            {me ? (
+              <p className="muted">Booking as {me.email}</p>
+            ) : (
+              <label className="field">
+                Email (optional)
+                <input name="email" type="email" autoComplete="email" />
+              </label>
+            )}
+            {info?.captcha && !me && <Captcha siteKey={info.captcha} />}
             <button className="button primary" disabled={busy}>
               Book it
             </button>
@@ -170,6 +252,126 @@ export function Book() {
         </section>
       )}
     </main>
+  );
+}
+
+/** Sign in with a code sent to the customer's email: no password. */
+function SignIn({ onDone, onCancel }: { onDone: () => void; onCancel?: () => void }) {
+  const [email, setEmail] = useState('');
+  const [sent, setSent] = useState(false);
+  const [error, setError] = useState('');
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
+    try {
+      if (!sent) {
+        await api('/customer/code', { email: f.email });
+        setEmail(f.email);
+        setSent(true);
+      } else {
+        await api('/customer/verify', { email, code: f.code });
+        onDone();
+      }
+      setError('');
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+  return (
+    <section className="card book-card">
+      {onCancel && (
+        <button className="link back" onClick={onCancel}>
+          ← Back
+        </button>
+      )}
+      <h2>Sign in</h2>
+      <p className="muted">{sent ? `We sent a 6-digit code to ${email}. It works for 10 minutes.` : 'Book faster, and see or change your visits. No password: we email you a code.'}</p>
+      <form className="book-form" onSubmit={submit} key={String(sent)}>
+        {sent ? (
+          <label className="field">
+            Code
+            <input name="code" required inputMode="numeric" pattern="\d{6}" maxLength={6} autoComplete="one-time-code" autoFocus />
+          </label>
+        ) : (
+          <label className="field">
+            Email
+            <input name="email" type="email" required autoComplete="email" />
+          </label>
+        )}
+        {error && <p role="alert">{error}</p>}
+        <button className="button primary">{sent ? 'Sign in' : 'Email me a code'}</button>
+        {sent && (
+          <button type="button" className="link" onClick={() => (setSent(false), setError(''))}>
+            Use a different email
+          </button>
+        )}
+      </form>
+    </section>
+  );
+}
+
+/** The signed-in customer's visits at every shop: upcoming ones can be moved (at this shop) or cancelled. */
+function Visits({ onMove, slug }: { onMove: (v: Visit) => void; slug: string }) {
+  const [visits, setVisits] = useState<Visit[]>();
+  const [error, setError] = useState('');
+  const load = () => api<Visit[]>('/customer/appointments').then(setVisits, (e: Error) => setError(e.message));
+  useEffect(() => void load(), []);
+  const cancel = (v: Visit) => confirm(`Cancel ${v.service} on ${fmtDate(v.date)} at ${v.time}?`) && api(`/customer/appointments/${v.id}/cancel`, {}).then(load, (e: Error) => setError(e.message));
+  const upcoming = visits?.filter((v) => v.upcoming && v.status === 'booked').reverse() ?? [];
+  const past = visits?.filter((v) => !v.upcoming && v.status !== 'cancelled') ?? [];
+  const line = (v: Visit) => (
+    <span>
+      <strong>
+        {fmtDate(v.date)} at {v.time}
+      </strong>{' '}
+      · {v.service} with {v.barber} · {v.slug === slug ? v.shop : <a href={`book.html#${v.slug}`}>{v.shop}</a>}
+    </span>
+  );
+  return (
+    <section className="card book-card">
+      <h2>My visits</h2>
+      {error && <p role="alert">{error}</p>}
+      {!visits ? (
+        <p className="muted">Loading…</p>
+      ) : (
+        <>
+          {upcoming.length ? (
+            <ul className="visits">
+              {upcoming.map((v) => (
+                <li key={v.id}>
+                  {line(v)}
+                  <span className="visit-actions">
+                    {v.slug === slug && (
+                      <button className="link" onClick={() => onMove(v)}>
+                        Move
+                      </button>
+                    )}
+                    <button className="link" onClick={() => cancel(v)}>
+                      Cancel
+                    </button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="muted">No upcoming visits.</p>
+          )}
+          {past.length > 0 && (
+            <>
+              <h3>Past visits</h3>
+              <ul className="visits">
+                {past.map((v) => (
+                  <li key={v.id}>
+                    {line(v)}
+                    {v.status === 'no_show' && <span className="muted"> · missed</span>}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </>
+      )}
+    </section>
   );
 }
 

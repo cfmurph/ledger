@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { sql, type Transaction } from 'kysely';
 import { z } from 'zod';
-import { httpError, run } from './auth.js';
+import { customerOf, httpError, run } from './auth.js';
 import { db, withTenant } from './db.js';
 import type { DB } from './db-types.js';
 import { date, id } from './entries.js';
@@ -85,6 +85,36 @@ async function checkCaptcha(token: string | undefined, ip: string) {
   if (!success) throw httpError(400, 'the robot check expired; please try again');
 }
 
+type Slot = Pick<z.infer<typeof Booking>, 'service_id' | 'staff_id' | 'date' | 'time' | 'name' | 'phone' | 'email'>;
+
+/** Books a free time for a barber, inside the shop's transaction. Used by the booking page and by a customer moving a visit. */
+export async function bookSlot(trx: Trx, b: Slot, customerId: string | null, token: string) {
+  await checkDay(trx, b.date);
+  // Locking the barber serializes bookings for them: two customers racing for one slot can't both get it.
+  const staff = await trx.selectFrom('staff').select(['id', 'name']).where('id', '=', b.staff_id).where('active', '=', true).forUpdate().executeTakeFirst();
+  const service = await activeService(trx, b.service_id);
+  if (!staff || !service) throw httpError(404, 'barber or service not found');
+  const free = (await freeSlots(trx, [staff.id], b.date, service.minutes)).get(staff.id)!;
+  if (!free.includes(toMinutes(b.time))) throw httpError(409, 'that time was just taken; pick another');
+  const start = sql<string>`((${b.date}::date + ${b.time}::time) at time zone (select timezone from tenants))`;
+  const row = await trx
+    .insertInto('appointments')
+    .values({
+      staff_id: staff.id,
+      service_id: service.id,
+      starts_at: start,
+      ends_at: sql<string>`${start} + make_interval(mins => ${service.minutes})`,
+      customer_name: b.name,
+      phone: b.phone,
+      email: b.email || null,
+      cancel_token_hash: sha256(token),
+      customer_id: customerId,
+    })
+    .returning(['id', 'starts_at'])
+    .executeTakeFirstOrThrow();
+  return { ...row, date: b.date, time: b.time, staff: staff.name, service: service.name };
+}
+
 export function bookingRoutes(app: FastifyInstance) {
   app.get('/public/:slug', (req) => {
     const { slug } = z.object({ slug: z.string() }).parse(req.params);
@@ -121,33 +151,22 @@ export function bookingRoutes(app: FastifyInstance) {
   app.post('/public/:slug/appointments', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
     const { slug } = z.object({ slug: z.string() }).parse(req.params);
     const b = Booking.parse(req.body);
-    await checkCaptcha(b['cf-turnstile-response'], req.ip);
+    const customerId = await customerOf(req);
+    if (customerId) {
+      // Signed in: the emailed code already proved a person, and the booking goes on their account.
+      const c = await db.selectFrom('customers').select('email').where('id', '=', customerId).executeTakeFirstOrThrow();
+      b.email ||= c.email;
+    } else await checkCaptcha(b['cf-turnstile-response'], req.ip);
     const token = randomBytes(24).toString('base64url');
-    const appt = await asShop(slug, async (trx) => {
-      await checkDay(trx, b.date);
-      // Locking the barber serializes bookings for them: two customers racing for one slot can't both get it.
-      const staff = await trx.selectFrom('staff').select(['id', 'name']).where('id', '=', b.staff_id).where('active', '=', true).forUpdate().executeTakeFirst();
-      const service = await activeService(trx, b.service_id);
-      if (!staff || !service) throw httpError(404, 'barber or service not found');
-      const free = (await freeSlots(trx, [staff.id], b.date, service.minutes)).get(staff.id)!;
-      if (!free.includes(toMinutes(b.time))) throw httpError(409, 'that time was just taken; pick another');
-      const start = sql<string>`((${b.date}::date + ${b.time}::time) at time zone (select timezone from tenants))`;
-      const row = await trx
-        .insertInto('appointments')
-        .values({
-          staff_id: staff.id,
-          service_id: service.id,
-          starts_at: start,
-          ends_at: sql<string>`${start} + make_interval(mins => ${service.minutes})`,
-          customer_name: b.name,
-          phone: b.phone,
-          email: b.email || null,
-          cancel_token_hash: sha256(token),
-        })
-        .returning(['id', 'starts_at'])
-        .executeTakeFirstOrThrow();
-      return { ...row, date: b.date, time: b.time, staff: staff.name, service: service.name };
-    });
+    const appt = await asShop(slug, (trx) => bookSlot(trx, b, customerId ?? null, token));
+    if (customerId) {
+      await db
+        .updateTable('customers')
+        .set({ name: sql`coalesce(name, ${b.name})`, phone: sql`coalesce(phone, ${b.phone})` })
+        .where('id', '=', customerId)
+        .execute();
+      await sql`insert into customer_shops (customer_id, tenant_id) select ${customerId}, id from tenants where slug = ${slug} on conflict do nothing`.execute(db);
+    }
     return reply.code(201).send({ ...appt, cancel_token: token });
   });
 

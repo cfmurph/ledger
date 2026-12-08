@@ -57,7 +57,42 @@ async function startSession(reply: FastifyReply, userId: string) {
   reply.header('set-cookie', `sid=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${DAYS * 86400}${secure}`);
 }
 
-const tokenOf = (req: FastifyRequest) => /(?:^|;\s*)sid=([^;]+)/.exec(req.headers.cookie ?? '')?.[1];
+const cookieOf = (req: FastifyRequest, name: string) => new RegExp(`(?:^|;\\s*)${name}=([^;]+)`).exec(req.headers.cookie ?? '')?.[1];
+const tokenOf = (req: FastifyRequest) => cookieOf(req, 'sid');
+
+// Customers (the booking page and the phone app) have their own sessions: a `cid` cookie on the web, a Bearer token in the app.
+const CUSTOMER_DAYS = 90;
+const customerToken = (req: FastifyRequest) => cookieOf(req, 'cid') ?? /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1];
+
+export async function startCustomerSession(reply: FastifyReply, customerId: string, app: boolean) {
+  const token = randomBytes(32).toString('base64url');
+  await db
+    .insertInto('customer_sessions')
+    .values({ token_hash: sha256(token), customer_id: customerId, expires_at: sql`now() + make_interval(days => ${CUSTOMER_DAYS})` })
+    .execute();
+  if (app) return token; // the app keeps it in the phone's secure storage
+  const secure = process.env.NODE_ENV === 'development' ? '' : '; Secure';
+  reply.header('set-cookie', `cid=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${CUSTOMER_DAYS * 86400}${secure}`);
+}
+
+export async function endCustomerSession(req: FastifyRequest, reply: FastifyReply) {
+  const token = customerToken(req);
+  if (token) await db.deleteFrom('customer_sessions').where('token_hash', '=', sha256(token)).execute();
+  reply.header('set-cookie', 'cid=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
+}
+
+/** The signed-in customer's id, if any. */
+export async function customerOf(req: FastifyRequest) {
+  const token = customerToken(req);
+  if (!token) return;
+  const row = await db
+    .selectFrom('customer_sessions')
+    .select('customer_id')
+    .where('token_hash', '=', sha256(token))
+    .where('expires_at', '>', sql<Date>`now()`)
+    .executeTakeFirst();
+  return row?.customer_id;
+}
 
 export async function sessionOf(req: FastifyRequest): Promise<Session | undefined> {
   const token = tokenOf(req);
@@ -127,7 +162,7 @@ const slugify = (s: string) =>
   `${s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'shop'}-${randomBytes(2).toString('hex')}`;
 
 // Password guessing and scrypt-heavy floods: a few tries a minute per IP.
-const tight = { max: 10, timeWindow: '1 minute' };
+export const tight = { max: 10, timeWindow: '1 minute' };
 
 export function authRoutes(app: FastifyInstance) {
   // Creates the shop, its owner login and the shop's chart of accounts in one transaction.

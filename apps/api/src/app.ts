@@ -5,6 +5,7 @@ import { z, ZodError } from 'zod';
 import { authRoutes, httpError, run, sessionOf, validZone } from './auth.js';
 import { createEntry, date, EntryBody, id } from './entries.js';
 import { bookingRoutes } from './book.js';
+import { customerRoutes } from './customers.js';
 import { payRoutes } from './pay.js';
 import { taxRoutes } from './tax.js';
 import { salesRoutes, shopToday } from './sales.js';
@@ -42,7 +43,8 @@ export function buildApp(opts: { logger?: boolean } = {}) {
   app.removeContentTypeParser('text/plain');
 
   // Every route but these needs a signed-in session; run() then scopes the request to its tenant.
-  const open = /^\/($|\?|signup|login|logout|password\/(forgot|reset)|public\/|webhooks\/)/;
+  // Customer routes check their own (customer) session.
+  const open = /^\/($|\?|signup|login|logout|password\/(forgot|reset)|public\/|webhooks\/|customer\/)/;
   app.addHook('onRequest', async (req) => {
     if (open.test(req.url)) return;
     req.session = await sessionOf(req);
@@ -70,6 +72,7 @@ export function buildApp(opts: { logger?: boolean } = {}) {
     shopRoutes(app);
     salesRoutes(app);
     bookingRoutes(app);
+    customerRoutes(app);
     stripeRoutes(app);
     payRoutes(app);
     taxRoutes(app);

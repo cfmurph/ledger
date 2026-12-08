@@ -1437,3 +1437,7 @@ tr.muted td {
 .captcha { min-height: 65px; }
 code.secret { font-size: 18px; letter-spacing: 1px; user-select: all; }
 .backup-codes ul { columns: 2; list-style: none; padding: 0; font-size: 16px; }
+.book-account { margin-left: auto; display: flex; gap: 14px; }
+.visits { list-style: none; padding: 0; margin: 0; }
+.visits li { padding: 10px 0; border-bottom: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 6px 12px; justify-content: space-between; }
+.visit-actions { display: flex; gap: 12px; }
