@@ -1444,3 +1444,4 @@ code.secret { font-size: 18px; letter-spacing: 1px; user-select: all; }
 .receipt { width: 100%; margin-top: 6px; }
 .receipt td, .receipt th { padding: 3px 0; text-align: left; }
 .receipt .num { text-align: right; }
+.pay-bill { flex-basis: 100%; display: grid; gap: 10px; margin-top: 8px; }

@@ -20,7 +20,8 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [card, setCard] = useState<{ configured: boolean; testMode: boolean; reader: string | null }>();
-  const [waiting, setWaiting] = useState<Sale>(); // a card sale on the reader
+  const [waiting, setWaiting] = useState<Sale>(); // a card sale on the reader, or on the customer's phone
+  const [onPhone, setOnPhone] = useState(false);
   const owner = me.role !== 'barber'; // the owner or an admin
 
   const loadSales = () => api<Sale[]>('/sales').then(setSales, (e: Error) => setError(e.message));
@@ -46,6 +47,7 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
       if (s?.status === 'paid') {
         toast(`Sale #${s.id}: ${fmt(s.total)} paid by card.`);
         setWaiting(undefined);
+        setOnPhone(false);
         done();
       }
     }, 2000);
@@ -74,17 +76,23 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
   const tipValid = (toUnits(tip) ?? -1n) >= 0n;
   const total = sum([subtotal, tax, tipValid ? tip : '0']);
 
-  async function pay(method: 'cash' | 'card') {
+  async function pay(method: 'cash' | 'card' | 'phone') {
     setBusy(true);
     try {
       const sale = await api<Sale>('/sales', {
         staff_id: owner ? barber : undefined,
         customer: customer || undefined,
         items: cart.map((i) => ({ service_id: i.service_id, product_id: i.product_id, qty: i.qty })),
-        tip: fromUnits(toUnits(tip) ?? 0n),
-        method,
+        tip: method === 'phone' ? '0' : fromUnits(toUnits(tip) ?? 0n), // on their phone, the customer picks the tip
+        method: method === 'cash' ? 'cash' : 'card',
         appointment_id: prefill?.appointment,
       });
+      if (method === 'phone') {
+        await api(`/sales/${sale.id}/send-to-phone`, {});
+        setOnPhone(true);
+        setWaiting(sale);
+        return;
+      }
       if (method === 'card') {
         await api(`/sales/${sale.id}/charge`, {});
         setWaiting(sale);
@@ -214,9 +222,18 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
           </dl>
           {waiting ? (
             <div className="waiting" role="status">
-              <strong>Waiting for the card… {fmt(waiting.total)}</strong>
-              <span className="muted">Ask the customer to tap, insert or swipe on the reader.</span>
-              {card?.testMode && (
+              {onPhone ? (
+                <>
+                  <strong>Sent to the customer's phone…</strong>
+                  <span className="muted">They add a tip and pay in the app or on the booking page. This finishes once they've paid.</span>
+                </>
+              ) : (
+                <>
+                  <strong>Waiting for the card… {fmt(waiting.total)}</strong>
+                  <span className="muted">Ask the customer to tap, insert or swipe on the reader.</span>
+                </>
+              )}
+              {card?.testMode && !onPhone && (
                 <button className="button" onClick={() => api('/stripe/simulate-tap', {}).catch((e: Error) => setError(e.message))}>
                   Simulate a card tap (test mode)
                 </button>
@@ -235,6 +252,11 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
               >
                 Card
               </button>
+              {prefill?.appointment && card?.configured && (
+                <button className="button grow" disabled={busy || !cart.length || (owner && !barber)} onClick={() => pay('phone')} title="For customers who booked signed in">
+                  Pay on phone
+                </button>
+              )}
             </div>
           )}
         </section>

@@ -2,10 +2,12 @@ import type { FastifyInstance } from 'fastify';
 import { sql } from 'kysely';
 import Stripe from 'stripe';
 import { z } from 'zod';
-import { httpError, run } from './auth.js';
+import { customerOf, httpError, run } from './auth.js';
 import { db, withTenant } from './db.js';
 import { createEntry, id } from './entries.js';
+import { notifyBill } from './notify.js';
 import { completeSale, refundSale, shopAccounts } from './sales.js';
+import { fromUnits, toUnits } from './shop/post.js';
 import { fromCents, stripe, testMode, toCents } from './stripe-client.js';
 
 const IdParams = z.object({ id });
@@ -158,6 +160,8 @@ export function stripeRoutes(app: FastifyInstance) {
     if (!sale) throw httpError(404, `sale ${saleId} not found`);
     if (sale.status !== 'open' || sale.method !== 'card') throw httpError(400, `sale ${saleId} isn't an open card sale`);
     if (!shop.stripe_reader_id) throw httpError(400, 'connect a card reader in Settings first');
+    if (sale.stripe_pi && !(await stripe().paymentIntents.retrieve(sale.stripe_pi)).payment_method_types.includes('card_present'))
+      throw httpError(400, 'the customer is paying this on their phone');
     const pi =
       sale.stripe_pi ??
       (
@@ -175,6 +179,71 @@ export function stripeRoutes(app: FastifyInstance) {
     if (!sale.stripe_pi) await run(req, (trx) => trx.updateTable('sales').set({ stripe_pi: pi }).where('id', '=', saleId).execute(), ['owner', 'barber']);
     await stripe().terminal.readers.processPaymentIntent(shop.stripe_reader_id, { payment_intent: pi });
     return { status: 'waiting', payment_intent: pi };
+  });
+
+  // Asks the customer to pay an open card sale on their phone (push and email). The sale must come from their booking.
+  app.post('/sales/:id/send-to-phone', async (req) => {
+    const { id: saleId } = IdParams.parse(req.params);
+    const sale = await run(
+      req,
+      (trx) =>
+        trx
+          .selectFrom('sales')
+          .select(['id', 'status', 'method', 'customer_id'])
+          .where('id', '=', saleId)
+          .$if(req.session!.role === 'barber', (qb) => qb.where('staff_id', '=', req.session!.staffId ?? '0'))
+          .executeTakeFirst(),
+      ['owner', 'barber'],
+    );
+    if (!sale) throw httpError(404, `sale ${saleId} not found`);
+    if (sale.status !== 'open' || sale.method !== 'card') throw httpError(400, `sale ${saleId} isn't an open card sale`);
+    if (!sale.customer_id) throw httpError(400, "this customer didn't book signed in, so they can't pay on their phone; use the reader or cash");
+    await notifyBill(req.log, sale.customer_id, saleId);
+    return { sent: true };
+  });
+
+  // The customer pays an open sale from the booking page or the app: sets their tip, then gets a PaymentIntent for
+  // Stripe's Payment Element (web) or PaymentSheet (app). The existing payment_intent.succeeded webhook completes the sale.
+  app.post('/customer/sales/:id/pay', async (req) => {
+    const customerId = await customerOf(req);
+    if (!customerId) throw httpError(401, 'please sign in');
+    if (!process.env.STRIPE_SECRET_KEY || !process.env.STRIPE_PUBLISHABLE_KEY) throw httpError(400, "this shop can't take payments online yet; pay at the shop");
+    const { id: saleId } = IdParams.parse(req.params);
+    const b = z
+      .object({ tip: z.string().regex(/^\d{1,6}(\.\d{1,2})?$/, 'enter the tip in dollars and cents'), stripe_version: z.string().max(20).optional() })
+      .parse(req.body);
+    const sale = await db.selectFrom('sales').selectAll().where('id', '=', saleId).where('customer_id', '=', customerId).executeTakeFirst();
+    if (!sale) throw httpError(404, 'bill not found');
+    if (sale.status !== 'open' || sale.method !== 'card') throw httpError(400, 'this bill is already paid');
+    const existing = sale.stripe_pi ? await stripe().paymentIntents.retrieve(sale.stripe_pi) : undefined;
+    if (existing?.payment_method_types.includes('card_present')) throw httpError(400, 'this bill is being paid on the card reader at the shop');
+
+    const total = fromUnits(toUnits(sale.subtotal) + toUnits(sale.tax) + toUnits(b.tip));
+    // Only while still open: a payment landing between the read and here keeps the total it was paid at.
+    const updated = await db.updateTable('sales').set({ tip: b.tip, total }).where('id', '=', saleId).where('status', '=', 'open').executeTakeFirst();
+    if (!updated.numUpdatedRows) throw httpError(400, 'this bill is already paid');
+
+    const customer = await db.selectFrom('customers').select(['email', 'stripe_customer_id']).where('id', '=', customerId).executeTakeFirstOrThrow();
+    const stripeCustomer = customer.stripe_customer_id ?? (await stripe().customers.create({ email: customer.email }, { idempotencyKey: `customer:${customerId}` })).id;
+    if (!customer.stripe_customer_id) await db.updateTable('customers').set({ stripe_customer_id: stripeCustomer }).where('id', '=', customerId).execute();
+
+    const amount = toCents(total);
+    const pi = existing
+      ? await stripe().paymentIntents.update(existing.id, { amount }) // the tip changed
+      : await stripe().paymentIntents.create(
+          {
+            amount,
+            currency: process.env.STRIPE_CURRENCY ?? 'cad',
+            customer: stripeCustomer,
+            automatic_payment_methods: { enabled: true }, // cards, Apple Pay, Google Pay
+            setup_future_usage: 'off_session', // saves the card for next time
+            metadata: { tenant_id: sale.tenant_id, sale_id: sale.id },
+          },
+          { idempotencyKey: `online:${sale.tenant_id}:${sale.id}` },
+        );
+    if (!existing) await db.updateTable('sales').set({ stripe_pi: pi.id }).where('id', '=', saleId).execute();
+    const key = await stripe().ephemeralKeys.create({ customer: stripeCustomer }, { apiVersion: b.stripe_version ?? Stripe.API_VERSION });
+    return { client_secret: pi.client_secret, customer: stripeCustomer, ephemeral_key: key.secret, publishable_key: process.env.STRIPE_PUBLISHABLE_KEY ?? null, total };
   });
 
   // Test mode only: taps a test card on the simulated reader.

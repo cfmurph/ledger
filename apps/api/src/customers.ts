@@ -183,7 +183,7 @@ export function customerRoutes(app: FastifyInstance) {
       .selectFrom('sales')
       .innerJoin('tenants', 'tenants.id', 'sales.tenant_id')
       .innerJoin('staff', 'staff.id', 'sales.staff_id')
-      .select(['sales.id', 'sales.date', 'sales.total', 'sales.status', 'tenants.name as shop', 'staff.name as barber'])
+      .select(['sales.id', 'sales.date', 'sales.subtotal', 'sales.tax', 'sales.total', 'sales.status', 'tenants.name as shop', 'staff.name as barber'])
       .where('sales.customer_id', '=', c)
       .orderBy('sales.id', 'desc')
       .execute();

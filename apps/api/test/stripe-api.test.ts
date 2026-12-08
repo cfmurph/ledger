@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { db } from '../src/db.js';
@@ -6,7 +7,16 @@ import { caller, signup } from './helpers.js';
 
 // A stand-in for Stripe's API: records what the app asks of it.
 const fake = vi.hoisted(() => ({
-  paymentIntents: { create: vi.fn(async () => ({ id: `pi_fake_${Math.random()}` })) },
+  paymentIntents: {
+    create: vi.fn(async (p: { allowed_payment_method_types?: string[] }) => {
+      const id = `pi_${p.allowed_payment_method_types ? 'reader' : 'online'}_${Math.random()}`;
+      return { id, client_secret: `${id}_secret`, payment_method_types: p.allowed_payment_method_types ?? ['card'] };
+    }),
+    retrieve: vi.fn(async (id: string) => ({ id, payment_method_types: id.startsWith('pi_reader') ? ['card_present'] : ['card'] })),
+    update: vi.fn(async (id: string, p: { amount: number }) => ({ id, client_secret: `${id}_secret`, amount: p.amount })),
+  },
+  customers: { create: vi.fn(async () => ({ id: 'cus_1' })) },
+  ephemeralKeys: { create: vi.fn(async () => ({ secret: 'ek_1' })) },
   refunds: { create: vi.fn(async () => ({ id: 're_1' })) },
   terminal: {
     locations: { create: vi.fn(async (_params: object) => ({ id: 'tml_1' })) },
@@ -75,5 +85,50 @@ describe('Stripe API calls', () => {
     const tb = (await call('GET', '/reports/trial-balance')).body as { code: string; debit: string; credit: string }[];
     expect(tb.find((r) => r.code === '1000')).toMatchObject({ debit: '43.4000' });
     expect(tb.find((r) => r.code === '6100')).toMatchObject({ debit: '1.6000' });
+  });
+
+  it('lets a signed-in customer add a tip and pay their bill on their phone', async () => {
+    const s = await signup(app);
+    const owner = caller(app, s.cookie);
+    await owner('PUT', '/settings', { name: 'Phone Pay', timezone: 'America/Edmonton', salesTaxRate: '0.05' });
+    const hours = [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({ weekday, start_time: '09:00', end_time: '17:00' }));
+    const ana = (await owner('POST', '/staff', { name: 'Ana', pay_type: 'commission', commission_pct: '40', hours })).body.id;
+    const cut = (await owner('POST', '/services', { name: 'Cut', minutes: 30, price: '40' })).body.id;
+    const { slug } = (await owner('GET', '/company')).body;
+    // The customer signs in (code set directly) and books.
+    const email = `pay${Date.now()}@test.dev`;
+    await app.inject({ method: 'POST', url: '/customer/code', payload: { email }, remoteAddress: '10.7.0.1' });
+    await db.updateTable('customer_codes').set({ code_hash: createHash('sha256').update('424242').digest('hex') }).where('email', '=', email).execute();
+    const { token } = (await app.inject({ method: 'POST', url: '/customer/verify', payload: { email, code: '424242', app: true }, remoteAddress: '10.7.0.2' })).json();
+    const me = { authorization: `Bearer ${token}` };
+    const pay = async (id: string, tip: string) => (await app.inject({ method: 'POST', url: `/customer/sales/${id}/pay`, payload: { tip }, headers: me })).json();
+    const day = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
+    const visit = (await app.inject({ method: 'POST', url: `/public/${slug}/appointments`, headers: me, payload: { service_id: cut, staff_id: ana, date: day, time: '10:00', name: 'Jo', phone: '403 555 0101' } })).json();
+
+    const walkIn = (await owner('POST', '/sales', { staff_id: ana, items: [{ service_id: cut }], method: 'card' })).body;
+    expect((await owner('POST', `/sales/${walkIn.id}/send-to-phone`)).status).toBe(400); // no account to send to
+    const sale = (await owner('POST', '/sales', { staff_id: ana, items: [{ service_id: cut }], method: 'card', appointment_id: visit.id })).body;
+    expect((await owner('POST', `/sales/${sale.id}/send-to-phone`)).body).toEqual({ sent: true });
+    expect((await pay(sale.id, '5')).error).toBe("this shop can't take payments online yet; pay at the shop");
+    vi.stubEnv('STRIPE_SECRET_KEY', 'sk_test_x');
+    vi.stubEnv('STRIPE_PUBLISHABLE_KEY', 'pk_test_x');
+    expect((await pay(walkIn.id, '5')).error).toBe('bill not found');
+
+    expect(await pay(sale.id, '7.5')).toMatchObject({ client_secret: expect.stringMatching(/^pi_online_/), customer: 'cus_1', ephemeral_key: 'ek_1', total: '49.5000' });
+    expect(fake.paymentIntents.create.mock.lastCall![0]).toMatchObject({ amount: 4950, currency: 'cad', customer: 'cus_1', setup_future_usage: 'off_session' });
+    expect((await pay(sale.id, '10')).total).toBe('52.0000'); // changed their mind: the same payment, new amount
+    expect(fake.paymentIntents.update.mock.lastCall).toEqual([expect.stringMatching(/^pi_online_/), { amount: 5200 }]);
+    expect((await pay(sale.id, '1.234')).error).toBe('invalid request');
+    expect((await owner('POST', `/sales/${sale.id}/charge`)).body.error).toBe('connect a card reader in Settings first');
+    await owner('POST', '/stripe/reader', { registration_code: 'x', line1: 'a', city: 'b', postal_code: 'c' });
+    expect((await owner('POST', `/sales/${sale.id}/charge`)).body.error).toBe('the customer is paying this on their phone');
+
+    const pi = (await db.selectFrom('sales').select('stripe_pi').where('id', '=', sale.id).executeTakeFirstOrThrow()).stripe_pi!;
+    await handleEvent({ type: 'payment_intent.succeeded', data: { object: { id: pi, amount_received: 5200 } } } as never);
+    expect((await owner('GET', `/sales/${sale.id}`)).body).toMatchObject({ status: 'paid', tip: '10.0000', total: '52.0000' });
+    expect((await pay(sale.id, '5')).error).toBe('this bill is already paid');
+    const tb = (await owner('GET', '/reports/trial-balance')).body as { code: string; debit: string; credit: string }[];
+    expect(tb.find((r) => r.code === '2200')).toMatchObject({ credit: '10.0000' }); // the tip is the barber's
+    vi.unstubAllEnvs();
   });
 });

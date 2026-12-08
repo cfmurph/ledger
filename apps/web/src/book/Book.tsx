@@ -8,7 +8,7 @@ type Info = { shop: { name: string }; captcha: string | null; services: { id: st
 type Slot = { time: string; staff_id: string };
 type Booked = { id: string; date: string; time: string; staff: string; service: string; cancel_token?: string };
 type Customer = { email: string; name: string | null; phone: string | null };
-type SaleRow = { id: string; date: string; total: string; status: 'open' | 'paid' | 'refunded'; shop: string; barber: string };
+type SaleRow = { id: string; date: string; subtotal: string; tax: string; total: string; status: 'open' | 'paid' | 'refunded'; shop: string; barber: string };
 type Receipt = SaleRow & { subtotal: string; tax: string; tip: string; gst_number: string | null; lines: { name: string; qty: number; amount: string }[] };
 type Visit = { id: string; shop: string; slug: string; staff_id: string; barber: string; service_id: string; service: string; date: string; time: string; status: string; upcoming: boolean };
 
@@ -382,7 +382,9 @@ function Visits({ onMove, slug }: { onMove: (v: Visit) => void; slug: string }) 
 function Receipts() {
   const [sales, setSales] = useState<SaleRow[]>();
   const [open, setOpen] = useState<Receipt>();
-  useEffect(() => void api<SaleRow[]>('/customer/sales').then(setSales), []);
+  const [paying, setPaying] = useState<SaleRow>();
+  const load = () => api<SaleRow[]>('/customer/sales').then(setSales);
+  useEffect(() => void load(), []);
   if (!sales?.length) return null;
   const show = (id: string) => (open?.id === id ? setOpen(undefined) : api<Receipt>(`/customer/sales/${id}`).then(setOpen));
   return (
@@ -396,9 +398,16 @@ function Receipts() {
               {x.status === 'refunded' && <span className="muted"> · refunded</span>}
               {x.status === 'open' && <span className="muted"> · not paid yet</span>}
             </span>
-            <button className="link" aria-expanded={open?.id === x.id} onClick={() => show(x.id)}>
-              {fmt(x.total)}
-            </button>
+            {x.status === 'open' ? (
+              <button className="button primary" onClick={() => setPaying(x)}>
+                Pay
+              </button>
+            ) : (
+              <button className="link" aria-expanded={open?.id === x.id} onClick={() => show(x.id)}>
+                {fmt(x.total)}
+              </button>
+            )}
+            {paying?.id === x.id && <PayBill sale={x} onPaid={() => (setPaying(undefined), load())} />}
             {open?.id === x.id && (
               <table className="receipt">
                 <tbody>
@@ -430,6 +439,91 @@ function Receipts() {
         ))}
       </ul>
     </>
+  );
+}
+
+type StripeJs = {
+  elements(o: { clientSecret: string }): { create(type: 'payment'): { mount(el: HTMLElement): void; destroy(): void } };
+  confirmPayment(o: { elements: unknown; redirect: 'if_required' }): Promise<{ error?: { message: string } }>;
+};
+const STRIPE_JS = 'https://js.stripe.com/v3';
+const loadStripeJs = () =>
+  new Promise<(key: string) => StripeJs>((resolve, reject) => {
+    const w = window as unknown as { Stripe?: (key: string) => StripeJs };
+    if (w.Stripe) return resolve(w.Stripe);
+    // Stripe requires loading Stripe.js from its own site; one script tag however often this runs.
+    const tag = document.querySelector<HTMLScriptElement>(`script[src="${STRIPE_JS}"]`) ?? document.head.appendChild(Object.assign(document.createElement('script'), { src: STRIPE_JS }));
+    tag.addEventListener('load', () => resolve(w.Stripe!));
+    tag.addEventListener('error', () => reject(new Error("couldn't load the payment form; check your connection")));
+  });
+
+const sub = (total: string, pct: number) => ((Number(total) * pct) / 100).toFixed(2);
+
+/** Pays an open bill: pick a tip, then Stripe's card form (Apple Pay and Google Pay where the browser has them). */
+function PayBill({ sale, onPaid }: { sale: SaleRow; onPaid: () => void }) {
+  const [tip, setTip] = useState(sub(sale.subtotal, 20)); // tips are on the price before GST, as at the shop's checkout
+  const [form, setForm] = useState<{ stripe: StripeJs; elements: unknown; total: string }>();
+  const [state, setState] = useState<'tip' | 'card' | 'paying' | 'waiting'>('tip');
+  const [error, setError] = useState('');
+  const box = useRef<HTMLDivElement>(null);
+
+  async function toCard() {
+    try {
+      const r = await api<{ client_secret: string; publishable_key: string | null; total: string }>(`/customer/sales/${sale.id}/pay`, { tip });
+      if (!r.publishable_key) throw new Error('online payments are not set up at this shop yet');
+      const stripe = (await loadStripeJs())(r.publishable_key);
+      const elements = stripe.elements({ clientSecret: r.client_secret });
+      setForm({ stripe, elements, total: r.total });
+      setState('card');
+      setError('');
+      setTimeout(() => box.current && elements.create('payment').mount(box.current));
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  async function confirm() {
+    setState('paying');
+    const { error: e } = await form!.stripe.confirmPayment({ elements: form!.elements, redirect: 'if_required' });
+    if (e) return (setError(e.message), setState('card'));
+    // Stripe tells the API by webhook; wait for the bill to show paid.
+    setState('waiting');
+    for (let i = 0; i < 30; i++) {
+      await new Promise((r) => setTimeout(r, 2000));
+      if ((await api<Receipt>(`/customer/sales/${sale.id}`)).status === 'paid') return onPaid();
+    }
+    setError("Payment sent. It'll show as paid in a minute.");
+  }
+
+  return (
+    <div className="pay-bill">
+      {state === 'tip' ? (
+        <>
+          <div className="tip" role="group" aria-label="Tip">
+            {[0, 15, 18, 20, 25].map((p) => (
+              <button key={p} aria-pressed={tip === sub(sale.subtotal, p)} onClick={() => setTip(sub(sale.subtotal, p))}>
+                {p ? `${p}%` : 'None'}
+              </button>
+            ))}
+          </div>
+          <label className="field">
+            Tip
+            <input inputMode="decimal" value={tip} onChange={(e) => setTip(e.target.value)} />
+          </label>
+          <button className="button primary" onClick={toCard}>
+            Continue to payment · {fmt((Number(sale.subtotal) + Number(sale.tax) + (Number(tip) || 0)).toFixed(2))}
+          </button>
+        </>
+      ) : (
+        <>
+          <div ref={box} />
+          <button className="button primary" disabled={state !== 'card'} onClick={confirm}>
+            {state === 'card' ? `Pay ${fmt(form!.total)}` : 'Paying…'}
+          </button>
+        </>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </div>
   );
 }
 

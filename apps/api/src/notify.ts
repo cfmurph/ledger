@@ -19,6 +19,18 @@ export async function pushTo(log: FastifyBaseLogger, customerId: string, title: 
   if (gone.length) await db.deleteFrom('push_tokens').where('token', 'in', gone).execute();
 }
 
+/** Tells a customer their bill is ready to pay on their phone or the booking page. */
+export async function notifyBill(log: FastifyBaseLogger, customerId: string, saleId: string) {
+  const { rows } = await sql<{ email: string; shop: string; slug: string; total: string }>`
+    select c.email, t.name as shop, t.slug, s.total from sales s join tenants t on t.id = s.tenant_id join customers c on c.id = s.customer_id
+    where s.id = ${saleId} and c.id = ${customerId}`.execute(db);
+  const r = rows[0];
+  const amount = `$${Number(r.total).toFixed(2)}`;
+  await pushTo(log, customerId, `Your bill at ${r.shop}`, `${amount}: tap to add a tip and pay.`);
+  const link = `${process.env.APP_URL ?? 'http://localhost:5173'}/book.html#${r.slug}`;
+  sendEmail(log, r.email, `Your bill at ${r.shop}: ${amount}`, `Add a tip and pay it here, under My visits:\n\n${link}`).catch((err) => log.error(err));
+}
+
 /**
  * Reminds customers of visits starting in 23 to 25 hours, by email and push. Each visit is claimed by setting
  * reminded_at in the same statement, so overlapping runs (or several API processes) remind it once.
