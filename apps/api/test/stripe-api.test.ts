@@ -16,7 +16,7 @@ const fake = vi.hoisted(() => ({
     update: vi.fn(async (id: string, p: { amount: number }) => ({ id, client_secret: `${id}_secret`, amount: p.amount })),
   },
   customers: { create: vi.fn(async () => ({ id: 'cus_1' })) },
-  ephemeralKeys: { create: vi.fn(async () => ({ secret: 'ek_1' })) },
+  customerSessions: { create: vi.fn(async () => ({ client_secret: 'cuss_1' })) },
   refunds: { create: vi.fn(async () => ({ id: 're_1' })) },
   terminal: {
     locations: { create: vi.fn(async (_params: object) => ({ id: 'tml_1' })) },
@@ -114,7 +114,7 @@ describe('Stripe API calls', () => {
     vi.stubEnv('STRIPE_PUBLISHABLE_KEY', 'pk_test_x');
     expect((await pay(walkIn.id, '5')).error).toBe('bill not found');
 
-    expect(await pay(sale.id, '7.5')).toMatchObject({ client_secret: expect.stringMatching(/^pi_online_/), customer: 'cus_1', ephemeral_key: 'ek_1', total: '49.5000' });
+    expect(await pay(sale.id, '7.5')).toMatchObject({ client_secret: expect.stringMatching(/^pi_online_/), customer: 'cus_1', customer_session: 'cuss_1', total: '49.5000' });
     expect(fake.paymentIntents.create.mock.lastCall![0]).toMatchObject({ amount: 4950, currency: 'cad', customer: 'cus_1', setup_future_usage: 'off_session' });
     expect((await pay(sale.id, '10')).total).toBe('52.0000'); // changed their mind: the same payment, new amount
     expect(fake.paymentIntents.update.mock.lastCall).toEqual([expect.stringMatching(/^pi_online_/), { amount: 5200 }]);

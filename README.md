@@ -97,6 +97,19 @@ Sign up (`POST /signup` creates the shop, its owner login and a barber-shop char
 - **Close the day** shows what the cash drawer should hold (opening + cash in − cash out). The counted difference posts to Cash over/short.
 - **Inventory** is a ledger of stock moves (on hand = their sum). Receiving stock moves the moving-average cost and posts Dr Inventory / Cr Checking or Cash. A count books the difference to Inventory shrinkage.
 
+## Customer app (`apps/mobile`)
+
+One Expo (React Native) app for iPhone and Android, for every shop's customers. Customers sign in with an emailed code, add shops by scanning a QR code or pasting a booking link, book, move and cancel visits, see receipts, and add a tip and pay bills their barber sends to their phone. It talks to the same `/customer/*` API as the booking page, through the shared typed client in `packages/customer-api`.
+
+```sh
+pnpm dev                                   # the API, on :3000
+cd apps/mobile && npx expo start --ios     # opens it in Expo Go in the iOS Simulator
+```
+
+- The Simulator reaches the API at `localhost:3000`. On a real phone set `EXPO_PUBLIC_API_URL=http://<this Mac's LAN address>:3000`.
+- Expo Go can't receive push notifications or show Apple Pay or Google Pay. Use a development build (`eas build --profile development`) to test those.
+- Paying needs `STRIPE_SECRET_KEY` and `STRIPE_PUBLISHABLE_KEY` on the API. Stripe's test card is 4242 4242 4242 4242.
+
 ## Importing data
 **Import data** in the web app takes several files at once and parses them in the browser; only normalized rows reach the API.
 

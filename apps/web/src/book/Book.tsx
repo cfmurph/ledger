@@ -1,16 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import type { Booked, Customer, Receipt, SaleRow, ShopInfo as Info, Slot, Visit } from '@ledger/customer-api';
+import { tipFor } from '@ledger/customer-api';
 import { api } from '../api';
 import { fmtDate } from '../dates';
 import { fmt } from '../money';
 import { Icon } from '../ui';
-
-type Info = { shop: { name: string }; captcha: string | null; services: { id: string; name: string; minutes: number; price: string }[]; staff: { id: string; name: string }[] };
-type Slot = { time: string; staff_id: string };
-type Booked = { id: string; date: string; time: string; staff: string; service: string; cancel_token?: string };
-type Customer = { email: string; name: string | null; phone: string | null };
-type SaleRow = { id: string; date: string; subtotal: string; tax: string; total: string; status: 'open' | 'paid' | 'refunded'; shop: string; barber: string };
-type Receipt = SaleRow & { subtotal: string; tax: string; tip: string; gst_number: string | null; lines: { name: string; qty: number; amount: string }[] };
-type Visit = { id: string; shop: string; slug: string; staff_id: string; barber: string; service_id: string; service: string; date: string; time: string; status: string; upcoming: boolean };
 
 // The page's address is book.html#<shop slug>, or book.html#<slug>/cancel/<token> from a confirmation.
 const [slug = '', action, token] = location.hash.slice(1).split('/');
@@ -457,11 +451,10 @@ const loadStripeJs = () =>
     tag.addEventListener('error', () => reject(new Error("couldn't load the payment form; check your connection")));
   });
 
-const sub = (total: string, pct: number) => ((Number(total) * pct) / 100).toFixed(2);
 
 /** Pays an open bill: pick a tip, then Stripe's card form (Apple Pay and Google Pay where the browser has them). */
 function PayBill({ sale, onPaid }: { sale: SaleRow; onPaid: () => void }) {
-  const [tip, setTip] = useState(sub(sale.subtotal, 20)); // tips are on the price before GST, as at the shop's checkout
+  const [tip, setTip] = useState(tipFor(sale.subtotal, 20)); // tips are on the price before GST, as at the shop's checkout
   const [form, setForm] = useState<{ stripe: StripeJs; elements: unknown; total: string }>();
   const [state, setState] = useState<'tip' | 'card' | 'paying' | 'waiting'>('tip');
   const [error, setError] = useState('');
@@ -501,7 +494,7 @@ function PayBill({ sale, onPaid }: { sale: SaleRow; onPaid: () => void }) {
         <>
           <div className="tip" role="group" aria-label="Tip">
             {[0, 15, 18, 20, 25].map((p) => (
-              <button key={p} aria-pressed={tip === sub(sale.subtotal, p)} onClick={() => setTip(sub(sale.subtotal, p))}>
+              <button key={p} aria-pressed={tip === tipFor(sale.subtotal, p)} onClick={() => setTip(tipFor(sale.subtotal, p))}>
                 {p ? `${p}%` : 'None'}
               </button>
             ))}

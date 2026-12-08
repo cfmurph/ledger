@@ -210,7 +210,7 @@ export function stripeRoutes(app: FastifyInstance) {
     if (!process.env.STRIPE_SECRET_KEY || !process.env.STRIPE_PUBLISHABLE_KEY) throw httpError(400, "this shop can't take payments online yet; pay at the shop");
     const { id: saleId } = IdParams.parse(req.params);
     const b = z
-      .object({ tip: z.string().regex(/^\d{1,6}(\.\d{1,2})?$/, 'enter the tip in dollars and cents'), stripe_version: z.string().max(20).optional() })
+      .object({ tip: z.string().regex(/^\d{1,6}(\.\d{1,2})?$/, 'enter the tip in dollars and cents') })
       .parse(req.body);
     const sale = await db.selectFrom('sales').selectAll().where('id', '=', saleId).where('customer_id', '=', customerId).executeTakeFirst();
     if (!sale) throw httpError(404, 'bill not found');
@@ -242,8 +242,12 @@ export function stripeRoutes(app: FastifyInstance) {
           { idempotencyKey: `online:${sale.tenant_id}:${sale.id}` },
         );
     if (!existing) await db.updateTable('sales').set({ stripe_pi: pi.id }).where('id', '=', saleId).execute();
-    const key = await stripe().ephemeralKeys.create({ customer: stripeCustomer }, { apiVersion: b.stripe_version ?? Stripe.API_VERSION });
-    return { client_secret: pi.client_secret, customer: stripeCustomer, ephemeral_key: key.secret, publishable_key: process.env.STRIPE_PUBLISHABLE_KEY ?? null, total };
+    // The app's PaymentSheet shows (and can save) the customer's cards through a customer session.
+    const session = await stripe().customerSessions.create({
+      customer: stripeCustomer,
+      components: { mobile_payment_element: { enabled: true, features: { payment_method_save: 'enabled', payment_method_redisplay: 'enabled', payment_method_remove: 'enabled' } } },
+    });
+    return { client_secret: pi.client_secret, customer: stripeCustomer, customer_session: session.client_secret, publishable_key: process.env.STRIPE_PUBLISHABLE_KEY ?? null, total };
   });
 
   // Test mode only: taps a test card on the simulated reader.
