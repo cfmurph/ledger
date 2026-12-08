@@ -1,0 +1,27 @@
+# A local copy of the production setup for testing: the Fly image with a real Postgres 17.
+#   docker compose up --build    →  http://localhost:8090 (staff app), /book.html, /api/
+# SECRET_KEY (and Stripe/Resend keys, if set) come from apps/api/.env. Data lives in the `db` volume; `docker compose down -v` wipes it.
+services:
+  db:
+    image: postgres:17-alpine
+    environment: { POSTGRES_PASSWORD: postgres }
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck: { test: pg_isready -U postgres, interval: 2s, retries: 20 }
+
+  migrate: # Fly's release_command
+    build: .
+    command: pnpm db:migrate
+    environment: { DATABASE_URL: 'postgres://postgres:postgres@db:5432/postgres?sslmode=disable' }
+    depends_on: { db: { condition: service_healthy } }
+
+  app:
+    build: .
+    ports: ['8090:3000']
+    env_file: [{ path: apps/api/.env, required: false }]
+    environment:
+      DATABASE_URL: 'postgres://postgres:postgres@db:5432/postgres?sslmode=disable'
+      APP_URL: http://localhost:8090
+    depends_on: { migrate: { condition: service_completed_successfully } }
+
+volumes:
+  db:

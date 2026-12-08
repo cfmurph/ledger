@@ -15,6 +15,12 @@ No Docker needed: dev and tests run [PGlite](https://pglite.dev), Postgres compi
 PGlite is a single session shared by every client, so the app uses one connection, and a `SET` (or a restore script's header) run from psql changes the app's session too; restart `pnpm dev` afterwards. COPY isn't supported, so load dumps made with `pg_dump --inserts`.
 Production needs a real Postgres 17+: set `DATABASE_URL` (and leave `DB_POOL_MAX` unset), then `pnpm db:migrate`.
 
+### Local deployment (for testing)
+
+`docker compose up --build -d` runs the production image with a real Postgres 17 at http://localhost:8090: migrations first (as Fly's release step does), then the app. `SECRET_KEY` and any Stripe or Resend keys come from `apps/api/.env`. Without `RESEND_API_KEY`, emails (sign-in codes too) go to `docker compose logs app`.
+
+`node scripts/smoke.mts` then checks it end to end: a new shop sets up, a customer signs in with the emailed code, books, moves and cancels, the barber checks out a visit and the receipt reaches the customer, and another customer can't see any of it. `docker compose down` stops it; add `-v` to wipe its database.
+
 ### Going live on Fly.io
 
 The `Dockerfile` builds one image: the API, which also serves the built web app on the same domain (`/api/*` is the API, everything else is a page). `fly.toml` runs it in Toronto on one always-on machine and runs the migrations before each release.
