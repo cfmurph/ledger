@@ -4,6 +4,7 @@ import { z, ZodError } from 'zod';
 import { authRoutes, httpError, run, sessionOf, validZone } from './auth.js';
 import { createEntry, date, EntryBody, id } from './entries.js';
 import { bookingRoutes } from './book.js';
+import { payRoutes } from './pay.js';
 import { salesRoutes } from './sales.js';
 import { shopRoutes } from './shop.js';
 import { stripeRoutes } from './stripe.js';
@@ -55,6 +56,7 @@ export function buildApp(opts: { logger?: boolean } = {}) {
   salesRoutes(app);
   bookingRoutes(app);
   stripeRoutes(app);
+  payRoutes(app);
 
   app.get('/me', (req) => ({ ...req.session }));
 

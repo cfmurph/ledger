@@ -1,9 +1,11 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Accounts } from './Accounts';
 import { api, type Company, type Me } from './api';
+import { BarberPay } from './BarberPay';
 import { Calendar } from './Calendar';
 import { Products, Services } from './Catalog';
 import { Checkout } from './Checkout';
+import { Close } from './Close';
 import { Inventory } from './Inventory';
 import { Home } from './Home';
 import { Import } from './import/Import';
@@ -19,6 +21,8 @@ const nav = [
   { href: '#/', label: 'Home', icon: Icon.Home },
   { href: '#/calendar', label: 'Calendar', icon: Icon.Calendar, barber: true },
   { href: '#/checkout', label: 'Checkout', icon: Icon.Register, barber: true },
+  { href: '#/pay', label: 'Barber pay', icon: Icon.Wallet, barber: true },
+  { href: '#/close', label: 'Close the day', icon: Icon.Register },
   { href: '#/team', label: 'Team', icon: Icon.Team },
   { href: '#/services', label: 'Services', icon: Icon.Scissors, barber: true },
   { href: '#/products', label: 'Products', icon: Icon.Box, barber: true },
@@ -92,6 +96,8 @@ export function App() {
     import: <Import tenant={tenant} />,
     settings: companyRow && <Settings company={companyRow} onSaved={load} />,
     team: <Team />,
+    pay: me && <BarberPay me={me} />,
+    close: <Close />,
     services: <Services readOnly={me?.role !== 'owner'} />,
     products: me?.role === 'owner' ? <Inventory /> : <Products readOnly />,
     checkout: me && companyRow && <Checkout me={me} company={companyRow} prefill={Object.fromEntries(params)} />,

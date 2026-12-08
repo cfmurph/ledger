@@ -23,7 +23,7 @@ Production needs a real Postgres 17+: set `DATABASE_URL` (and leave `DB_POOL_MAX
 ## API
 Sign up (`POST /signup` creates the shop, its owner login and a barber-shop chart of accounts) or sign in (`POST /login`); both set an HttpOnly `sid` session cookie that every other route needs. Barbers (logins the owner gives from Team) may read the team, services and products; everything else is owner-only. The API accepts JSON bodies only.
 
-`POST /signup` · `POST /login` · `POST /logout` · `GET /me` · `GET /company` · `PUT /settings` · `GET|POST /staff` · `PUT /staff/:id` · `POST /staff/:id/login` · `GET|POST /services` · `PUT /services/:id` · `GET|POST /products` · `PUT /products/:id` · `POST /products/:id/receive` · `POST /products/:id/count` · `GET|POST /sales` · `POST /sales/:id/refund` · `GET /appointments?date=` · `POST /appointments/:id/status` · `GET /sales/:id` · `POST /sales/:id/charge` · `GET /stripe/status` · `POST /stripe/reader` · `POST /stripe/simulate-tap` · `POST /webhooks/stripe` · `GET|POST /accounts` · `GET|POST /entries` · `POST /entries/:id/post` · `POST /entries/:id/reverse` · `PUT /period-lock` · `GET /reports/trial-balance` · `GET /reports/pnl?from=&to=` · `GET /reports/monthly?year=` · `GET /reports/balance-sheet?asOf=` · `POST /import/accounts` · `POST /import/entries`
+`POST /signup` · `POST /login` · `POST /logout` · `GET /me` · `GET /company` · `PUT /settings` · `GET|POST /staff` · `PUT /staff/:id` · `POST /staff/:id/login` · `GET|POST /services` · `PUT /services/:id` · `GET|POST /products` · `PUT /products/:id` · `POST /products/:id/receive` · `POST /products/:id/count` · `GET|POST /sales` · `POST /sales/:id/refund` · `GET /appointments?date=` · `POST /appointments/:id/status` · `GET /sales/:id` · `POST /sales/:id/charge` · `GET /stripe/status` · `POST /stripe/reader` · `POST /stripe/simulate-tap` · `POST /webhooks/stripe` · `GET /barbers/statement?from=&to=` · `POST /barbers/:id/pay` · `POST /barbers/:id/rent/charge` · `POST /barbers/:id/rent/receive` · `GET|POST /close` · `GET|POST /accounts` · `GET|POST /entries` · `POST /entries/:id/post` · `POST /entries/:id/reverse` · `PUT /period-lock` · `GET /reports/trial-balance` · `GET /reports/pnl?from=&to=` · `GET /reports/monthly?year=` · `GET /reports/balance-sheet?asOf=` · `POST /import/accounts` · `POST /import/entries`
 
 ## Barber shop
 - **Checkout** rings up services and products for one barber, adds a tip and takes cash. The API prices every sale from the catalog. Tax is rounded half-up once per sale, and tips are never taxed. Each paid sale posts one entry (`external_id sale:<id>`):
@@ -46,6 +46,12 @@ Sign up (`POST /signup` creates the shop, its owner login and a barber-shop char
   - `payout.paid` posts Dr Checking (net) / Dr Card fees / Cr Stripe clearing (gross) to each shop in the payout.
   - Every webhook is safe to repeat.
 - **Calendar** shows a day of bookings per barber (barbers see their own). Check out opens Checkout with the booking filled in.
+- **Barber pay:** tip, commission and booth-renter lines carry the barber's id, so each barber's statement comes straight from the ledger.
+  - The statement shows tips, commission or sales, what was paid or settled, what's owed now, and rent due.
+  - Paying a barber clears what they're owed, from cash or checking.
+  - Booth rent is charged once a month (`rent:<barber>:<yyyy-mm>`). It's received in cash, by transfer, or kept back from earnings.
+  - Hourly wages go through the Journal (account 6300). Payroll is out of scope.
+- **Close the day** shows what the cash drawer should hold (opening + cash in − cash out). The counted difference posts to Cash over/short.
 - **Inventory** is a ledger of stock moves (on hand = their sum). Receiving stock moves the moving-average cost and posts Dr Inventory / Cr Checking or Cash. A count books the difference to Inventory shrinkage.
 
 ## Importing data

@@ -1,0 +1,86 @@
+import { afterAll, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.js';
+import { db } from '../src/db.js';
+import { caller, signup } from './helpers.js';
+
+const app = buildApp();
+afterAll(async () => {
+  await app.close();
+  await db.destroy();
+});
+
+async function setup() {
+  const s = await signup(app);
+  const call = caller(app, s.cookie);
+  await call('PUT', '/settings', { name: 'test', timezone: 'America/Chicago', salesTaxRate: '0' });
+  const ana = (await call('POST', '/staff', { name: 'Ana', pay_type: 'commission', commission_pct: '45' })).body.id;
+  const bo = (await call('POST', '/staff', { name: 'Bo', pay_type: 'booth_rent', rent_amount: '900' })).body.id;
+  const cy = (await call('POST', '/staff', { name: 'Cy', pay_type: 'hourly' })).body.id;
+  const cut = (await call('POST', '/services', { name: 'Cut', minutes: 30, price: '40' })).body.id;
+  const sell = (staff_id: string, tip: string) => call('POST', '/sales', { staff_id, items: [{ service_id: cut }], tip, method: 'cash' });
+  const { today } = { today: (await call('GET', '/close')).body.date as string };
+  const statement = async () =>
+    Object.fromEntries(
+      (await call('GET', `/barbers/statement?from=${today}&to=${today}`)).body.map((r: Record<string, string>) => [r.name, { tips: r.tips, earnings: r.earnings, paid: r.paid, owed: r.owed, rent_due: r.rent_due }]),
+    );
+  const tb = async () =>
+    Object.fromEntries(
+      (await call('GET', '/reports/trial-balance')).body
+        .filter((r: { debit: string; credit: string }) => r.debit !== r.credit)
+        .map((r: { code: string; debit: string; credit: string }) => [r.code, (Number(r.debit) - Number(r.credit)).toFixed(2)]),
+    );
+  return { ...s, call, ana, bo, cy, cut, sell, today, statement, tb };
+}
+
+describe('barber pay', () => {
+  it("totals a commission barber's tips and cut, nets refunds, and pays them once", async () => {
+    const s = await setup();
+    await s.sell(s.ana, '8');
+    const refunded = (await s.sell(s.ana, '5')).body;
+    expect((await s.call('POST', `/sales/${refunded.id}/refund`)).body).toMatchObject({ status: 'refunded' });
+    expect((await s.statement()).Ana).toEqual({ tips: '8.0000', earnings: '18.0000', paid: '0.0000', owed: '26.0000', rent_due: '0.0000' });
+
+    expect((await s.call('POST', `/barbers/${s.ana}/pay`, { paid_from: 'cash' })).status).toBe(201);
+    expect((await s.statement()).Ana).toMatchObject({ paid: '26.0000', owed: '0.0000' });
+    expect((await s.call('POST', `/barbers/${s.ana}/pay`, { paid_from: 'cash' })).body.error).toBe('nothing owed to Ana');
+    const tb = await s.tb();
+    expect([tb['2200'], tb['2300'], tb['1010']]).toEqual([undefined, undefined, '22.00']); // 48 in, 26 out
+  });
+
+  it('charges booth rent once a month and takes it from cash or earnings', async () => {
+    const s = await setup();
+    expect((await s.call('POST', `/barbers/${s.bo}/rent/charge`, { month: '2026-12' })).status).toBe(201);
+    expect((await s.call('POST', `/barbers/${s.bo}/rent/charge`, { month: '2026-12' })).status).toBe(409);
+    expect((await s.call('POST', `/barbers/${s.cy}/rent/charge`, { month: '2026-12' })).status).toBe(400);
+    await s.sell(s.bo, '0');
+    expect((await s.statement()).Bo).toMatchObject({ earnings: '40.0000', owed: '40.0000', rent_due: '900.0000' });
+
+    await s.call('POST', `/barbers/${s.bo}/rent/receive`, { amount: '40', from: 'earnings' });
+    await s.call('POST', `/barbers/${s.bo}/rent/receive`, { amount: '860', from: 'checking' });
+    expect((await s.statement()).Bo).toMatchObject({ earnings: '40.0000', paid: '40.0000', owed: '0.0000', rent_due: '0.0000' });
+    expect(await s.tb()).toMatchObject({ '4200': '-900.00', '1000': '860.00', '1010': '40.00' });
+  });
+
+  it('shows a barber only their own statement', async () => {
+    const s = await setup();
+    const email = `ana${Date.now()}@test.dev`;
+    await s.call('POST', `/staff/${s.ana}/login`, { email, password: 'ana-password' });
+    const login = await app.inject({ method: 'POST', url: '/login', payload: { email, password: 'ana-password' } });
+    const ana = caller(app, String(login.headers['set-cookie']).split(';')[0]);
+    expect((await ana('GET', `/barbers/statement?from=${s.today}&to=${s.today}`)).body.map((r: { name: string }) => r.name)).toEqual(['Ana']);
+    expect((await ana('POST', `/barbers/${s.ana}/pay`, { paid_from: 'cash' })).status).toBe(403);
+  });
+});
+
+describe('daily close', () => {
+  it('books the counted cash against what the drawer should hold, once a day', async () => {
+    const s = await setup();
+    await s.sell(s.cy, '8');
+    expect((await s.call('GET', '/close')).body).toMatchObject({ opening: '0.0000', cash_in: '48.0000', cash_out: '0.0000', expected: '48.0000', closed: false });
+    const close = await s.call('POST', '/close', { date: s.today, counted: '47' });
+    expect(close.body).toMatchObject({ difference: '-1.0000', closed: true });
+    expect(await s.tb()).toMatchObject({ '1010': '47.00', '6600': '1.00' });
+    expect((await s.call('POST', '/close', { date: s.today, counted: '47' })).status).toBe(409);
+    expect((await s.call('GET', '/close')).body).toMatchObject({ expected: '48.0000', closed: true }); // the day's own count isn't movement
+  });
+});
