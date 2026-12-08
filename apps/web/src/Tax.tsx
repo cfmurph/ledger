@@ -1,8 +1,8 @@
-import { useEffect, useState, type FormEvent } from "react";
-import { api, type Account, type Company } from "./api";
-import { fmtDate, period, today } from "./dates";
-import { fmt, timesRate, toUnits } from "./money";
-import { PageHeader, toast } from "./ui";
+import { useEffect, useState, type FormEvent } from 'react';
+import { api, type Account, type Company } from './api';
+import { fmtDate, period, today } from './dates';
+import { fmt, timesRate, toUnits } from './money';
+import { PageHeader, toast } from './ui';
 
 type GstReturn = {
   from: string;
@@ -15,34 +15,24 @@ type GstReturn = {
 };
 
 const lastPeriod = {
-  monthly: "last-month",
-  quarterly: "last-quarter",
-  annual: "last-year",
+  monthly: 'last-month',
+  quarterly: 'last-quarter',
+  annual: 'last-year',
 } as const;
 
 /** The GST34 return for a period: the numbers to type into CRA's GST/HST NETFILE, then record it as filed. */
 export function Gst({ company }: { company: Company }) {
-  const [{ from, to }, setRange] = useState(
-    period(lastPeriod[company.gst_period]),
-  );
+  const [{ from, to }, setRange] = useState(period(lastPeriod[company.gst_period]));
   const [r, setR] = useState<GstReturn>();
-  const [error, setError] = useState("");
-  const load = () =>
-    api<GstReturn>(`/reports/gst?from=${from}&to=${to}`).then(
-      setR,
-      (e: Error) => setError(e.message),
-    );
+  const [error, setError] = useState('');
+  const load = () => api<GstReturn>(`/reports/gst?from=${from}&to=${to}`).then(setR, (e: Error) => setError(e.message));
   useEffect(() => void (from && to && from <= to && load()), [from, to]);
 
   async function record() {
     try {
-      await api("/reports/gst/pay", { from, to });
-      toast(
-        toUnits(r!.line109)! < 0n
-          ? "GST refund recorded as received into checking."
-          : "GST return recorded as paid from checking.",
-      );
-      setError("");
+      await api('/reports/gst/pay', { from, to });
+      toast(toUnits(r!.line109)! < 0n ? 'GST refund recorded as received into checking.' : 'GST return recorded as paid from checking.');
+      setError('');
       load();
     } catch (err) {
       setError((err as Error).message);
@@ -55,35 +45,19 @@ export function Gst({ company }: { company: Company }) {
       <PageHeader title="GST return">
         <label className="field inline">
           From
-          <input
-            type="date"
-            value={from}
-            onChange={(e) => setRange({ from: e.target.value, to })}
-          />
+          <input type="date" value={from} onChange={(e) => setRange({ from: e.target.value, to })} />
         </label>
         <label className="field inline">
           To
-          <input
-            type="date"
-            value={to}
-            onChange={(e) => setRange({ from, to: e.target.value })}
-          />
+          <input type="date" value={to} onChange={(e) => setRange({ from, to: e.target.value })} />
         </label>
       </PageHeader>
       {error && <p role="alert">{error}</p>}
-      {!company.gst_number && (
-        <p className="muted">
-          Add your GST registration number in Settings to charge GST on booth
-          rent.
-        </p>
-      )}
+      {!company.gst_number && <p className="muted">Add your GST registration number in Settings to charge GST on booth rent.</p>}
       {r && (
         <section className="card report-sheet">
           <h2>
-            {fmtDate(r.from)} – {fmtDate(r.to)}{" "}
-            {company.gst_number && (
-              <span className="muted">· {company.gst_number}</span>
-            )}
+            {fmtDate(r.from)} – {fmtDate(r.to)} {company.gst_number && <span className="muted">· {company.gst_number}</span>}
           </h2>
           <table>
             <tbody>
@@ -104,28 +78,19 @@ export function Gst({ company }: { company: Company }) {
               </tr>
               <tr className="total">
                 <td>109</td>
-                <td>Net tax {refund ? "(refund due to you)" : "to pay"}</td>
+                <td>Net tax {refund ? '(refund due to you)' : 'to pay'}</td>
                 <td className="num">{fmt(r.line109)}</td>
               </tr>
             </tbody>
           </table>
           {r.paid ? (
-            <p className="muted">
-              Recorded as filed on {fmtDate(r.paid.date)}.
-            </p>
+            <p className="muted">Recorded as filed on {fmtDate(r.paid.date)}.</p>
           ) : (
             <p className="row">
-              <button
-                className="button primary"
-                onClick={record}
-                disabled={!toUnits(r.line105) && !toUnits(r.line108)}
-              >
-                Record as filed{" "}
-                {refund ? "(refund to checking)" : "(paid from checking)"}
+              <button className="button primary" onClick={record} disabled={!toUnits(r.line105) && !toUnits(r.line108)}>
+                Record as filed {refund ? '(refund to checking)' : '(paid from checking)'}
               </button>
-              <span className="muted">
-                File on CRA's GST/HST NETFILE or My Business Account first.
-              </span>
+              <span className="muted">File on CRA's GST/HST NETFILE or My Business Account first.</span>
             </p>
           )}
         </section>
@@ -137,40 +102,33 @@ export function Gst({ company }: { company: Company }) {
 /** A bill paid on the spot, with the GST on it claimed back. */
 export function Expense({ company }: { company: Company }) {
   const [accounts, setAccounts] = useState<Account[]>([]);
-  const [amount, setAmount] = useState("");
+  const [amount, setAmount] = useState('');
   const [gst, setGst] = useState<string>(); // undefined = work it out from the amount
-  const [error, setError] = useState("");
-  useEffect(
-    () =>
-      void api<Account[]>("/accounts").then((a) =>
-        setAccounts(a.filter((x) => x.type === "expense")),
-      ),
-    [],
-  );
-  const autoGst =
-    company.gst_number && toUnits(amount)
-      ? timesRate(amount, company.sales_tax_rate).replace(/(\.\d\d)00$/, "$1")
-      : "";
+  const [key] = useState(() => crypto.randomUUID()); // one expense, however many clicks
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => void api<Account[]>('/accounts').then((a) => setAccounts(a.filter((x) => x.type === 'expense'))), []);
+  const autoGst = company.gst_number && toUnits(amount) ? timesRate(amount, company.sales_tax_rate).replace(/(\.\d\d)00$/, '$1') : '';
 
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<
-      string,
-      string
-    >;
+    const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
+    setBusy(true);
     try {
-      await api("/expenses", {
+      await api('/expenses', {
         account_id: f.account,
         amount,
-        gst: (gst ?? autoGst) || "0",
+        gst: (gst ?? autoGst) || '0',
         paid_from: f.paid_from,
         memo: f.memo,
         date: f.date,
+        key,
       });
-      toast("Expense recorded.");
-      location.hash = "#/journal";
+      toast('Expense recorded.');
+      location.hash = '#/journal';
     } catch (err) {
       setError((err as Error).message);
+      setBusy(false);
     }
   }
 
@@ -181,7 +139,10 @@ export function Expense({ company }: { company: Company }) {
         <form className="settings-form" onSubmit={save}>
           <label className="field">
             Account
-            <select name="account" required>
+            <select name="account" required defaultValue="">
+              <option value="" disabled>
+                Choose an account
+              </option>
               {accounts.map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.code} {a.name}
@@ -191,23 +152,11 @@ export function Expense({ company }: { company: Company }) {
           </label>
           <label className="field">
             Amount before GST
-            <input
-              required
-              inputMode="decimal"
-              pattern="\d+(\.\d{1,2})?"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-            />
+            <input required inputMode="decimal" pattern="\d+(\.\d{1,2})?" value={amount} onChange={(e) => setAmount(e.target.value)} />
           </label>
           <label className="field">
             GST paid
-            <input
-              inputMode="decimal"
-              pattern="\d+(\.\d{1,2})?"
-              value={gst ?? autoGst}
-              onChange={(e) => setGst(e.target.value)}
-              placeholder="0.00"
-            />
+            <input inputMode="decimal" pattern="\d+(\.\d{1,2})?" value={gst ?? autoGst} onChange={(e) => setGst(e.target.value)} placeholder="0.00" />
           </label>
           <label className="field">
             Paid from
@@ -226,7 +175,9 @@ export function Expense({ company }: { company: Company }) {
           </label>
           {error && <p role="alert">{error}</p>}
           <div>
-            <button className="button primary">Save</button>
+            <button className="button primary" disabled={busy}>
+              Save
+            </button>
           </div>
         </form>
       </section>
@@ -255,32 +206,30 @@ type Pack = {
 type Partner = { effective_from: string; name: string; share: string };
 
 const totals: Record<string, string> = {
-  "8299": "Gross business income",
-  "8300": "Opening inventory",
-  "8320": "Purchases during the year",
-  "8500": "Closing inventory",
-  "8519": "Gross profit",
-  "9368": "Total business expenses",
+  '8299': 'Gross business income',
+  '8300': 'Opening inventory',
+  '8320': 'Purchases during the year',
+  '8500': 'Closing inventory',
+  '8519': 'Gross profit',
+  '9368': 'Total business expenses',
 };
 const t4Boxes = [
-  ["box14", "14 Employment income"],
-  ["box16", "16 CPP"],
-  ["box16a", "16A CPP2"],
-  ["box18", "18 EI premiums"],
-  ["box22", "22 Income tax"],
-  ["box24", "24 EI insurable earnings"],
-  ["box26", "26 CPP pensionable earnings"],
-  ["employer_cpp", "Employer CPP"],
-  ["employer_ei", "Employer EI"],
+  ['box14', '14 Employment income'],
+  ['box16', '16 CPP'],
+  ['box16a', '16A CPP2'],
+  ['box18', '18 EI premiums'],
+  ['box22', '22 Income tax'],
+  ['box24', '24 EI insurable earnings'],
+  ['box26', '26 CPP pensionable earnings'],
+  ['employer_cpp', 'Employer CPP'],
+  ['employer_ei', 'Employer EI'],
 ] as const;
 
 /** Saves rows as a CSV file the accountant or tax software can open. */
 function downloadCsv(name: string, rows: (string | number)[][]) {
-  const text = rows
-    .map((r) => r.map((c) => `"${String(c).replaceAll('"', '""')}"`).join(","))
-    .join("\r\n");
-  const a = Object.assign(document.createElement("a"), {
-    href: URL.createObjectURL(new Blob([text], { type: "text/csv" })),
+  const text = rows.map((r) => r.map((c) => `"${String(c).replaceAll('"', '""')}"`).join(',')).join('\r\n');
+  const a = Object.assign(document.createElement('a'), {
+    href: URL.createObjectURL(new Blob([text], { type: 'text/csv' })),
     download: name,
   });
   a.click();
@@ -290,23 +239,19 @@ function downloadCsv(name: string, rows: (string | number)[][]) {
 /** Year-end numbers for the accountant: T2125, partner shares, T4s, GST, booth renters, and what to fix first. */
 export function TaxPack() {
   const thisYear = Number(today().slice(0, 4));
-  const [year, setYear] = useState(
-    thisYear - (Number(today().slice(5, 7)) < 4 ? 1 : 0),
-  ); // early in the year, last year's pack is the one due
+  const [year, setYear] = useState(thisYear - (Number(today().slice(5, 7)) < 4 ? 1 : 0)); // early in the year, last year's pack is the one due
   const [pack, setPack] = useState<Pack>();
   const [partners, setPartners] = useState<Partner[]>([]);
-  const [error, setError] = useState("");
+  const [error, setError] = useState('');
   const load = () => {
-    api<Pack>(`/reports/tax-pack?year=${year}`).then(setPack, (e: Error) =>
-      setError(e.message),
-    );
-    api<Partner[]>("/partners").then(setPartners);
+    api<Pack>(`/reports/tax-pack?year=${year}`).then(setPack, (e: Error) => setError(e.message));
+    api<Partner[]>('/partners').then(setPartners);
   };
   useEffect(load, [year]);
-  const label = (line: string) => totals[line] ?? pack?.lines[line] ?? "";
+  const label = (line: string) => totals[line] ?? pack?.lines[line] ?? '';
   const rows = (xs: Amount[]) =>
     xs.map((x) => (
-      <tr key={x.line} className={totals[x.line] ? "total" : undefined}>
+      <tr key={x.line} className={totals[x.line] ? 'total' : undefined}>
         <td>{x.line}</td>
         <td>{label(x.line)}</td>
         <td className="num">{fmt(x.amount)}</td>
@@ -315,11 +260,7 @@ export function TaxPack() {
 
   async function mapLine(accountId: string, tax_line: string) {
     try {
-      await api(
-        `/accounts/${accountId}/tax-line`,
-        { tax_line: tax_line || null },
-        "PUT",
-      );
+      await api(`/accounts/${accountId}/tax-line`, { tax_line: tax_line || null }, 'PUT');
       load();
     } catch (err) {
       setError((err as Error).message);
@@ -329,19 +270,13 @@ export function TaxPack() {
   async function saveShares(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
-    const names = f.getAll("name").map(String);
-    const shares = f.getAll("share").map(String);
-    const list = names
-      .map((name, i) => ({ name: name.trim(), share: shares[i] }))
-      .filter((p) => p.name);
+    const names = f.getAll('name').map(String);
+    const shares = f.getAll('share').map(String);
+    const list = names.map((name, i) => ({ name: name.trim(), share: shares[i] })).filter((p) => p.name);
     try {
-      await api(
-        "/partners",
-        { effective_from: f.get("effective_from"), partners: list },
-        "PUT",
-      );
-      toast("Ownership saved.");
-      setError("");
+      await api('/partners', { effective_from: f.get('effective_from'), partners: list }, 'PUT');
+      toast('Ownership saved.');
+      setError('');
       load();
     } catch (err) {
       setError((err as Error).message);
@@ -349,22 +284,12 @@ export function TaxPack() {
   }
 
   if (!pack) return error ? <p role="alert">{error}</p> : null;
-  const t2125 = [
-    ...pack.t2125.income,
-    ...pack.t2125.cogs,
-    ...pack.t2125.expenses,
-  ];
-  const latest = partners.filter(
-    (p) => p.effective_from === partners.at(-1)?.effective_from,
-  );
+  const t2125 = [...pack.t2125.income, ...pack.t2125.cogs, ...pack.t2125.expenses];
+  const latest = partners.filter((p) => p.effective_from === partners.at(-1)?.effective_from);
   return (
     <>
       <PageHeader title={`Tax pack ${pack.year}`}>
-        <select
-          aria-label="Year"
-          value={year}
-          onChange={(e) => setYear(Number(e.target.value))}
-        >
+        <select aria-label="Year" value={year} onChange={(e) => setYear(Number(e.target.value))}>
           {[thisYear, thisYear - 1, thisYear - 2].map((y) => (
             <option key={y}>{y}</option>
           ))}
@@ -393,9 +318,9 @@ export function TaxPack() {
             className="link"
             onClick={() =>
               downloadCsv(`t2125-${pack.year}.csv`, [
-                ["Line", "Description", "Amount"],
+                ['Line', 'Description', 'Amount'],
                 ...t2125.map((x) => [x.line, label(x.line), x.amount]),
-                ["9369", "Net income", pack.t2125.net],
+                ['9369', 'Net income', pack.t2125.net],
               ])
             }
           >
@@ -414,10 +339,7 @@ export function TaxPack() {
             </tr>
           </tbody>
         </table>
-        <p className="muted">
-          Capital cost allowance (CCA) on equipment and the business-use-of-home
-          are left to your accountant.
-        </p>
+        <p className="muted">Capital cost allowance (CCA) on equipment and the business-use-of-home are left to your accountant.</p>
       </section>
 
       <section className="card">
@@ -432,44 +354,16 @@ export function TaxPack() {
             ))}
           </tbody>
         </table>
-        <form
-          className="partners-form"
-          onSubmit={saveShares}
-          key={partners.length}
-        >
-          <p className="muted">
-            Taking on a partner? Set everyone's share from the day it starts.
-            Each owner reports their share on their own T2125.
-          </p>
+        <form className="partners-form" onSubmit={saveShares} key={partners.length}>
+          <p className="muted">Taking on a partner? Set everyone's share from the day it starts. Each owner reports their share on their own T2125.</p>
           <label className="field inline">
             From
-            <input
-              type="date"
-              name="effective_from"
-              required
-              defaultValue={latest[0]?.effective_from ?? `${pack.year}-01-01`}
-            />
+            <input type="date" name="effective_from" required defaultValue={latest[0]?.effective_from ?? `${pack.year}-01-01`} />
           </label>
-          {[
-            ...(latest.length ? latest : [{ name: "Owner", share: "100" }]),
-            { name: "", share: "" },
-            { name: "", share: "" },
-          ].map((p, i) => (
+          {[...(latest.length ? latest : [{ name: 'Owner', share: '100' }]), { name: '', share: '' }, { name: '', share: '' }].map((p, i) => (
             <div className="row" key={i}>
-              <input
-                name="name"
-                aria-label="Owner name"
-                placeholder="Name"
-                defaultValue={p.name}
-              />
-              <input
-                name="share"
-                aria-label="Share (%)"
-                placeholder="%"
-                inputMode="decimal"
-                size={6}
-                defaultValue={p.share ? Number(p.share) : ""}
-              />
+              <input name="name" aria-label="Owner name" placeholder="Name" defaultValue={p.name} />
+              <input name="share" aria-label="Share (%)" placeholder="%" inputMode="decimal" size={6} defaultValue={p.share ? Number(p.share) : ''} />
             </div>
           ))}
           <button className="button">Save shares</button>
@@ -483,14 +377,7 @@ export function TaxPack() {
             <button
               className="link"
               onClick={() =>
-                downloadCsv(`t4-${pack.year}.csv`, [
-                  ["Employee", "SIN", ...t4Boxes.map(([, l]) => l)],
-                  ...pack.t4.map((r) => [
-                    r.name,
-                    "",
-                    ...t4Boxes.map(([k]) => r[k]),
-                  ]),
-                ])
+                downloadCsv(`t4-${pack.year}.csv`, [['Employee', 'SIN', ...t4Boxes.map(([, l]) => l)], ...pack.t4.map((r) => [r.name, '', ...t4Boxes.map(([k]) => r[k])])])
               }
             >
               Download CSV
@@ -527,11 +414,7 @@ export function TaxPack() {
         ) : (
           <p className="muted">No payroll this year.</p>
         )}
-        <p className="muted">
-          SINs and addresses aren't stored here; your accountant or payroll
-          software adds them. Check boxes 24 and 26 against CRA's yearly
-          maximums.
-        </p>
+        <p className="muted">SINs and addresses aren't stored here; your accountant or payroll software adds them. Check boxes 24 and 26 against CRA's yearly maximums.</p>
       </section>
 
       <section className="card">
@@ -570,10 +453,7 @@ export function TaxPack() {
               ))}
             </tbody>
           </table>
-          <p className="muted">
-            Ask your accountant whether these need T4A slips or EI under the
-            barber rules.
-          </p>
+          <p className="muted">Ask your accountant whether these need T4A slips or EI under the barber rules.</p>
         </section>
       )}
 
@@ -587,20 +467,15 @@ export function TaxPack() {
                   {a.code} {a.name}
                 </td>
                 <td>
-                  <select
-                    aria-label={`T2125 line for ${a.name}`}
-                    value={a.tax_line ?? ""}
-                    onChange={(e) => mapLine(a.id, e.target.value)}
-                  >
-                    <option value="">
-                      Not set (
-                      {a.type === "income" ? "other income" : "other expenses"})
-                    </option>
-                    {Object.entries(pack.lines).map(([line, l]) => (
-                      <option key={line} value={line}>
-                        {line} {l}
-                      </option>
-                    ))}
+                  <select aria-label={`T2125 line for ${a.name}`} value={a.tax_line ?? ''} onChange={(e) => mapLine(a.id, e.target.value)}>
+                    <option value="">Not set ({a.type === 'income' ? 'other income' : 'other expenses'})</option>
+                    {Object.entries(pack.lines)
+                      .filter(([line]) => line < '8300' === (a.type === 'income'))
+                      .map(([line, l]) => (
+                        <option key={line} value={line}>
+                          {line} {l}
+                        </option>
+                      ))}
                   </select>
                 </td>
               </tr>

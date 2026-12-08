@@ -1,12 +1,13 @@
+import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { sql, type Transaction } from 'kysely';
 import { z } from 'zod';
 import { httpError, run } from './auth.js';
 import type { DB } from './db-types.js';
 import { createEntry, date, id } from './entries.js';
-import { shopAccounts, shopToday } from './sales.js';
+import { balances, shopAccounts, shopToday } from './sales.js';
 import { SHOP_ACCOUNTS, T2125_LINES } from './shop/accounts.js';
-import { fromUnits, mulToCents, toUnits } from './shop/post.js';
+import { fromUnits, mulToCents, nonZero, toUnits } from './shop/post.js';
 
 type Trx = Transaction<DB>;
 const price = z.string().regex(/^\d{1,15}(\.\d{1,4})?$/);
@@ -31,6 +32,9 @@ export async function gstReturn(trx: Trx, from: string, to: string) {
 }
 
 type Share = { name: string; share: string };
+
+/** Income lines (8000, 8230) take income accounts; every other line takes expense accounts. */
+export const lineType = (line: string) => (line < '8300' ? 'income' : 'expense');
 
 /** Splits an amount by percent shares, rounded half-up to the cent; the last partner takes the rounding left over. */
 export function splitByShares(amount: bigint, shares: Share[]) {
@@ -86,8 +90,10 @@ export async function taxPack(trx: Trx, year: number) {
     select e.date::text as date, -sum(l.amount) as net
     from journal_lines l join journal_entries e on e.id = l.entry_id and e.status = 'posted' join accounts a on a.id = l.account_id
     where a.type in ('income', 'expense') and e.date between ${from} and ${to} group by e.date`.execute(trx);
+  let unassigned = false; // profit on days before any shares were set
   const sharesOn = (day: string) => {
     const d = sets.filter((x) => String(x.effective_from) <= day).at(-1)?.effective_from;
+    if (d === undefined) unassigned = true;
     return d === undefined ? [{ name: 'Owner', share: '100' }] : sets.filter((x) => x.effective_from === d);
   };
   const byPartner = new Map<string, bigint>();
@@ -101,18 +107,14 @@ export async function taxPack(trx: Trx, year: number) {
   const { rows: t4 } = await sql<Record<string, string>>`
     select s.name, sum(p.gross) as box14, sum(p.cpp) as box16, sum(p.cpp2) as box16a, sum(p.ei) as box18, sum(p.tax) as box22,
            sum(p.gross) as box24, sum(p.gross) as box26, sum(p.employer_cpp) as employer_cpp, sum(p.employer_ei) as employer_ei
-    from pay_runs p join staff s on s.id = p.staff_id where p.date between ${from} and ${to} group by s.name order by s.name`.execute(trx);
+    from pay_runs p join staff s on s.id = p.staff_id where p.date between ${from} and ${to} group by s.id, s.name order by s.name`.execute(trx);
 
   // GST returns recorded for periods in the year, and GST still on the books at year end.
   const gst = (await trx.selectFrom('journal_entries').select(['external_id', 'date']).where('external_id', 'like', `gst:${year}-%`).orderBy('external_id').execute()).map((e) => {
     const [, pFrom, pTo] = e.external_id!.split(':');
     return { from: pFrom, to: pTo, filed: e.date };
   });
-  const { rows: bal } = await sql<{ code: string; balance: string }>`
-    select a.code, coalesce(sum(l.amount), 0) as balance
-    from journal_lines l join journal_entries e on e.id = l.entry_id and e.status = 'posted' join accounts a on a.id = l.account_id
-    where e.date <= ${to} and a.code in (${sql.join(['2100', '1410', '2410', '2420', '2430'])}) group by a.code`.execute(trx);
-  const balance = (code: string) => n(bal.find((b) => b.code === code)?.balance);
+  const balance = await balances(trx, ['2100', '1410', '2410', '2420', '2430'], { asOf: to });
   const gstUnfiled = -balance('2100') - balance('1410');
 
   // Booth renters: rent charged (with GST) and what the shop paid out to them from their sales and tips.
@@ -124,7 +126,7 @@ export async function taxPack(trx: Trx, year: number) {
     left join journal_lines l on l.staff_id = s.id
     left join journal_entries e on e.id = l.entry_id and e.status = 'posted' and e.date between ${from} and ${to}
     left join accounts a on a.id = l.account_id and e.id is not null
-    where s.pay_type = 'booth_rent' group by s.name order by s.name`.execute(trx);
+    where s.pay_type = 'booth_rent' group by s.id, s.name order by s.name`.execute(trx);
 
   const cents = (u: bigint) => fromUnits(u).replace(/(\.\d\d)00$/, '$1');
   const checks: string[] = [];
@@ -135,6 +137,7 @@ export async function taxPack(trx: Trx, year: number) {
   for (const a of unmapped) checks.push(`${a.code} ${a.name} has no T2125 line, so it's counted as other ${a.type === 'income' ? 'income' : 'expenses'}.`);
   const counted = await trx.selectFrom('stock_moves').select('id').where('kind', '=', 'count').where('date', '>=', `${year}-12-01`).where('date', '<=', to).executeTakeFirst();
   if (closing && !counted) checks.push('No stock count in December: count stock so closing inventory is right.');
+  if (unassigned && sets.length) checks.push(`Profit before ${sets[0].effective_from} went to "Owner" because no shares were set before then; set shares from ${from}.`);
   if (byPartner.size > 1) checks.push('This is a partnership: each partner reports their share on their own T2125. A T5013 return is needed only above CRA\'s size thresholds.');
 
   return {
@@ -160,9 +163,10 @@ export function taxRoutes(app: FastifyInstance) {
     const { id: accountId } = z.object({ id }).parse(req.params);
     const { tax_line } = z.object({ tax_line: z.string().refine((l) => l in T2125_LINES, 'not a T2125 line').nullable() }).parse(req.body);
     return run(req, async (trx) => {
-      const row = await trx.updateTable('accounts').set({ tax_line }).where('id', '=', accountId).where('type', 'in', ['income', 'expense']).returningAll().executeTakeFirst();
-      if (!row) throw httpError(404, 'no income or expense account with that id');
-      return row;
+      const a = await trx.selectFrom('accounts').select('type').where('id', '=', accountId).where('type', 'in', ['income', 'expense']).executeTakeFirst();
+      if (!a) throw httpError(404, 'no income or expense account with that id');
+      if (tax_line && a.type !== lineType(tax_line)) throw httpError(400, `an ${a.type} account can't go on an ${lineType(tax_line)} line`);
+      return trx.updateTable('accounts').set({ tax_line }).where('id', '=', accountId).returningAll().executeTakeFirstOrThrow();
     });
   });
 
@@ -191,15 +195,17 @@ export function taxRoutes(app: FastifyInstance) {
     const p = Period.parse(req.body);
     const entry = await run(req, async (trx) => {
       const r = await gstReturn(trx, p.from, p.to);
-      if (r.paid) throw httpError(409, `the GST return for ${p.from} to ${p.to} is already recorded`);
+      const filed = await trx.selectFrom('journal_entries').select('external_id').where('external_id', 'like', 'gst:%').execute();
+      const clash = filed.map((e) => e.external_id!.split(':')).find(([, f, t]) => f <= p.to && t >= p.from);
+      if (clash) throw httpError(409, `this overlaps the GST return already recorded for ${clash[1]} to ${clash[2]}`);
       if (toUnits(r.line105) === 0n && toUnits(r.line108) === 0n) throw httpError(400, 'no GST in this period');
       const acct = await shopAccounts(trx);
-      const lines = [
+      const lines = nonZero([
         { accountId: acct.salesTax, amount: r.line105, description: 'GST collected (line 105)' },
         { accountId: acct.itc, amount: fromUnits(-toUnits(r.line108)), description: 'Input tax credits (line 108)' },
         // shortcut: a refund lands in checking the day it's recorded, not when CRA pays; use a CRA receivable if the gap matters.
         { accountId: acct.checking, amount: fromUnits(-toUnits(r.line109)), description: 'Net tax (line 109)' },
-      ].filter((l) => toUnits(l.amount) !== 0n);
+      ]);
       return createEntry(trx, { date: await shopToday(trx), memo: `GST return ${p.from} to ${p.to}`, externalId: `gst:${p.from}:${p.to}`, source: 'shop', lines }, true);
     });
     return reply.code(201).send(entry);
@@ -208,20 +214,22 @@ export function taxRoutes(app: FastifyInstance) {
   // A bill paid on the spot (rent, supplies…), with the GST on it claimed back as an input tax credit.
   app.post('/expenses', async (req, reply) => {
     const b = z
-      .object({ account_id: id, amount: price, gst: price.default('0'), paid_from: z.enum(['cash', 'checking']), memo: z.string().trim().max(200).optional(), date: date.optional() })
+      .object({ account_id: id, amount: price, gst: price.default('0'), paid_from: z.enum(['cash', 'checking']), memo: z.string().trim().max(200).optional(), date: date.optional(), key: z.uuid().default(() => randomUUID()) })
       .parse(req.body);
+    const externalId = `expense:${b.key}`; // one key per form, so a double click records it once
     if (toUnits(b.amount) <= 0n) throw httpError(400, 'enter an amount');
     const entry = await run(req, async (trx) => {
       const account = await trx.selectFrom('accounts').select(['id', 'name', 'type']).where('id', '=', b.account_id).executeTakeFirst();
       if (account?.type !== 'expense') throw httpError(400, 'choose an expense account');
+      if (await trx.selectFrom('journal_entries').select('id').where('external_id', '=', externalId).executeTakeFirst()) throw httpError(409, 'this expense is already recorded');
       const acct = await shopAccounts(trx);
       const total = toUnits(b.amount) + toUnits(b.gst);
-      const lines = [
+      const lines = nonZero([
         { accountId: account.id, amount: b.amount },
         { accountId: acct.itc, amount: b.gst, description: 'GST paid' },
         { accountId: acct[b.paid_from], amount: fromUnits(-total) },
-      ].filter((l) => toUnits(l.amount) !== 0n);
-      return createEntry(trx, { date: b.date ?? (await shopToday(trx)), memo: b.memo || account.name, source: 'shop', lines }, true);
+      ]);
+      return createEntry(trx, { date: b.date ?? (await shopToday(trx)), memo: b.memo || account.name, externalId, source: 'shop', lines }, true);
     });
     return reply.code(201).send(entry);
   });

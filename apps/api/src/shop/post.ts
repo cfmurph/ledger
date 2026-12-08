@@ -9,6 +9,9 @@ export function toUnits(s: string): bigint {
   const u = BigInt(m[2]) * SCALE + BigInt((m[3] ?? '').padEnd(4, '0'));
   return m[1] ? -u : u;
 }
+/** Drops ledger lines with a zero amount (an entry line must move money). */
+export const nonZero = <T extends { amount: string }>(lines: T[]) => lines.filter((l) => toUnits(l.amount) !== 0n);
+
 export function fromUnits(u: bigint): string {
   const abs = u < 0n ? -u : u;
   return `${u < 0n ? '-' : ''}${abs / SCALE}.${(abs % SCALE).toString().padStart(4, '0')}`;

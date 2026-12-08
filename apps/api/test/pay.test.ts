@@ -57,7 +57,9 @@ describe('barber pay', () => {
 
     const ana = (await s.call('POST', `/barbers/${s.ana}/payroll`, { paid_from: 'cash', cpp: '1', ei: '0.5', tax: '2' })).body;
     expect(ana).toMatchObject({ earnings: '28.0000', wages: '0.0000', gross: '28.0000', net: '24.5000', employer_cpp: '1.0000', employer_ei: '0.7000' });
-    const dan1 = (await s.call('POST', `/barbers/${dan}/payroll`, { paid_from: 'cash', hours: '7.5', cpp: '7.5', ei: '2.4', tax: '10' })).body;
+    const pay = { paid_from: 'cash', hours: '7.5', cpp: '7.5', ei: '2.4', tax: '10', key: crypto.randomUUID() };
+    const dan1 = (await s.call('POST', `/barbers/${dan}/payroll`, pay)).body;
+    expect((await s.call('POST', `/barbers/${dan}/payroll`, pay)).body.error).toBe('Dan was already paid'); // double click: hours aren't paid twice
     expect(dan1).toMatchObject({ wages: '150.0000', gross: '150.0000', net: '130.1000', employer_ei: '3.3600' });
 
     expect((await s.call('GET', '/payroll/remittance')).body).toEqual({ cpp: '17.0000', ei: '6.9600', tax: '12.0000', total: '35.9600' });

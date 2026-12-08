@@ -27,7 +27,9 @@ describe('GST', () => {
     const today = (await call('GET', '/close')).body.date as string;
     await call('POST', `/barbers/${bo}/rent/charge`, { month: today.slice(0, 7) }); // GST 40.00
     const supplies = (await call('GET', '/accounts')).body.find((a: { code: string }) => a.code === '6700').id;
-    expect((await call('POST', '/expenses', { account_id: supplies, amount: '100', gst: '5', paid_from: 'checking' })).status).toBe(201);
+    const key = crypto.randomUUID();
+    expect((await call('POST', '/expenses', { account_id: supplies, amount: '100', gst: '5', paid_from: 'checking', key })).status).toBe(201);
+    expect((await call('POST', '/expenses', { account_id: supplies, amount: '100', gst: '5', paid_from: 'checking', key })).status).toBe(409); // double click
     const income = (await call('GET', '/accounts')).body.find((a: { code: string }) => a.code === '4000').id;
     expect((await call('POST', '/expenses', { account_id: income, amount: '1', paid_from: 'cash' })).status).toBe(400);
 
@@ -37,6 +39,8 @@ describe('GST', () => {
 
     expect((await call('POST', '/reports/gst/pay', { from, to: today })).status).toBe(201);
     expect((await call('POST', '/reports/gst/pay', { from, to: today })).status).toBe(409);
+    const overlap = await call('POST', '/reports/gst/pay', { from: today, to: `${today.slice(0, 7)}-28` }); // would count the same sales again
+    expect(overlap.body.error).toBe(`this overlaps the GST return already recorded for ${from} to ${today}`);
     expect((await call('GET', `/reports/gst?from=${from}&to=${today}`)).body).toMatchObject({ line105: '43.0000', line109: '34.0000' }); // the payment isn't counted
     const tb = (await call('GET', '/reports/trial-balance')).body as { code: string; debit: string; credit: string }[];
     expect(tb.filter((t) => ['2100', '1410'].includes(t.code) && t.debit !== t.credit)).toEqual([]); // both cleared
@@ -77,6 +81,8 @@ describe('year-end tax pack', () => {
     expect(pack.checks).toContain("6900 Flyers has no T2125 line, so it's counted as other expenses.");
     expect((await call('PUT', `/accounts/${flyers}/tax-line`, { tax_line: '8521' })).status).toBe(200);
     expect((await call('PUT', `/accounts/${acct('1000')}/tax-line`, { tax_line: '8521' })).status).toBe(404); // not income/expense
+    expect((await call('PUT', `/accounts/${acct('4200')}/tax-line`, { tax_line: '9270' })).status).toBe(400); // income on an expense line
+    expect((await call('PUT', `/accounts/${flyers}/tax-line`, { tax_line: '8230' })).status).toBe(400); // expense on an income line
     pack = (await call('GET', `/reports/tax-pack?year=${year}`)).body;
 
     const lines = (xs: { line: string; amount: string }[]) => Object.fromEntries(xs.map((x) => [x.line, x.amount]));
@@ -92,7 +98,20 @@ describe('year-end tax pack', () => {
     expect(pack.checks).toEqual([
       '3.20 of payroll deductions was still owing to CRA at year end.',
       'No stock count in December: count stock so closing inventory is right.',
+      `Profit before ${year}-07-01 went to "Owner" because no shares were set before then; set shares from ${year}-01-01.`,
       "This is a partnership: each partner reports their share on their own T2125. A T5013 return is needed only above CRA's size thresholds.",
     ]);
+  });
+
+  it('gives two employees with the same name their own T4', async () => {
+    const s = await signup(app);
+    const call = caller(app, s.cookie);
+    for (const rate of ['20', '25']) {
+      const sam = (await call('POST', '/staff', { name: 'Sam', pay_type: 'hourly', hourly_rate: rate })).body.id;
+      await call('POST', `/barbers/${sam}/payroll`, { paid_from: 'cash', hours: '1' });
+    }
+    const year = (await call('GET', '/close')).body.date.slice(0, 4);
+    const t4 = (await call('GET', `/reports/tax-pack?year=${year}`)).body.t4 as { name: string; box14: string }[];
+    expect(t4.map((r) => r.box14).sort()).toEqual(['20.0000', '25.0000']);
   });
 });

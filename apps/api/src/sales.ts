@@ -5,7 +5,7 @@ import { httpError, run, type Session } from './auth.js';
 import type { DB } from './db-types.js';
 import { createEntry, date, id } from './entries.js';
 import { SHOP_ACCOUNTS, type ShopAccount } from './shop/accounts.js';
-import { fromUnits, priceSale, saleEntry, toUnits, type Pay } from './shop/post.js';
+import { fromUnits, nonZero, priceSale, saleEntry, toUnits, type Pay } from './shop/post.js';
 import { stripe } from './stripe-client.js';
 
 type Trx = Transaction<DB>;
@@ -28,11 +28,28 @@ const SaleBody = z.object({
 /** The shop's account ids by role; adds any standard account the shop doesn't have yet (shops made before it existed). */
 export async function shopAccounts(trx: Trx) {
   const all = Object.values(SHOP_ACCOUNTS);
-  const rows = await trx.selectFrom('accounts').select(['id', 'code']).where('code', 'in', all.map((a) => a.code)).execute();
+  const find = () => trx.selectFrom('accounts').select(['id', 'code']).where('code', 'in', all.map((a) => a.code)).execute();
+  let rows = await find();
   const missing = all.filter((a) => !rows.some((r) => r.code === a.code));
-  if (missing.length) rows.push(...(await trx.insertInto('accounts').values(missing).returning(['id', 'code']).execute()));
+  if (missing.length) {
+    // Two first requests at once: the second one's insert skips what the first just added.
+    await trx.insertInto('accounts').values(missing).onConflict((oc) => oc.doNothing()).execute();
+    rows = await find();
+  }
   const byCode = new Map(rows.map((r) => [r.code, r.id]));
   return Object.fromEntries(Object.entries(SHOP_ACCOUNTS).map(([role, a]) => [role, byCode.get(a.code)!])) as Record<ShopAccount, string>;
+}
+
+/** Posted balance (debit +, credit −) of each account code, optionally for one barber and up to a date. */
+export async function balances(trx: Trx, codes: string[], opts: { staffId?: string; asOf?: string } = {}) {
+  const { rows } = await sql<{ code: string; balance: string }>`
+    select a.code, sum(l.amount) as balance from journal_lines l
+    join journal_entries e on e.id = l.entry_id and e.status = 'posted' join accounts a on a.id = l.account_id
+    where a.code in (${sql.join(codes)})
+      and (${opts.staffId ?? null}::bigint is null or l.staff_id = ${opts.staffId ?? null}::bigint)
+      and (${opts.asOf ?? null}::date is null or e.date <= ${opts.asOf ?? null}::date)
+    group by a.code`.execute(trx);
+  return (code: string) => toUnits(String(rows.find((r) => r.code === code)?.balance ?? '0'));
 }
 
 /** Today in the shop's time zone (the server runs in UTC). */
@@ -221,11 +238,11 @@ export function salesRoutes(app: FastifyInstance) {
             memo: `Stock received: ${b.qty} × ${(await trx.selectFrom('products').select('name').where('id', '=', productId).executeTakeFirstOrThrow()).name}`,
             externalId: `stock:${move.id}`,
             source: 'shop',
-            lines: [
+            lines: nonZero([
               { accountId: acct.inventory, amount },
               { accountId: acct.itc, amount: b.gst },
               { accountId: acct[b.paid_from], amount: `-${paid}` },
-            ].filter((l) => toUnits(l.amount) !== 0n),
+            ]),
           },
           true,
         );

@@ -5,9 +5,9 @@ import { z } from 'zod';
 import { httpError, run } from './auth.js';
 import type { DB } from './db-types.js';
 import { createEntry, date, id } from './entries.js';
-import { shopAccounts, shopToday } from './sales.js';
+import { balances, shopAccounts, shopToday } from './sales.js';
 import { SHOP_ACCOUNTS } from './shop/accounts.js';
-import { fromUnits, mulToCents, toUnits } from './shop/post.js';
+import { fromUnits, mulToCents, nonZero, toUnits } from './shop/post.js';
 
 type Trx = Transaction<DB>;
 const IdParams = z.object({ id });
@@ -17,14 +17,6 @@ const { tips, dueToBarbers, rentReceivable, cash } = SHOP_ACCOUNTS;
 // Entries that settle what a barber is owed: payouts, and rent kept back from their earnings.
 const settled = sql`coalesce(e.external_id, '') similar to '(barberpay|rentpaid|payroll):%'`;
 
-/** A barber's ledger balance (debit +, credit −) in each of the given accounts, as of now. */
-async function balances(trx: Trx, staffId: string, codes: string[]) {
-  const { rows } = await sql<{ code: string; balance: string }>`
-    select a.code, sum(l.amount) as balance from journal_lines l
-    join journal_entries e on e.id = l.entry_id and e.status = 'posted' join accounts a on a.id = l.account_id
-    where l.staff_id = ${staffId} and a.code in (${sql.join(codes)}) group by a.code`.execute(trx);
-  return (code: string) => toUnits(String(rows.find((r) => r.code === code)?.balance ?? '0'));
-}
 
 /** Per barber, from ledger lines tagged with them: what they earned and were paid in the period, and what's owed as of `to`. */
 async function statement(trx: Trx, from: string, to: string, staffId?: string) {
@@ -76,14 +68,12 @@ type Acct = Awaited<ReturnType<typeof shopAccounts>>;
 
 /** Lines that clear everything the shop owes a barber (tips and commission or booth-renter sales). */
 async function clearOwed(trx: Trx, staffId: string, name: string, acct: Acct): Promise<Line[]> {
-  const balance = await balances(trx, staffId, [tips.code, dueToBarbers.code]);
-  return [
+  const balance = await balances(trx, [tips.code, dueToBarbers.code], { staffId });
+  return nonZero([
     { accountId: acct.tips, amount: fromUnits(-balance(tips.code)), description: `${name}: tips`, staffId },
     { accountId: acct.dueToBarbers, amount: fromUnits(-balance(dueToBarbers.code)), description: `${name}: earnings`, staffId },
-  ].filter((l) => toUnits(l.amount) !== 0n);
+  ]);
 }
-
-const nonZero = (lines: Line[]) => lines.filter((l) => toUnits(l.amount) !== 0n);
 const { cppPayable, eiPayable, taxWithheld } = SHOP_ACCOUNTS;
 
 export function payRoutes(app: FastifyInstance) {
@@ -150,14 +140,14 @@ export function payRoutes(app: FastifyInstance) {
       let debits: { accountId: string; amount: string; description?: string; staffId?: string }[] = [{ accountId: acct[b.from === 'earnings' ? 'cash' : b.from], amount: b.amount }];
       if (b.from === 'earnings') {
         // Kept back from what the shop owes them: from their sales/commission first, then their tips.
-        const balance = await balances(trx, staffId, [tips.code, dueToBarbers.code]);
+        const balance = await balances(trx, [tips.code, dueToBarbers.code], { staffId });
         const owed = (code: string) => (balance(code) < 0n ? -balance(code) : 0n);
         if (amount > owed(dueToBarbers.code) + owed(tips.code)) throw httpError(400, `${staff.name} isn't owed that much`);
         const fromDue = amount < owed(dueToBarbers.code) ? amount : owed(dueToBarbers.code);
-        debits = [
+        debits = nonZero([
           { accountId: acct.dueToBarbers, amount: fromUnits(fromDue), description: 'Rent kept from earnings', staffId },
           { accountId: acct.tips, amount: fromUnits(amount - fromDue), description: 'Rent kept from tips', staffId },
-        ].filter((d) => d.amount !== '0.0000');
+        ]);
       }
       return post(trx, `Booth rent received: ${staff.name}`, `rentpaid:${staffId}:${randomUUID()}`, await shopToday(trx), [
         ...debits,
@@ -172,11 +162,13 @@ export function payRoutes(app: FastifyInstance) {
   app.post('/barbers/:id/payroll', async (req, reply) => {
     const { id: staffId } = IdParams.parse(req.params);
     const b = z
-      .object({ paid_from: z.enum(['cash', 'checking']), hours: z.string().regex(/^\d{1,4}(\.\d{1,2})?$/).default('0'), cpp: price.default('0'), cpp2: price.default('0'), ei: price.default('0'), tax: price.default('0') })
+      .object({ paid_from: z.enum(['cash', 'checking']), hours: z.string().regex(/^\d{1,4}(\.\d{1,2})?$/).default('0'), cpp: price.default('0'), cpp2: price.default('0'), ei: price.default('0'), tax: price.default('0'), key: z.uuid().default(() => randomUUID()) })
       .parse(req.body);
+    const externalId = `payroll:${staffId}:${b.key}`; // the form sends one key per pay, so a double click pays once
     const result = await run(req, async (trx) => {
       const staff = await trx.selectFrom('staff').selectAll().where('id', '=', staffId).forUpdate().executeTakeFirst();
       if (!staff) throw httpError(404, `barber ${staffId} not found`);
+      if (await trx.selectFrom('journal_entries').select('id').where('external_id', '=', externalId).executeTakeFirst()) throw httpError(409, `${staff.name} was already paid`);
       if (staff.pay_type === 'booth_rent') throw httpError(400, `${staff.name} rents a booth; they aren't on payroll`);
       const acct = await shopAccounts(trx);
       const cleared = await clearOwed(trx, staffId, staff.name, acct);
@@ -191,7 +183,7 @@ export function payRoutes(app: FastifyInstance) {
       const employerCpp = cpp + cpp2;
       const employerEi = mulToCents(ei, '1.4');
       const today = await shopToday(trx);
-      const entry = await post(trx, `Payroll: ${staff.name}`, `payroll:${staffId}:${randomUUID()}`, today, nonZero([
+      const entry = await post(trx, `Payroll: ${staff.name}`, externalId, today, nonZero([
         ...cleared,
         { accountId: acct.wages, amount: fromUnits(wages), description: `${staff.name}: ${b.hours} h`, staffId },
         { accountId: acct.employerTaxes, amount: fromUnits(employerCpp + employerEi), description: `${staff.name}: employer CPP and EI`, staffId },
@@ -214,12 +206,8 @@ export function payRoutes(app: FastifyInstance) {
 
   // What the shop owes CRA in payroll deductions (employee and employer share), as of today.
   const owing = async (trx: Trx) => {
-    const { rows } = await sql<{ code: string; balance: string }>`
-      select a.code, -sum(l.amount) as balance from journal_lines l
-      join journal_entries e on e.id = l.entry_id and e.status = 'posted' join accounts a on a.id = l.account_id
-      where a.code in (${cppPayable.code}, ${eiPayable.code}, ${taxWithheld.code}) group by a.code`.execute(trx);
-    const get = (code: string) => toUnits(String(rows.find((r) => r.code === code)?.balance ?? '0'));
-    const [cpp, ei, tax] = [get(cppPayable.code), get(eiPayable.code), get(taxWithheld.code)];
+    const balance = await balances(trx, [cppPayable.code, eiPayable.code, taxWithheld.code]);
+    const [cpp, ei, tax] = [-balance(cppPayable.code), -balance(eiPayable.code), -balance(taxWithheld.code)];
     return { cpp: fromUnits(cpp), ei: fromUnits(ei), tax: fromUnits(tax), total: fromUnits(cpp + ei + tax) };
   };
   app.get('/payroll/remittance', (req) => run(req, owing));

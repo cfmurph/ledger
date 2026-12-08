@@ -4,7 +4,17 @@ import { period } from './dates';
 import { fmt, fromUnits, timesRate, toUnits } from './money';
 import { Empty, Menu, PageHeader, toast } from './ui';
 
-type Row = { id: string; name: string; pay_type: PayType; hourly_rate: string; tips: string; earnings: string; paid: string; owed: string; rent_due: string };
+type Row = {
+  id: string;
+  name: string;
+  pay_type: PayType;
+  hourly_rate: string;
+  tips: string;
+  earnings: string;
+  paid: string;
+  owed: string;
+  rent_due: string;
+};
 
 /** What each barber earned (tips, commission or booth-renter sales), was paid, and is owed; booth rent. */
 export function BarberPay({ me }: { me: Me }) {
@@ -12,7 +22,12 @@ export function BarberPay({ me }: { me: Me }) {
   const [rows, setRows] = useState<Row[]>();
   const [error, setError] = useState('');
   const owner = me.role === 'owner';
-  const [remit, setRemit] = useState<{ cpp: string; ei: string; tax: string; total: string }>();
+  const [remit, setRemit] = useState<{
+    cpp: string;
+    ei: string;
+    tax: string;
+    total: string;
+  }>();
   const [paying, setPaying] = useState<Row>();
   const load = () => {
     api<Row[]>(`/barbers/statement?from=${from}&to=${to}`).then(setRows, (e: Error) => setError(e.message));
@@ -105,7 +120,11 @@ export function BarberPay({ me }: { me: Me }) {
                                 const amount = from === 'earnings' ? (owed < due ? r.owed : r.rent_due) : r.rent_due;
                                 if (from === 'earnings' && owed <= 0n) return null;
                                 return (
-                                  <button key={from} className="link" onClick={() => act(`/barbers/${r.id}/rent/receive`, { amount, from }, `Recorded ${fmt(amount)} rent from ${r.name}.`)}>
+                                  <button
+                                    key={from}
+                                    className="link"
+                                    onClick={() => act(`/barbers/${r.id}/rent/receive`, { amount, from }, `Recorded ${fmt(amount)} rent from ${r.name}.`)}
+                                  >
                                     Rent {fmt(amount)} {from === 'cash' ? 'received in cash' : from === 'checking' ? 'received by transfer' : 'kept from their earnings'}
                                   </button>
                                 );
@@ -149,6 +168,8 @@ const PDOC = 'https://www.canada.ca/en/revenue-agency/services/e-services/digita
 function Payroll({ row, onClose, act }: { row: Row; onClose: () => void; act: (path: string, body: object, done: string) => Promise<boolean> }) {
   const panel = useRef<HTMLDialogElement>(null);
   const [f, setF] = useState({ hours: '', cpp: '', cpp2: '', ei: '', tax: '' });
+  const [key] = useState(() => crypto.randomUUID()); // one pay, however many clicks
+  const [busy, setBusy] = useState(false);
   useEffect(() => panel.current?.showModal(), []);
   const u = (v: string) => toUnits(v || '0') ?? 0n;
   const owed = u(row.owed) > 0n ? u(row.owed) : 0n;
@@ -165,7 +186,18 @@ function Payroll({ row, onClose, act }: { row: Row; onClose: () => void; act: (p
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const paid_from = String(new FormData(e.currentTarget).get('paid_from'));
-    if (await act(`/barbers/${row.id}/payroll`, { paid_from, ...Object.fromEntries(Object.entries(f).map(([k, v]) => [k, v || '0'])) }, `Paid ${row.name} ${fmt(fromUnits(net))} net.`)) panel.current?.close();
+    setBusy(true);
+    const ok = await act(
+      `/barbers/${row.id}/payroll`,
+      {
+        paid_from,
+        key,
+        ...Object.fromEntries(Object.entries(f).map(([k, v]) => [k, v || '0'])),
+      },
+      `Paid ${row.name} ${fmt(fromUnits(net))} net.`,
+    );
+    setBusy(false);
+    if (ok) panel.current?.close();
   }
 
   return (
@@ -199,7 +231,7 @@ function Payroll({ row, onClose, act }: { row: Row; onClose: () => void; act: (p
           <button type="button" className="button" onClick={() => panel.current?.close()}>
             Cancel
           </button>
-          <button className="button primary" disabled={gross <= 0n || net < 0n}>
+          <button className="button primary" disabled={busy || gross <= 0n || net < 0n}>
             Pay {fmt(fromUnits(net > 0n ? net : 0n))}
           </button>
         </div>
