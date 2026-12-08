@@ -133,7 +133,7 @@ export function App() {
             </summary>
             <div className="menu-panel" onClick={closeMenu}>
               {me.role !== 'barber' && <a href="#/settings">Settings</a>}
-              <a href="#/security">Two-step sign-in</a>
+              <a href="#/security">Password and two-step</a>
               <button className="link" onClick={() => api('/logout', {}).then(() => setMe(null))}>
                 Sign out
               </button>

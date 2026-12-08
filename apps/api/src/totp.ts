@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
 // Time-based one-time codes (RFC 6238), as made by Google Authenticator, 1Password, Authy and others.
 const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -32,3 +32,25 @@ export function verifyTotp(secret: string, code: string, now = Date.now()) {
   for (const step of [t - 1, t, t + 1]) if (timingSafeEqual(Buffer.from(totp(secret, step)), Buffer.from(code))) return step;
   return null;
 }
+
+// Secrets are stored encrypted (AES-256-GCM) with SECRET_KEY, so a copy of the database alone can't make codes.
+// server.ts refuses to start without SECRET_KEY outside local dev; the fallback is for dev and tests only.
+const key = () => createHash('sha256').update(process.env.SECRET_KEY ?? 'dev-only-secret-key').digest();
+
+export function seal(secret: string) {
+  const iv = randomBytes(12);
+  const c = createCipheriv('aes-256-gcm', key(), iv);
+  const data = Buffer.concat([c.update(secret, 'utf8'), c.final()]);
+  return [iv, c.getAuthTag(), data].map((b) => b.toString('base64url')).join('.');
+}
+
+export function unseal(sealed: string) {
+  const [iv, tag, data] = sealed.split('.').map((p) => Buffer.from(p, 'base64url'));
+  const d = createDecipheriv('aes-256-gcm', key(), iv);
+  d.setAuthTag(tag);
+  return Buffer.concat([d.update(data), d.final()]).toString('utf8');
+}
+
+/** Ten one-time backup codes like "k7wq2-mx9fa", for signing in without the phone. */
+export const newBackupCodes = () => Array.from({ length: 10 }, () => toBase32(randomBytes(7)).slice(0, 10).toLowerCase().replace(/^(.{5})/, '$1-'));
+export const hashBackupCode = (code: string) => createHash('sha256').update(code.replace(/[^a-z2-7]/gi, '').toLowerCase()).digest('hex');

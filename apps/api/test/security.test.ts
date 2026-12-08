@@ -127,13 +127,25 @@ describe('security', () => {
     expect(uri).toContain(`secret=${secret}`);
     const step = Math.floor(Date.now() / 30_000);
     expect((await ana('POST', '/2fa/enable', { code: '000000' === totp(secret, step) ? '111111' : '000000' })).status).toBe(400);
-    expect((await ana('POST', '/2fa/enable', { code: totp(secret, step) })).body).toEqual({ enabled: true });
+    const enabled = (await ana('POST', '/2fa/enable', { code: totp(secret, step) })).body;
+    expect(enabled.enabled).toBe(true);
+    expect(enabled.backupCodes).toHaveLength(10);
+    const stored = await db.selectFrom('users').select(['totp_secret', 'backup_codes']).where('email', '=', s.anaEmail).executeTakeFirstOrThrow();
+    expect(stored.totp_secret).not.toContain(secret); // encrypted at rest
+    expect(stored.backup_codes).not.toContain(enabled.backupCodes[0]); // hashed
 
-    expect((await login(s.anaEmail, 'ana-pass-1')).body).toEqual({ error: 'enter the 6-digit code from your authenticator app', twoStep: true });
+    expect((await login(s.anaEmail, 'ana-pass-1')).body).toEqual({ error: 'enter the 6-digit code from your authenticator app, or a backup code', twoStep: true });
     const withCode = (code: string) => app.inject({ method: 'POST', url: '/login', payload: { email: s.anaEmail, password: 'ana-pass-1', code }, remoteAddress: `10.4.0.${++ips}` });
     expect((await withCode(totp(secret, step))).statusCode).toBe(401); // already used to turn it on: no replays
     expect((await withCode(totp(secret, step + 1))).statusCode).toBe(200);
     expect((await withCode(totp(secret, step + 1))).statusCode).toBe(401);
+    // Lost phone, with a backup code: works once, in any case and spacing.
+    expect((await withCode(enabled.backupCodes[0].toUpperCase().replace('-', ' '))).statusCode).toBe(200);
+    expect((await withCode(enabled.backupCodes[0])).statusCode).toBe(401);
+    expect((await ana('GET', '/2fa')).body).toEqual({ enabled: true, backupCodesLeft: 9 });
+    const fresh = (await ana('POST', '/2fa/backup-codes', { code: enabled.backupCodes[1] })).body.backupCodes;
+    expect((await withCode(enabled.backupCodes[2])).statusCode).toBe(401); // old set replaced
+    expect((await withCode(fresh[0])).statusCode).toBe(200);
 
     // Lost phone: an admin or the owner turns it off; nobody but the owner can turn off the owner's.
     const users = (await s.owner('GET', '/users')).body as { id: string; email: string; role: string; two_step: boolean }[];
@@ -142,5 +154,16 @@ describe('security', () => {
     expect((await s.owner('DELETE', `/users/${anaUser.id}/2fa`)).status).toBe(200);
     expect((await login(s.anaEmail, 'ana-pass-1')).status).toBe(200);
     expect((await s.owner('DELETE', `/users/${users.find((u) => u.role === 'owner')!.id}/2fa`)).status).toBe(400);
+  });
+
+  it('changes the password with the current one, signing out other sessions but not this one', async () => {
+    const s = await shop();
+    const other = await login(s.email, 'correct horse');
+    const change = (current: string, password: string) => s.owner('POST', '/password/change', { current, password });
+    expect((await change('wrong', 'new-password-2')).body.error).toBe('your current password is wrong');
+    expect((await change('correct horse', 'new-password-2')).status).toBe(200);
+    expect((await s.owner('GET', '/me')).status).toBe(200);
+    expect((await other.call('GET', '/me')).status).toBe(401);
+    expect((await login(s.email, 'new-password-2')).status).toBe(200);
   });
 });

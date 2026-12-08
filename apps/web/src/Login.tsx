@@ -69,8 +69,8 @@ export function Login({ onDone }: { onDone: () => void }) {
         )}
         {mode === 'login' && twoStep && (
           <label className="field">
-            Code from your authenticator app
-            <input name="code" required inputMode="numeric" pattern="\d{6}" maxLength={6} autoComplete="one-time-code" autoFocus />
+            Code from your authenticator app, or a backup code
+            <input name="code" required maxLength={20} autoComplete="one-time-code" autoFocus />
           </label>
         )}
         {error && <p role="alert">{error}</p>}

@@ -1443,3 +1443,4 @@ tr.muted td {
 .table-scroll { overflow-x: auto; }
 .captcha { min-height: 65px; }
 code.secret { font-size: 18px; letter-spacing: 1px; user-select: all; }
+.backup-codes ul { columns: 2; list-style: none; padding: 0; font-size: 16px; }

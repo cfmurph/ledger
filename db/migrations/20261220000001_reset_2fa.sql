@@ -6,7 +6,7 @@ create table password_resets (
   expires_at timestamptz not null
 );
 
--- Two-step sign-in with an authenticator app (TOTP). shortcut: secrets are stored as-is; encrypt them with a server key before hosting for many shops.
+-- Two-step sign-in with an authenticator app (TOTP). Secrets are encrypted with SECRET_KEY (see 20261221000001).
 alter table users
   add column totp_secret text,        -- set once two-step sign-in is on
   add column totp_pending text,       -- set during setup, until the first code is confirmed

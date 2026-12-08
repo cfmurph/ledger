@@ -248,6 +248,7 @@ export interface TrialBalance {
 }
 
 export interface Users {
+  backup_codes: Generated<string[]>;
   email: string;
   id: Generated<Int8>;
   password_hash: string;

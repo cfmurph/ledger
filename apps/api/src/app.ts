@@ -42,7 +42,7 @@ export function buildApp(opts: { logger?: boolean } = {}) {
   app.removeContentTypeParser('text/plain');
 
   // Every route but these needs a signed-in session; run() then scopes the request to its tenant.
-  const open = /^\/($|\?|signup|login|logout|password\/|public\/|webhooks\/)/;
+  const open = /^\/($|\?|signup|login|logout|password\/(forgot|reset)|public\/|webhooks\/)/;
   app.addHook('onRequest', async (req) => {
     if (open.test(req.url)) return;
     req.session = await sessionOf(req);

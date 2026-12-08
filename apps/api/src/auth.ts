@@ -7,7 +7,8 @@ import { db, withTenant } from './db.js';
 import type { DB } from './db-types.js';
 import { sendEmail } from './email.js';
 import { SHOP_ACCOUNTS } from './shop/accounts.js';
-import { newSecret, verifyTotp } from './totp.js';
+import QRCode from 'qrcode';
+import { hashBackupCode, newBackupCodes, newSecret, seal, unseal, verifyTotp } from './totp.js';
 
 export type Role = 'owner' | 'admin' | 'barber';
 export type Session = { userId: string; tenantId: string; role: Role; staffId: string | null };
@@ -73,6 +74,29 @@ export async function sessionOf(req: FastifyRequest): Promise<Session | undefine
   return row && { ...row, role: row.role as Role };
 }
 
+const twoStepOff = { totp_secret: null, totp_pending: null, totp_last_step: null, backup_codes: [] };
+
+/** Checks an authenticator code (each one works once) or uses up a backup code. False if neither matches. */
+async function secondStep(userId: string, code: string) {
+  const u = await db.selectFrom('users').select('totp_secret').where('id', '=', userId).executeTakeFirstOrThrow();
+  if (!u.totp_secret) return false;
+  const step = verifyTotp(unseal(u.totp_secret), code);
+  // Both updates are conditional, so two requests racing with the same code can't both get in.
+  const r = await (step !== null
+    ? db
+        .updateTable('users')
+        .set({ totp_last_step: String(step) })
+        .where('id', '=', userId)
+        .where((eb) => eb.or([eb('totp_last_step', 'is', null), eb('totp_last_step', '<', String(step))]))
+    : db
+        .updateTable('users')
+        .set({ backup_codes: sql`array_remove(backup_codes, ${hashBackupCode(code)})` })
+        .where('id', '=', userId)
+        .where(sql<boolean>`${hashBackupCode(code)} = any(backup_codes)`)
+  ).executeTakeFirst();
+  return r.numUpdatedRows > 0n;
+}
+
 function signedIn(req: FastifyRequest) {
   if (!req.session) throw httpError(401, 'please sign in');
   return req.session;
@@ -96,8 +120,8 @@ export function run<T>(req: FastifyRequest, fn: (trx: Transaction<DB>) => Promis
 const email = z.string().trim().toLowerCase().pipe(z.email());
 const password = z.string().min(8).max(200);
 const Signup = z.object({ shop: z.string().trim().min(1).max(100), email, password, timezone: z.string().min(1).max(64) });
-const Login = z.object({ email, password: z.string(), code: z.string().trim().optional() });
-const code = z.object({ code: z.string().trim() });
+const Login = z.object({ email, password: z.string(), code: z.string().trim().max(20).optional() });
+const code = z.object({ code: z.string().trim().max(20) });
 
 const slugify = (s: string) =>
   `${s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'shop'}-${randomBytes(2).toString('hex')}`;
@@ -139,10 +163,8 @@ export function authRoutes(app: FastifyInstance) {
     if (user.active === false) throw httpError(401, 'this sign-in has been turned off; ask the shop owner');
     if (user.totp_secret) {
       // Two-step sign-in: the password was right; now the code from their authenticator app.
-      if (!b.code) return reply.code(401).send({ error: 'enter the 6-digit code from your authenticator app', twoStep: true });
-      const step = verifyTotp(user.totp_secret, b.code);
-      if (step === null || step <= Number(user.totp_last_step ?? -1)) return reply.code(401).send({ error: "that code didn't work; try the next one", twoStep: true });
-      await db.updateTable('users').set({ totp_last_step: String(step) }).where('id', '=', user.id).execute();
+      if (!b.code) return reply.code(401).send({ error: 'enter the 6-digit code from your authenticator app, or a backup code', twoStep: true });
+      if (!(await secondStep(user.id, b.code))) return reply.code(401).send({ error: "that code didn't work; try the next one", twoStep: true });
     }
     await startSession(reply, user.id);
     return { tenantId: user.tenant_id, role: user.role };
@@ -184,11 +206,25 @@ export function authRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
+  // Changes the signed-in user's password and signs out their other sessions.
+  app.post('/password/change', { config: { rateLimit: tight } }, async (req) => {
+    const s = signedIn(req);
+    const b = z.object({ current: z.string(), password }).parse(req.body);
+    const u = await db.selectFrom('users').select('password_hash').where('id', '=', s.userId).executeTakeFirstOrThrow();
+    if (!(await checkPassword(b.current, u.password_hash))) throw httpError(400, 'your current password is wrong');
+    const hash = await hashPassword(b.password);
+    await db.transaction().execute(async (trx) => {
+      await trx.updateTable('users').set({ password_hash: hash }).where('id', '=', s.userId).execute();
+      await trx.deleteFrom('sessions').where('user_id', '=', s.userId).where('token_hash', '<>', sha256(tokenOf(req)!)).execute();
+    });
+    return { ok: true };
+  });
+
   // Two-step sign-in for the signed-in user: setup gives a key for their authenticator app; enable confirms one code.
   app.get('/2fa', async (req) => {
     const s = signedIn(req);
-    const u = await db.selectFrom('users').select('totp_secret').where('id', '=', s.userId).executeTakeFirstOrThrow();
-    return { enabled: !!u.totp_secret };
+    const u = await db.selectFrom('users').select(['totp_secret', 'backup_codes']).where('id', '=', s.userId).executeTakeFirstOrThrow();
+    return { enabled: !!u.totp_secret, backupCodesLeft: u.backup_codes.length };
   });
 
   app.post('/2fa/setup', async (req) => {
@@ -196,27 +232,42 @@ export function authRoutes(app: FastifyInstance) {
     const u = await db.selectFrom('users').select(['email', 'totp_secret']).where('id', '=', s.userId).executeTakeFirstOrThrow();
     if (u.totp_secret) throw httpError(400, 'two-step sign-in is already on');
     const secret = newSecret();
-    await db.updateTable('users').set({ totp_pending: secret }).where('id', '=', s.userId).execute();
-    return { secret, uri: `otpauth://totp/Ledger:${encodeURIComponent(u.email)}?secret=${secret}&issuer=Ledger` };
+    await db.updateTable('users').set({ totp_pending: seal(secret) }).where('id', '=', s.userId).execute();
+    const uri = `otpauth://totp/Ledger:${encodeURIComponent(u.email)}?secret=${secret}&issuer=Ledger`;
+    return { secret, uri, qr: await QRCode.toDataURL(uri) };
   });
 
   app.post('/2fa/enable', async (req) => {
     const s = signedIn(req);
     const b = code.parse(req.body);
     const u = await db.selectFrom('users').select('totp_pending').where('id', '=', s.userId).executeTakeFirstOrThrow();
-    const step = u.totp_pending ? verifyTotp(u.totp_pending, b.code) : null;
+    const step = u.totp_pending ? verifyTotp(unseal(u.totp_pending), b.code) : null;
     if (step === null) throw httpError(400, "that code didn't match; check the time on your phone and try again");
-    await db.updateTable('users').set({ totp_secret: u.totp_pending, totp_pending: null, totp_last_step: String(step) }).where('id', '=', s.userId).execute();
-    return { enabled: true };
+    const backupCodes = newBackupCodes();
+    await db
+      .updateTable('users')
+      .set({ totp_secret: u.totp_pending, totp_pending: null, totp_last_step: String(step), backup_codes: backupCodes.map(hashBackupCode) })
+      .where('id', '=', s.userId)
+      .execute();
+    return { enabled: true, backupCodes }; // shown once; only their hashes are kept
   });
 
   app.post('/2fa/disable', async (req) => {
     const s = signedIn(req);
     const b = code.parse(req.body);
-    const u = await db.selectFrom('users').select('totp_secret').where('id', '=', s.userId).executeTakeFirstOrThrow();
-    if (!u.totp_secret || verifyTotp(u.totp_secret, b.code) === null) throw httpError(400, "that code didn't work");
-    await db.updateTable('users').set({ totp_secret: null, totp_pending: null, totp_last_step: null }).where('id', '=', s.userId).execute();
+    if (!(await secondStep(s.userId, b.code))) throw httpError(400, "that code didn't work");
+    await db.updateTable('users').set(twoStepOff).where('id', '=', s.userId).execute();
     return { enabled: false };
+  });
+
+  // A fresh set of backup codes; the old ones stop working.
+  app.post('/2fa/backup-codes', { config: { rateLimit: tight } }, async (req) => {
+    const s = signedIn(req);
+    const b = code.parse(req.body);
+    if (!(await secondStep(s.userId, b.code))) throw httpError(400, "that code didn't work");
+    const backupCodes = newBackupCodes();
+    await db.updateTable('users').set({ backup_codes: backupCodes.map(hashBackupCode) }).where('id', '=', s.userId).execute();
+    return { backupCodes };
   });
 
   // Who can sign in to this shop. Users live outside row-level security, so every query names the tenant.
@@ -264,7 +315,7 @@ export function authRoutes(app: FastifyInstance) {
     const user = await db.selectFrom('users').select(['id', 'role']).where('id', '=', userId).where('tenant_id', '=', s.tenantId).executeTakeFirst();
     if (!user) throw httpError(404, 'no such login');
     if (user.role === 'owner') throw httpError(400, "the owner's two-step sign-in can only be turned off by the owner");
-    await db.updateTable('users').set({ totp_secret: null, totp_pending: null, totp_last_step: null }).where('id', '=', userId).execute();
+    await db.updateTable('users').set(twoStepOff).where('id', '=', userId).execute();
     await db.deleteFrom('sessions').where('user_id', '=', userId).execute();
     return { enabled: false };
   });
