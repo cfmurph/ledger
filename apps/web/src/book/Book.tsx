@@ -8,6 +8,8 @@ type Info = { shop: { name: string }; captcha: string | null; services: { id: st
 type Slot = { time: string; staff_id: string };
 type Booked = { id: string; date: string; time: string; staff: string; service: string; cancel_token?: string };
 type Customer = { email: string; name: string | null; phone: string | null };
+type SaleRow = { id: string; date: string; total: string; status: 'open' | 'paid' | 'refunded'; shop: string; barber: string };
+type Receipt = SaleRow & { subtotal: string; tax: string; tip: string; gst_number: string | null; lines: { name: string; qty: number; amount: string }[] };
 type Visit = { id: string; shop: string; slug: string; staff_id: string; barber: string; service_id: string; service: string; date: string; time: string; status: string; upcoming: boolean };
 
 // The page's address is book.html#<shop slug>, or book.html#<slug>/cancel/<token> from a confirmation.
@@ -318,7 +320,7 @@ function Visits({ onMove, slug }: { onMove: (v: Visit) => void; slug: string }) 
   useEffect(() => void load(), []);
   const cancel = (v: Visit) => confirm(`Cancel ${v.service} on ${fmtDate(v.date)} at ${v.time}?`) && api(`/customer/appointments/${v.id}/cancel`, {}).then(load, (e: Error) => setError(e.message));
   const upcoming = visits?.filter((v) => v.upcoming && v.status === 'booked').reverse() ?? [];
-  const past = visits?.filter((v) => !v.upcoming && v.status !== 'cancelled') ?? [];
+  const past = visits?.filter((v) => v.status !== 'cancelled' && !upcoming.includes(v)) ?? []; // includes visits checked out early
   const line = (v: Visit) => (
     <span>
       <strong>
@@ -356,6 +358,7 @@ function Visits({ onMove, slug }: { onMove: (v: Visit) => void; slug: string }) 
           ) : (
             <p className="muted">No upcoming visits.</p>
           )}
+          <Receipts />
           {past.length > 0 && (
             <>
               <h3>Past visits</h3>
@@ -372,6 +375,61 @@ function Visits({ onMove, slug }: { onMove: (v: Visit) => void; slug: string }) 
         </>
       )}
     </section>
+  );
+}
+
+/** What the customer paid at each visit; tap one for the itemized receipt. */
+function Receipts() {
+  const [sales, setSales] = useState<SaleRow[]>();
+  const [open, setOpen] = useState<Receipt>();
+  useEffect(() => void api<SaleRow[]>('/customer/sales').then(setSales), []);
+  if (!sales?.length) return null;
+  const show = (id: string) => (open?.id === id ? setOpen(undefined) : api<Receipt>(`/customer/sales/${id}`).then(setOpen));
+  return (
+    <>
+      <h3>Receipts</h3>
+      <ul className="visits">
+        {sales.map((x) => (
+          <li key={x.id}>
+            <span>
+              <strong>{fmtDate(x.date)}</strong> · {x.shop} · {x.barber}
+              {x.status === 'refunded' && <span className="muted"> · refunded</span>}
+              {x.status === 'open' && <span className="muted"> · not paid yet</span>}
+            </span>
+            <button className="link" aria-expanded={open?.id === x.id} onClick={() => show(x.id)}>
+              {fmt(x.total)}
+            </button>
+            {open?.id === x.id && (
+              <table className="receipt">
+                <tbody>
+                  {open.lines.map((l, i) => (
+                    <tr key={i}>
+                      <td>
+                        {l.name}
+                        {l.qty > 1 && ` × ${l.qty}`}
+                      </td>
+                      <td className="num">{fmt(l.amount)}</td>
+                    </tr>
+                  ))}
+                  <tr>
+                    <td>GST{open.gst_number && <span className="muted"> ({open.gst_number})</span>}</td>
+                    <td className="num">{fmt(open.tax)}</td>
+                  </tr>
+                  <tr>
+                    <td>Tip</td>
+                    <td className="num">{fmt(open.tip)}</td>
+                  </tr>
+                  <tr>
+                    <th>Total</th>
+                    <th className="num">{fmt(open.total)}</th>
+                  </tr>
+                </tbody>
+              </table>
+            )}
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }
 

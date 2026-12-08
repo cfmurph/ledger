@@ -163,6 +163,35 @@ export function customerRoutes(app: FastifyInstance) {
     return rows;
   });
 
+  // Receipts at every shop: paid and refunded sales, plus open ones waiting for the customer to pay on their phone.
+  app.get('/customer/sales', async (req) => {
+    const c = await signedIn(req);
+    return db
+      .selectFrom('sales')
+      .innerJoin('tenants', 'tenants.id', 'sales.tenant_id')
+      .innerJoin('staff', 'staff.id', 'sales.staff_id')
+      .select(['sales.id', 'sales.date', 'sales.total', 'sales.status', 'tenants.name as shop', 'staff.name as barber'])
+      .where('sales.customer_id', '=', c)
+      .orderBy('sales.id', 'desc')
+      .execute();
+  });
+
+  app.get('/customer/sales/:id', async (req) => {
+    const c = await signedIn(req);
+    const { id: saleId } = z.object({ id }).parse(req.params);
+    const sale = await db
+      .selectFrom('sales')
+      .innerJoin('tenants', 'tenants.id', 'sales.tenant_id')
+      .innerJoin('staff', 'staff.id', 'sales.staff_id')
+      .select(['sales.id', 'sales.date', 'sales.subtotal', 'sales.tax', 'sales.tip', 'sales.total', 'sales.status', 'sales.method', 'tenants.name as shop', 'tenants.gst_number', 'staff.name as barber'])
+      .where('sales.id', '=', saleId)
+      .where('sales.customer_id', '=', c)
+      .executeTakeFirst();
+    if (!sale) throw httpError(404, 'receipt not found');
+    const lines = await db.selectFrom('sale_lines').select(['name', 'qty', 'amount']).where('sale_id', '=', saleId).orderBy('id').execute();
+    return { ...sale, lines };
+  });
+
   app.post('/customer/appointments/:id/cancel', async (req) => {
     const c = await signedIn(req);
     const { id: apptId } = z.object({ id }).parse(req.params);

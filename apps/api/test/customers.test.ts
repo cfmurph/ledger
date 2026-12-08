@@ -164,3 +164,19 @@ describe('customer visits', () => {
     expect((await s.owner('GET', `/appointments?date=${s.day}`)).body.appointments[0]).toMatchObject({ customer_name: 'Gone' });
   });
 });
+
+describe('customer receipts', () => {
+  it("shows the customer their receipt once the shop checks out their booking, and nobody else's", async () => {
+    const s = await shop();
+    const c = await customer();
+    const visit = (await c.call('POST', `/public/${s.slug}/appointments`, { service_id: s.cut, staff_id: s.ana, date: s.day, time: '13:00', name: 'Jo', phone: '403 555 0101' })).body;
+    const sale = (await s.owner('POST', '/sales', { staff_id: s.ana, items: [{ service_id: s.cut }], tip: '6', method: 'cash', appointment_id: visit.id })).body;
+    await s.owner('POST', '/sales', { staff_id: s.ana, items: [{ service_id: s.cut }], method: 'cash' }); // a walk-in: not theirs
+
+    expect((await c.call('GET', '/customer/sales')).body).toEqual([expect.objectContaining({ id: sale.id, total: '48.0000', status: 'paid', barber: 'Ana' })]);
+    expect((await c.call('GET', `/customer/sales/${sale.id}`)).body).toMatchObject({ subtotal: '40.0000', tax: '2.0000', tip: '6.0000', total: '48.0000', lines: [{ name: 'Cut', qty: 1, amount: '40.0000' }] });
+    const other = await customer();
+    expect((await other.call('GET', `/customer/sales/${sale.id}`)).status).toBe(404);
+    expect((await c.call('GET', '/customer/appointments')).body[0].status).toBe('done');
+  });
+});

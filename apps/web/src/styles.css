@@ -1441,3 +1441,6 @@ code.secret { font-size: 18px; letter-spacing: 1px; user-select: all; }
 .visits { list-style: none; padding: 0; margin: 0; }
 .visits li { padding: 10px 0; border-bottom: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 6px 12px; justify-content: space-between; }
 .visit-actions { display: flex; gap: 12px; }
+.receipt { width: 100%; margin-top: 6px; }
+.receipt td, .receipt th { padding: 3px 0; text-align: left; }
+.receipt .num { text-align: right; }

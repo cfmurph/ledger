@@ -100,20 +100,22 @@ async function createSale(trx: Trx, b: z.infer<typeof SaleBody>, s: Session) {
   const { sales_tax_rate } = await trx.selectFrom('tenants').select('sales_tax_rate').executeTakeFirstOrThrow();
   const totals = priceSale(lines, sales_tax_rate, b.tip);
   if (toUnits(totals.total) <= 0n) throw httpError(400, 'nothing to charge');
+  let customerId: string | null = null;
   if (b.appointment_id) {
     const booked = await trx
       .selectFrom('appointments')
-      .select('id')
+      .select(['id', 'customer_id'])
       .where('id', '=', b.appointment_id)
       .where('staff_id', '=', staffId)
       .where('status', '=', 'booked')
       .executeTakeFirst();
     if (!booked) throw httpError(400, `appointment ${b.appointment_id} isn't an open booking for this barber`);
+    customerId = booked.customer_id; // the receipt shows up in the customer's account
   }
 
   const sale = await trx
     .insertInto('sales')
-    .values({ ...totals, date: await shopToday(trx), staff_id: staffId, customer: b.customer || null, method: b.method, appointment_id: b.appointment_id ?? null })
+    .values({ ...totals, date: await shopToday(trx), staff_id: staffId, customer: b.customer || null, method: b.method, appointment_id: b.appointment_id ?? null, customer_id: customerId })
     .returningAll()
     .executeTakeFirstOrThrow();
   await trx.insertInto('sale_lines').values(lines.map((l) => ({ ...l, sale_id: sale.id }))).execute();
