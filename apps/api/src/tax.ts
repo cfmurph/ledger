@@ -5,8 +5,8 @@ import { httpError, run } from './auth.js';
 import type { DB } from './db-types.js';
 import { createEntry, date, id } from './entries.js';
 import { shopAccounts, shopToday } from './sales.js';
-import { SHOP_ACCOUNTS } from './shop/accounts.js';
-import { fromUnits, toUnits } from './shop/post.js';
+import { SHOP_ACCOUNTS, T2125_LINES } from './shop/accounts.js';
+import { fromUnits, mulToCents, toUnits } from './shop/post.js';
 
 type Trx = Transaction<DB>;
 const price = z.string().regex(/^\d{1,15}(\.\d{1,4})?$/);
@@ -30,7 +30,157 @@ export async function gstReturn(trx: Trx, from: string, to: string) {
   return { from, to, line101: fromUnits(l101), line105: fromUnits(l105), line108: fromUnits(l108), line109: fromUnits(l105 - l108), paid: paid ?? null };
 }
 
+type Share = { name: string; share: string };
+
+/** Splits an amount by percent shares, rounded half-up to the cent; the last partner takes the rounding left over. */
+export function splitByShares(amount: bigint, shares: Share[]) {
+  let left = amount;
+  return shares.map((p, i) => {
+    const part = i === shares.length - 1 ? left : mulToCents(amount, p.share, 100n);
+    left -= part;
+    return { name: p.name, amount: part };
+  });
+}
+
+/** Everything the accountant needs for one calendar year: T2125, partner split, T4s, GST, booth renters, and loose ends. */
+export async function taxPack(trx: Trx, year: number) {
+  const from = `${year}-01-01`;
+  const to = `${year}-12-31`;
+  const n = (v: unknown) => toUnits(String(v ?? '0'));
+
+  // T2125: each income and expense account's total for the year, on its mapped line.
+  const { rows: accts } = await sql<{ id: string; code: string; name: string; type: 'income' | 'expense'; tax_line: string | null; amount: string }>`
+    select a.id, a.code, a.name, a.type, a.tax_line, coalesce(sum(l.amount), 0) as amount
+    from accounts a
+    left join journal_lines l on l.account_id = a.id
+      and exists (select 1 from journal_entries e where e.id = l.entry_id and e.status = 'posted' and e.date between ${from} and ${to})
+    where a.type in ('income', 'expense') group by a.id order by a.code`.execute(trx);
+  const lines = new Map<string, bigint>();
+  for (const a of accts) {
+    const line = a.tax_line ?? (a.type === 'income' ? '8230' : '9270'); // unmapped: other income / other expenses
+    lines.set(line, (lines.get(line) ?? 0n) + (a.type === 'income' ? -n(a.amount) : n(a.amount)));
+  }
+  const get = (line: string) => lines.get(line) ?? 0n;
+  const { rows: inv } = await sql<{ opening: string; closing: string }>`
+    select coalesce(sum(l.amount) filter (where e.date < ${from}), 0) as opening, coalesce(sum(l.amount), 0) as closing
+    from journal_lines l join journal_entries e on e.id = l.entry_id and e.status = 'posted' join accounts a on a.id = l.account_id
+    where a.code = ${SHOP_ACCOUNTS.inventory.code} and e.date <= ${to}`.execute(trx);
+  const [opening, closing] = [n(inv[0].opening), n(inv[0].closing)];
+  const gross = get('8000') + get('8230');
+  const cogs = get('8518');
+  const expenses = [...lines].filter(([l, v]) => l >= '8521' && v !== 0n).sort(([a], [b]) => a.localeCompare(b));
+  const totalExpenses = expenses.reduce((t, [, v]) => t + v, 0n);
+  const net = gross - cogs - totalExpenses;
+  const t2125 = {
+    income: [['8000', get('8000')], ['8230', get('8230')], ['8299', gross]],
+    // Part 4: purchases are what makes opening + purchases − closing equal the cost of goods sold booked.
+    cogs: [['8300', opening], ['8320', cogs + closing - opening], ['8500', closing], ['8518', cogs], ['8519', gross - cogs]],
+    expenses: [...expenses, ['9368', totalExpenses]],
+    net: fromUnits(net),
+  };
+  const fmtLines = (ls: (string | bigint)[][]) => ls.map(([line, v]) => ({ line: line as string, amount: fromUnits(v as bigint) }));
+
+  // Partner split: net income day by day, shared by whichever share set applied that day.
+  const sets = await trx.selectFrom('partner_shares').selectAll().where('effective_from', '<=', to).orderBy('effective_from').orderBy('name').execute();
+  const { rows: daily } = await sql<{ date: string; net: string }>`
+    select e.date::text as date, -sum(l.amount) as net
+    from journal_lines l join journal_entries e on e.id = l.entry_id and e.status = 'posted' join accounts a on a.id = l.account_id
+    where a.type in ('income', 'expense') and e.date between ${from} and ${to} group by e.date`.execute(trx);
+  const sharesOn = (day: string) => {
+    const d = sets.filter((x) => String(x.effective_from) <= day).at(-1)?.effective_from;
+    return d === undefined ? [{ name: 'Owner', share: '100' }] : sets.filter((x) => x.effective_from === d);
+  };
+  const byPartner = new Map<string, bigint>();
+  const bySet = Map.groupBy(daily, (r) => JSON.stringify(sharesOn(r.date).map((x) => [x.name, x.share])));
+  for (const [key, days] of bySet) {
+    const shares = (JSON.parse(key) as [string, string][]).map(([name, share]) => ({ name, share }));
+    for (const p of splitByShares(days.reduce((t, r) => t + n(r.net), 0n), shares)) byPartner.set(p.name, (byPartner.get(p.name) ?? 0n) + p.amount);
+  }
+
+  // T4: per employee, from the pay runs. shortcut: insurable/pensionable = gross; cap at CRA's yearly maximums by hand.
+  const { rows: t4 } = await sql<Record<string, string>>`
+    select s.name, sum(p.gross) as box14, sum(p.cpp) as box16, sum(p.cpp2) as box16a, sum(p.ei) as box18, sum(p.tax) as box22,
+           sum(p.gross) as box24, sum(p.gross) as box26, sum(p.employer_cpp) as employer_cpp, sum(p.employer_ei) as employer_ei
+    from pay_runs p join staff s on s.id = p.staff_id where p.date between ${from} and ${to} group by s.name order by s.name`.execute(trx);
+
+  // GST returns recorded for periods in the year, and GST still on the books at year end.
+  const gst = (await trx.selectFrom('journal_entries').select(['external_id', 'date']).where('external_id', 'like', `gst:${year}-%`).orderBy('external_id').execute()).map((e) => {
+    const [, pFrom, pTo] = e.external_id!.split(':');
+    return { from: pFrom, to: pTo, filed: e.date };
+  });
+  const { rows: bal } = await sql<{ code: string; balance: string }>`
+    select a.code, coalesce(sum(l.amount), 0) as balance
+    from journal_lines l join journal_entries e on e.id = l.entry_id and e.status = 'posted' join accounts a on a.id = l.account_id
+    where e.date <= ${to} and a.code in (${sql.join(['2100', '1410', '2410', '2420', '2430'])}) group by a.code`.execute(trx);
+  const balance = (code: string) => n(bal.find((b) => b.code === code)?.balance);
+  const gstUnfiled = -balance('2100') - balance('1410');
+
+  // Booth renters: rent charged (with GST) and what the shop paid out to them from their sales and tips.
+  const { rows: renters } = await sql<{ name: string; rent_charged: string; paid_out: string }>`
+    select s.name,
+           coalesce(sum(l.amount) filter (where a.code = '1300' and e.external_id like 'rent:%'), 0) as rent_charged,
+           coalesce(sum(l.amount) filter (where a.code in ('2200', '2300') and e.external_id like 'barberpay:%'), 0) as paid_out
+    from staff s
+    left join journal_lines l on l.staff_id = s.id
+    left join journal_entries e on e.id = l.entry_id and e.status = 'posted' and e.date between ${from} and ${to}
+    left join accounts a on a.id = l.account_id and e.id is not null
+    where s.pay_type = 'booth_rent' group by s.name order by s.name`.execute(trx);
+
+  const cents = (u: bigint) => fromUnits(u).replace(/(\.\d\d)00$/, '$1');
+  const checks: string[] = [];
+  const payrollOwing = -(balance('2410') + balance('2420') + balance('2430'));
+  if (payrollOwing) checks.push(`${cents(payrollOwing)} of payroll deductions was still owing to CRA at year end.`);
+  if (gstUnfiled) checks.push(`${cents(gstUnfiled)} of GST is on the books but not in a recorded GST return.`);
+  const unmapped = accts.filter((a) => !a.tax_line && n(a.amount) !== 0n);
+  for (const a of unmapped) checks.push(`${a.code} ${a.name} has no T2125 line, so it's counted as other ${a.type === 'income' ? 'income' : 'expenses'}.`);
+  const counted = await trx.selectFrom('stock_moves').select('id').where('kind', '=', 'count').where('date', '>=', `${year}-12-01`).where('date', '<=', to).executeTakeFirst();
+  if (closing && !counted) checks.push('No stock count in December: count stock so closing inventory is right.');
+  if (byPartner.size > 1) checks.push('This is a partnership: each partner reports their share on their own T2125. A T5013 return is needed only above CRA\'s size thresholds.');
+
+  return {
+    year,
+    lines: T2125_LINES,
+    t2125: { income: fmtLines(t2125.income), cogs: fmtLines(t2125.cogs), expenses: fmtLines(t2125.expenses), net: t2125.net },
+    partners: [...byPartner].map(([name, amount]) => ({ name, amount: fromUnits(amount) })),
+    t4: t4.map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, k === 'name' ? v : fromUnits(n(v))]))),
+    gst,
+    renters: renters.map((r) => ({ name: r.name, rent_charged: fromUnits(n(r.rent_charged)), paid_out: fromUnits(n(r.paid_out)) })),
+    accounts: accts.map((a) => ({ id: a.id, code: a.code, name: a.name, type: a.type, tax_line: a.tax_line })),
+    checks,
+  };
+}
+
 export function taxRoutes(app: FastifyInstance) {
+  app.get('/reports/tax-pack', (req) => {
+    const { year } = z.object({ year: z.coerce.number().int().min(2000).max(2100) }).parse(req.query);
+    return run(req, (trx) => taxPack(trx, year));
+  });
+
+  app.put('/accounts/:id/tax-line', (req) => {
+    const { id: accountId } = z.object({ id }).parse(req.params);
+    const { tax_line } = z.object({ tax_line: z.string().refine((l) => l in T2125_LINES, 'not a T2125 line').nullable() }).parse(req.body);
+    return run(req, async (trx) => {
+      const row = await trx.updateTable('accounts').set({ tax_line }).where('id', '=', accountId).where('type', 'in', ['income', 'expense']).returningAll().executeTakeFirst();
+      if (!row) throw httpError(404, 'no income or expense account with that id');
+      return row;
+    });
+  });
+
+  app.get('/partners', (req) => run(req, (trx) => trx.selectFrom('partner_shares').selectAll().orderBy('effective_from').orderBy('name').execute()));
+
+  // Sets who owns the business, and in what shares, from a date on (replacing any set already on that date).
+  app.put('/partners', (req) => {
+    const b = z
+      .object({ effective_from: date, partners: z.array(z.object({ name: z.string().trim().min(1).max(100), share: z.string().regex(/^\d{1,3}(\.\d{1,2})?$/) })).min(1).max(20) })
+      .parse(req.body);
+    if (b.partners.reduce((t, p) => t + toUnits(p.share), 0n) !== toUnits('100')) throw httpError(400, 'shares must add up to 100%');
+    if (new Set(b.partners.map((p) => p.name)).size !== b.partners.length) throw httpError(400, 'each partner needs a different name');
+    return run(req, async (trx) => {
+      await trx.deleteFrom('partner_shares').where('effective_from', '=', b.effective_from).execute();
+      return trx.insertInto('partner_shares').values(b.partners.map((p) => ({ ...p, effective_from: b.effective_from }))).returningAll().execute();
+    });
+  });
+
   app.get('/reports/gst', (req) => {
     const p = Period.parse(req.query);
     return run(req, (trx) => gstReturn(trx, p.from, p.to));

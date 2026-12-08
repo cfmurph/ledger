@@ -34,6 +34,7 @@ export interface Accounts {
   id: Generated<Int8>;
   name: string;
   parent_id: Int8 | null;
+  tax_line: string | null;
   tenant_id: Generated<Int8>;
   type: AccountType;
 }
@@ -84,6 +85,13 @@ export interface JournalLines {
   entry_id: Int8;
   id: Generated<Int8>;
   staff_id: Int8 | null;
+  tenant_id: Generated<Int8>;
+}
+
+export interface PartnerShares {
+  effective_from: string;
+  name: string;
+  share: Numeric;
   tenant_id: Generated<Int8>;
 }
 
@@ -248,6 +256,7 @@ export interface DB {
   audit_log: AuditLog;
   journal_entries: JournalEntries;
   journal_lines: JournalLines;
+  partner_shares: PartnerShares;
   pay_runs: PayRuns;
   period_locks: PeriodLocks;
   product_stock: ProductStock;

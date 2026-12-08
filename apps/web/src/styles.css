@@ -1432,3 +1432,12 @@ tr.muted td {
 .close-form {
   align-items: flex-end;
 }
+
+.partners-form { display: grid; gap: 8px; margin-top: 16px; max-width: 420px; }
+.partners-form .row { display: flex; gap: 8px; }
+.partners-form .row input:first-child { flex: 1; }
+@media print {
+  .sidebar, .topbar, .page-header button, .page-header select, .partners-form, .card-head button { display: none !important; }
+}
+.partners-form > .button { justify-self: start; }
+.table-scroll { overflow-x: auto; }

@@ -12,7 +12,7 @@ import { Import } from './import/Import';
 import { JournalForm, JournalList } from './Journal';
 import { Login } from './Login';
 import { ReportList, ReportView } from './Reports';
-import { Expense, Gst } from './Tax';
+import { Expense, Gst, TaxPack } from './Tax';
 import { Settings } from './Settings';
 import { Team } from './Team';
 import { closeMenu, Empty, Icon, Toasts } from './ui';
@@ -93,7 +93,7 @@ export function App() {
       ) : (
         <JournalList tenant={tenant} account={params.get('account')} q={params.get('q') ?? ''} />
       ),
-    reports: sub === 'gst' ? companyRow && <Gst company={companyRow} /> : sub ? <ReportView tenant={tenant} name={sub} company={company} /> : <ReportList />,
+    reports: sub === 'gst' ? companyRow && <Gst company={companyRow} /> : sub === 'tax-pack' ? <TaxPack /> : sub ? <ReportView tenant={tenant} name={sub} company={company} /> : <ReportList />,
     expense: companyRow && <Expense company={companyRow} />,
     import: <Import tenant={tenant} />,
     settings: companyRow && <Settings company={companyRow} onSaved={load} />,
