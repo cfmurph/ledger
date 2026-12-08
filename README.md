@@ -110,6 +110,22 @@ cd apps/mobile && npx expo start --ios     # opens it in Expo Go in the iOS Simu
 - Expo Go can't receive push notifications or show Apple Pay or Google Pay. Use a development build (`eas build --profile development`) to test those.
 - Paying needs `STRIPE_SECRET_KEY` and `STRIPE_PUBLISHABLE_KEY` on the API. Stripe's test card is 4242 4242 4242 4242.
 
+**Releasing to the App Store and Google Play** (builds and store uploads go through [EAS](https://expo.dev/eas), Expo's build service):
+
+1. Accounts: an [Apple Developer](https://developer.apple.com/programs/) membership ($99 US a year), a [Google Play Console](https://play.google.com/console/signup) account ($25 US once) and a free [Expo](https://expo.dev/signup) account.
+2. In `apps/mobile`, run `npx eas-cli login`, then `npx eas-cli init` (adds the project id to `app.json`; push notifications need it).
+3. Set the API's address for the builds: `npx eas-cli env:create --name EXPO_PUBLIC_API_URL --value https://<your API> --environment production --environment preview`.
+4. Build the web app with these set, so its site can open the app and the stores have a privacy policy:
+   - `VITE_SUPPORT_EMAIL`: the support address shown on `/privacy.html`. Both stores ask for the privacy policy link and a support contact.
+   - `APPLE_TEAM_ID`: from developer.apple.com → Membership. The build writes `/.well-known/apple-app-site-association`.
+   - `ANDROID_CERT_SHA256`: from `npx eas-cli credentials -p android` or Play Console → App signing (comma-separate several). The build writes `/.well-known/assetlinks.json`.
+   - Build the app itself with `APP_DOMAIN=<that site's domain>` (an EAS env variable) so booking links open it.
+5. Stripe: add the Apple Pay merchant id `merchant.com.ledger.customer` in the Apple Developer portal and connect it in the Stripe Dashboard (Settings → Payment methods → Apple Pay).
+6. Add an `EXPO_TOKEN` repository secret (expo.dev → Access tokens). Then run **Actions → Customer app build** with `production`: it builds both apps and sends them to TestFlight and Google Play internal testing. The first Android upload has to be done by hand in Play Console.
+7. In App Store Connect and Play Console, fill in the listing: screenshots, the privacy answers (email, name, phone, purchase history; no tracking) and the review notes. Give the reviewers a test email whose code you can read, since sign-in is by emailed code.
+
+The bundle id is `com.ledger.customer` on both stores. Change it in `app.json` and `apps/web/vite.config.ts` before the first upload if you want your own.
+
 ## Importing data
 **Import data** in the web app takes several files at once and parses them in the browser; only normalized rows reach the API.
 

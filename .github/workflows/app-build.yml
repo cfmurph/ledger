@@ -1,0 +1,37 @@
+name: Customer app build
+
+# By hand only (Actions → Customer app build → Run workflow): store builds take a while and count against EAS build minutes.
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        type: choice
+        options: [all, ios, android]
+        default: all
+      profile:
+        description: production also sends the build to TestFlight and Google Play internal testing
+        type: choice
+        options: [preview, production]
+        default: preview
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: 0
+      - run: pnpm --filter mobile typecheck
+      - uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+      # Queues the build on EAS and returns; watch it at expo.dev.
+      - run: eas build --non-interactive --no-wait --platform ${{ inputs.platform }} --profile ${{ inputs.profile }} ${{ inputs.profile == 'production' && '--auto-submit' || '' }}
+        working-directory: apps/mobile
