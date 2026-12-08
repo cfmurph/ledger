@@ -154,6 +154,15 @@ describe('security', () => {
     expect((await s.owner('DELETE', `/users/${anaUser.id}/2fa`)).status).toBe(200);
     expect((await login(s.anaEmail, 'ana-pass-1')).status).toBe(200);
     expect((await s.owner('DELETE', `/users/${users.find((u) => u.role === 'owner')!.id}/2fa`)).status).toBe(400);
+
+    // Turning it off yourself takes a working code.
+    const again = (await login(s.anaEmail, 'ana-pass-1')).call;
+    const s2 = (await again('POST', '/2fa/setup')).body.secret;
+    const now = Math.floor(Date.now() / 30_000);
+    await again('POST', '/2fa/enable', { code: totp(s2, now) });
+    expect((await again('POST', '/2fa/disable', { code: totp(s2, now) })).status).toBe(400); // already used
+    expect((await again('POST', '/2fa/disable', { code: totp(s2, now + 1) })).body).toEqual({ enabled: false });
+    expect((await again('GET', '/2fa')).body).toEqual({ enabled: false, backupCodesLeft: 0 });
   });
 
   it('changes the password with the current one, signing out other sessions but not this one', async () => {

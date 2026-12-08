@@ -228,7 +228,7 @@ export function freeCode(code: string, taken: Set<string>) {
 
 const debitNormal = (t: AccountType) => t === 'asset' || t === 'expense';
 
-export type ApiEntry = { date: string; memo?: string; externalId: string; post: boolean; lines: { accountId: string; amount: string; description?: string }[] };
+type ApiEntry = { date: string; memo?: string; externalId: string; post: boolean; lines: { accountId: string; amount: string; description?: string }[] };
 
 /** Resolves refs to account ids, applies natural signs, and adds balancing offset lines. */
 export function finalize(entries: DraftEntry[], resolve: (ref: string) => Account | undefined) {

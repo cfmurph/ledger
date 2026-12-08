@@ -7,7 +7,7 @@ import { createEntry, date, EntryBody, id } from './entries.js';
 import { bookingRoutes } from './book.js';
 import { payRoutes } from './pay.js';
 import { taxRoutes } from './tax.js';
-import { salesRoutes } from './sales.js';
+import { salesRoutes, shopToday } from './sales.js';
 import { shopRoutes } from './shop.js';
 import { stripeRoutes } from './stripe.js';
 
@@ -110,7 +110,16 @@ export function buildApp(opts: { logger?: boolean } = {}) {
 
     // Row-level security narrows tenants to the caller's own row.
     app.get('/company', async (req, reply) => {
-      const row = await run(req, (trx) => trx.selectFrom('tenants').selectAll().executeTakeFirst(), ['owner', 'barber']);
+      const row = await run(
+        req,
+        (trx) =>
+          trx
+            .selectFrom('tenants')
+            .selectAll()
+            .select(sql<string | null>`(select locked_through::text from period_locks)`.as('locked_through'))
+            .executeTakeFirst(),
+        ['owner', 'barber'],
+      );
       return row ?? reply.code(404).send({ error: 'company not found' });
     });
 
@@ -203,14 +212,15 @@ export function buildApp(opts: { logger?: boolean } = {}) {
 
     app.put('/period-lock', (req) => {
       const b = z.object({ lockedThrough: date }).parse(req.body);
-      return run(req, (trx) =>
-        trx
+      return run(req, async (trx) => {
+        if (b.lockedThrough >= (await shopToday(trx))) throw httpError(400, "lock only days before today; today's sales still need booking");
+        return trx
           .insertInto('period_locks')
           .values({ locked_through: b.lockedThrough })
           .onConflict((oc) => oc.column('tenant_id').doUpdateSet({ locked_through: b.lockedThrough }))
           .returningAll()
-          .executeTakeFirstOrThrow(),
-      );
+          .executeTakeFirstOrThrow();
+      });
     });
 
     app.get('/reports/trial-balance', (req) => run(req, (trx) => trx.selectFrom('trial_balance').selectAll().execute()));

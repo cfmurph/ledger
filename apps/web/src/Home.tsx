@@ -10,7 +10,7 @@ type Month = { month: number; income: string; expenses: string };
 // shortcut: bank accounts found by name; switch to an account detail-type field when accounts get one.
 const isBank = (r: TrialRow) => r.type === 'asset' && /cash|bank|checking|chequing|savings/i.test(r.name);
 
-export function Home({ tenant, company }: { tenant: string; company: string }) {
+export function Home({ company }: { company: string }) {
   const [accounts, setAccounts] = useState<Account[]>();
   const [ytd, setYtd] = useState<Pnl>();
   const [months, setMonths] = useState<Month[]>([]);

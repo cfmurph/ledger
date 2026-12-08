@@ -76,7 +76,7 @@ const Booking = z.object({
 });
 
 /** Cloudflare Turnstile: checks a person, not a script, filled in the booking form. Off when TURNSTILE_SECRET_KEY isn't set (local dev). */
-export async function checkCaptcha(token: string | undefined, ip: string) {
+async function checkCaptcha(token: string | undefined, ip: string) {
   const secret = process.env.TURNSTILE_SECRET_KEY;
   if (!secret) return;
   if (!token) throw httpError(400, "please tick the box to show you're not a robot");

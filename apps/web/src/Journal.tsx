@@ -8,16 +8,16 @@ type Row = { accountId: string; debit: string; credit: string; description: stri
 const blank = (): Row => ({ accountId: '', debit: '', credit: '', description: '' });
 const blankRows = () => Array.from({ length: 4 }, blank);
 
-const useAccounts = (tenant: string, fail: (e: Error) => void) => {
+const useAccounts = (fail: (e: Error) => void) => {
   const [accounts, setAccounts] = useState<Account[]>();
   useEffect(() => void api<Account[]>('/accounts').then(setAccounts, fail), []);
   return accounts;
 };
 
-export function JournalForm({ tenant }: { tenant: string }) {
+export function JournalForm() {
   const [error, setError] = useState('');
   const fail = (e: unknown) => setError((e as Error).message);
-  const accounts = useAccounts(tenant, fail);
+  const accounts = useAccounts(fail);
   const [date, setDate] = useState(today);
   const [memo, setMemo] = useState('');
   const [rows, setRows] = useState(blankRows);
@@ -180,14 +180,14 @@ const sortValue: Record<SortKey, (e: Entry) => string | number | bigint> = {
   amount: (e) => toUnits(debitTotal(e)) ?? 0n,
 };
 
-export function JournalList({ tenant, account, q }: { tenant: string; account: string | null; q: string }) {
+export function JournalList({ account, q }: { account: string | null; q: string }) {
   const [entries, setEntries] = useState<Entry[]>();
   const [error, setError] = useState('');
   const [tab, setTab] = useState<Tab>('all');
   const [open, setOpen] = useState<string>();
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'date', desc: true });
   const fail = (e: unknown) => setError((e as Error).message);
-  const accounts = useAccounts(tenant, fail) ?? [];
+  const accounts = useAccounts(fail) ?? [];
   const load = () => api<Entry[]>('/entries').then(setEntries, fail);
   useEffect(() => void load(), []);
 

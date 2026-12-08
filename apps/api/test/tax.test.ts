@@ -40,6 +40,7 @@ describe('GST', () => {
 
     expect((await call('POST', '/reports/gst/pay', { from, to: today })).status).toBe(201);
     expect((await call('POST', '/reports/gst/pay', { from, to: today })).status).toBe(409);
+    expect((await call('GET', `/reports/tax-pack?year=${today.slice(0, 4)}`)).body.gst).toEqual([{ from, to: today, filed: today }]);
     const overlap = await call('POST', '/reports/gst/pay', { from: today, to: `${today.slice(0, 7)}-28` }); // would count the same sales again
     expect(overlap.body.error).toBe(`this overlaps the GST return already recorded for ${from} to ${today}`);
     expect((await call('GET', `/reports/gst?from=${from}&to=${today}`)).body).toMatchObject({ line105: '43.0000', line109: '34.0000' }); // the payment isn't counted
@@ -102,6 +103,15 @@ describe('year-end tax pack', () => {
       `Profit before ${year}-07-01 went to "Owner" because no shares were set before then; set shares from ${year}-01-01.`,
       "This is a partnership: each partner reports their share on their own T2125. A T5013 return is needed only above CRA's size thresholds.",
     ]);
+  });
+
+  it('adds standard accounts a shop made before they existed', async () => {
+    const s = await signup(app);
+    const call = caller(app, s.cookie);
+    await db.deleteFrom('accounts').where('tenant_id', '=', s.tenantId).where('code', '=', '1410').execute(); // as if made before GST tracking
+    const supplies = (await call('GET', '/accounts')).body.find((a: { code: string }) => a.code === '6700').id;
+    expect((await call('POST', '/expenses', { key: crypto.randomUUID(), account_id: supplies, amount: '10', gst: '0.5', paid_from: 'cash' })).status).toBe(201);
+    expect((await call('GET', '/accounts')).body.some((a: { code: string }) => a.code === '1410')).toBe(true);
   });
 
   it('gives two employees with the same name their own T4', async () => {

@@ -13,7 +13,7 @@ export const EntryBody = z.object({
 });
 
 type Line = z.infer<typeof EntryBody>['lines'][number] & { staffId?: string };
-export type NewEntry = Omit<z.infer<typeof EntryBody>, 'lines'> & { lines: Line[]; externalId?: string; source?: string };
+type NewEntry = Omit<z.infer<typeof EntryBody>, 'lines'> & { lines: Line[]; externalId?: string; source?: string };
 
 /** The one path that writes journal entries; the database triggers check balance, locks and tenancy. */
 export async function createEntry(trx: Transaction<DB>, b: NewEntry, post = false) {

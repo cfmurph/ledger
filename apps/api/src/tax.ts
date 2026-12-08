@@ -16,7 +16,7 @@ const Period = z.object({ from: date, to: date }).refine((p) => p.from <= p.to, 
  * GST return (GST34) lines for a period, from posted entries; GST payments themselves are left out.
  * 101 sales and other revenue, 105 GST collected, 108 input tax credits, 109 net tax (negative = refund).
  */
-export async function gstReturn(trx: Trx, from: string, to: string) {
+async function gstReturn(trx: Trx, from: string, to: string) {
   const { rows } = await sql<{ l101: string; l105: string; l108: string }>`
     select coalesce(-sum(l.amount) filter (where a.type = 'income'), 0) as l101,
            coalesce(-sum(l.amount) filter (where a.code = ${SHOP_ACCOUNTS.salesTax.code}), 0) as l105,
@@ -33,7 +33,7 @@ export async function gstReturn(trx: Trx, from: string, to: string) {
 type Share = { name: string; share: string };
 
 /** Income lines (8000, 8230) take income accounts; every other line takes expense accounts. */
-export const lineType = (line: string) => (line < '8300' ? 'income' : 'expense');
+const lineType = (line: string) => (line < '8300' ? 'income' : 'expense');
 
 /** Splits an amount by percent shares, rounded half-up to the cent; the last partner takes the rounding left over. */
 export function splitByShares(amount: bigint, shares: Share[]) {
@@ -46,7 +46,7 @@ export function splitByShares(amount: bigint, shares: Share[]) {
 }
 
 /** Everything the accountant needs for one calendar year: T2125, partner split, T4s, GST, booth renters, and loose ends. */
-export async function taxPack(trx: Trx, year: number) {
+async function taxPack(trx: Trx, year: number) {
   const from = `${year}-01-01`;
   const to = `${year}-12-31`;
   const n = (v: unknown) => toUnits(String(v ?? '0'));

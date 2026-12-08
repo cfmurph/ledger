@@ -85,16 +85,16 @@ export function App() {
   }, []);
 
   const screens: Record<string, ReactNode> = {
-    '': me?.role === 'barber' && companyRow ? <Calendar me={me} company={companyRow} /> : <Home tenant={tenant} company={company} />,
+    '': me?.role === 'barber' && companyRow ? <Calendar me={me} company={companyRow} /> : <Home company={company} />,
     calendar: me && companyRow && <Calendar me={me} company={companyRow} date={params.get('date') ?? undefined} />,
-    accounts: <Accounts tenant={tenant} />,
+    accounts: <Accounts />,
     journal:
       sub === 'new' ? (
-        <JournalForm tenant={tenant} />
+        <JournalForm />
       ) : (
-        <JournalList tenant={tenant} account={params.get('account')} q={params.get('q') ?? ''} />
+        <JournalList account={params.get('account')} q={params.get('q') ?? ''} />
       ),
-    reports: sub === 'gst' ? companyRow && <Gst company={companyRow} /> : sub === 'tax-pack' ? <TaxPack /> : sub ? <ReportView tenant={tenant} name={sub} company={company} /> : <ReportList />,
+    reports: sub === 'gst' ? companyRow && <Gst company={companyRow} /> : sub === 'tax-pack' ? <TaxPack /> : sub ? <ReportView name={sub} company={company} /> : <ReportList />,
     expense: companyRow && <Expense company={companyRow} />,
     import: <Import tenant={tenant} />,
     settings: companyRow && me && <Settings company={companyRow} me={me} onSaved={load} />,

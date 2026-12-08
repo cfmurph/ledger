@@ -88,6 +88,16 @@ describe('barber pay', () => {
     expect([tb['2200'], tb['2300']]).toEqual([undefined, undefined]); // each liability cleared, not offset against the other
   });
 
+  it("pays out a booth renter's sales and tips once, with no deductions", async () => {
+    const s = await setup();
+    await s.sell(s.bo, '5');
+    expect((await s.call('POST', `/barbers/${s.bo}/pay`, { paid_from: 'cash' })).status).toBe(201);
+    expect((await s.statement()).Bo).toMatchObject({ paid: '45.0000', owed: '0.0000' });
+    expect((await s.call('POST', `/barbers/${s.bo}/pay`, { paid_from: 'cash' })).body.error).toBe('nothing owed to Bo'); // double click
+    const tb = await s.tb();
+    expect([tb['2200'], tb['2300'], tb['1010']]).toEqual([undefined, undefined, undefined]); // 45 in, 45 out
+  });
+
   it('shows a barber only their own statement', async () => {
     const s = await setup();
     const email = `ana${Date.now()}@test.dev`;

@@ -12,7 +12,7 @@ const plural: Record<AccountType, string> = {
   expense: 'Expenses',
 };
 
-export function Accounts({ tenant }: { tenant: string }) {
+export function Accounts() {
   const [accounts, setAccounts] = useState<Account[]>();
   const [balances, setBalances] = useState<Record<string, string>>({});
   const [search, setSearch] = useState('');

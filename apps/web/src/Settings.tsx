@@ -65,9 +65,40 @@ export function Settings({ company, me, onSaved }: { company: Company; me: Me; o
           </div>
         </form>
       </section>
+      <LockBooks company={company} onSaved={onSaved} />
       <CardReader />
       <Logins me={me} />
     </>
+  );
+}
+
+/** Locks filed periods: nothing can be added, changed or reversed on or before the date. */
+function LockBooks({ company, onSaved }: { company: Company; onSaved: () => void }) {
+  const [error, setError] = useState('');
+  async function save(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    try {
+      await api('/period-lock', { lockedThrough: new FormData(e.currentTarget).get('lockedThrough') }, 'PUT');
+      setError('');
+      toast('Books locked.');
+      onSaved();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+  return (
+    <section className="card">
+      <h2>Lock the books</h2>
+      <p className="muted">After filing a GST return or a tax year, lock it so no sale, expense or pay can change what you filed.</p>
+      <form className="row" onSubmit={save}>
+        <label className="field">
+          Locked through
+          <input name="lockedThrough" type="date" required defaultValue={company.locked_through ?? ''} />
+        </label>
+        <button className="button">Lock</button>
+      </form>
+      {error && <p role="alert">{error}</p>}
+    </section>
   );
 }
 
@@ -202,12 +233,21 @@ function Logins({ me }: { me: Me }) {
               </td>
               <td className="num">
                 {u.role !== 'owner' && u.two_step && (
-                  <button className="link" onClick={() => confirm(`Turn off two-step sign-in for ${u.email}? Do this if they lost their phone.`) && act(api(`/users/${u.id}/2fa`, undefined, 'DELETE'), `Two-step sign-in is off for ${u.email}.`)}>
+                  <button
+                    className="link"
+                    onClick={() =>
+                      confirm(`Turn off two-step sign-in for ${u.email}? Do this if they lost their phone.`) &&
+                      act(api(`/users/${u.id}/2fa`, undefined, 'DELETE'), `Two-step sign-in is off for ${u.email}.`)
+                    }
+                  >
                     Turn off 2-step
                   </button>
                 )}{' '}
                 {u.role !== 'owner' && u.id !== me.userId && (
-                  <button className="link" onClick={() => confirm(`Remove ${u.email}'s sign-in?`) && act(api(`/users/${u.id}`, undefined, 'DELETE'), `${u.email} can no longer sign in.`)}>
+                  <button
+                    className="link"
+                    onClick={() => confirm(`Remove ${u.email}'s sign-in?`) && act(api(`/users/${u.id}`, undefined, 'DELETE'), `${u.email} can no longer sign in.`)}
+                  >
                     Remove
                   </button>
                 )}

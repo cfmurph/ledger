@@ -1,0 +1,72 @@
+import type { ReactElement } from 'react';
+import { renderToString } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
+import type { Company, Me } from './api';
+
+// The screens read the page address and saved preferences while drawing; tests run outside a browser.
+vi.hoisted(() => {
+  const saved = new Map<string, string>();
+  Object.assign(globalThis, {
+    location: { hash: '', origin: 'http://shop.test', pathname: '/' },
+    localStorage: { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => saved.set(k, v) },
+  });
+});
+
+const { Accounts } = await import('./Accounts');
+const { BarberPay } = await import('./BarberPay');
+const { Calendar } = await import('./Calendar');
+const { Products, Services } = await import('./Catalog');
+const { Checkout } = await import('./Checkout');
+const { Close } = await import('./Close');
+const { Home } = await import('./Home');
+const { Inventory } = await import('./Inventory');
+const { JournalForm, JournalList } = await import('./Journal');
+const { Login } = await import('./Login');
+const { ReportList, ReportView } = await import('./Reports');
+const { Security } = await import('./Security');
+const { Settings } = await import('./Settings');
+const { Expense, Gst, TaxPack } = await import('./Tax');
+const { Team } = await import('./Team');
+const { Book } = await import('./book/Book');
+const { Import } = await import('./import/Import');
+
+const company: Company = { id: '1', name: 'Bow River Barbers', slug: 'bow-river', timezone: 'America/Edmonton', sales_tax_rate: '0.05000', gst_number: null, gst_period: 'quarterly', locked_through: null };
+const owner: Me = { userId: '1', tenantId: '1', role: 'owner', staffId: null };
+const barber: Me = { userId: '2', tenantId: '1', role: 'barber', staffId: '7' };
+
+// Each screen's first draw, before its data loads. Catches screens that crash on open.
+const screens: Record<string, ReactElement> = {
+  accounts: <Accounts />,
+  'barber pay (owner)': <BarberPay me={owner} />,
+  'barber pay (barber)': <BarberPay me={barber} />,
+  calendar: <Calendar me={owner} company={company} date="2026-12-08" />,
+  services: <Services />,
+  'services (read only)': <Services readOnly />,
+  products: <Products readOnly />,
+  checkout: <Checkout me={owner} company={company} prefill={{}} />,
+  close: <Close />,
+  home: <Home company="Bow River Barbers" />,
+  inventory: <Inventory />,
+  'new journal entry': <JournalForm />,
+  journal: <JournalList account={null} q="" />,
+  login: <Login onDone={() => {}} />,
+  reports: <ReportList />,
+  'profit and loss': <ReportView name="pnl" company="Bow River Barbers" />,
+  security: <Security />,
+  settings: <Settings company={company} me={owner} onSaved={() => {}} />,
+  'GST return': <Gst company={company} />,
+  expense: <Expense company={company} />,
+  'tax pack': <TaxPack />,
+  team: <Team />,
+  'booking page': <Book />,
+  import: <Import tenant="1" />,
+};
+
+describe('every screen draws', () => {
+  for (const [name, el] of Object.entries(screens)) it(name, () => expect(() => renderToString(el)).not.toThrow());
+
+  it('shows the sign-in form, and the lock date in settings', () => {
+    expect(renderToString(screens.login)).toContain('Forgot your password?');
+    expect(renderToString(<Settings company={{ ...company, locked_through: '2026-09-30' }} me={owner} onSaved={() => {}} />)).toContain('value="2026-09-30"');
+  });
+});

@@ -121,7 +121,9 @@ describe('ledger', () => {
 
   it('refuses to post into a locked period', async () => {
     const { tenant, acct } = await newTenant();
+    expect((await call(tenant, 'PUT', '/period-lock', { lockedThrough: '2999-01-01' })).status).toBe(400); // would block today's sales
     expect((await call(tenant, 'PUT', '/period-lock', { lockedThrough: '2026-01-31' })).status).toBe(200);
+    expect((await call(tenant, 'GET', '/company')).body.locked_through).toBe('2026-01-31');
     const locked = await entry(tenant, '2026-01-31', [[acct.cash, '10'], [acct.revenue, '-10']]);
     expect(locked.posted?.status).toBe(400);
     expect(locked.posted?.body.error).toMatch(/locked through 2026-01-31/);

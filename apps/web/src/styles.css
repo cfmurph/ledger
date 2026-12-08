@@ -1418,13 +1418,6 @@ tr.muted td {
   align-items: center;
   gap: 8px;
 }
-.menu-note {
-  display: block;
-  padding: 8px 12px;
-  color: var(--muted);
-  font-size: 12px;
-  max-width: 220px;
-}
 .close-totals {
   max-width: 420px;
   margin: 14px 0;

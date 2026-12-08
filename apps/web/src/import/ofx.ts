@@ -1,7 +1,7 @@
 // OFX bank/card statements: 1.x SGML (leaf tags often unclosed) and 2.x XML. QFX and Web Connect .qbo are OFX too.
 import { parseAmount, parseDate } from './normalize';
 
-export type OfxTxn = { date: string; amount: string; fitid: string; payee: string; memo: string };
+type OfxTxn = { date: string; amount: string; fitid: string; payee: string; memo: string };
 export type Ofx = { kind: 'ofx'; format: string; accountId: string; currency: string; transactions: OfxTxn[]; issues: string[] };
 
 const entities: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };

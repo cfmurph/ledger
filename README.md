@@ -9,12 +9,14 @@ pnpm test         # same, on a fresh in-memory database
 pnpm db:types     # regenerate apps/api/src/db-types.ts from the migrations
 ```
 
+GitHub Actions (`.github/workflows/checks.yml`) runs the typecheck, every test and the web build on each push and pull request, and daily at 4 a.m. Alberta time.
+
 No Docker needed: dev and tests run [PGlite](https://pglite.dev), Postgres compiled to WebAssembly, behind a local Postgres socket (`scripts/pglite.mjs`). `psql postgres://postgres:postgres@localhost:5435/postgres` works while `pnpm dev` runs.
 PGlite is a single session shared by every client, so the app uses one connection, and a `SET` (or a restore script's header) run from psql changes the app's session too; restart `pnpm dev` afterwards. COPY isn't supported, so load dumps made with `pg_dump --inserts`.
 Production needs a real Postgres 17+: set `DATABASE_URL` (and leave `DB_POOL_MAX` unset), then `pnpm db:migrate`.
 
 ## Rules the database enforces
-- Entries start as drafts. Posting requires ≥ 2 lines that sum to exactly 0 and a date after the tenant's period lock.
+- Entries start as drafts. Posting requires ≥ 2 lines that sum to exactly 0 and a date after the tenant's period lock (Settings → Lock the books; only days before today).
 - Posted entries and their lines never change. Corrections use `POST /entries/:id/reverse`.
 - Money is `numeric(19,4)` and travels as strings (`"249.99"`), never floats. Positive = debit, negative = credit.
 - Every request runs as `ledger_app` with `app.tenant_id` set, so row-level security hides other tenants.
@@ -37,9 +39,8 @@ Sign up (`POST /signup` creates the shop, its owner login and a barber-shop char
   - Free times come from each barber's weekly hours minus their bookings, on a 15-minute grid, in the shop's time zone.
   - Booking locks the barber's row, so two customers can't take the same time.
   - Public routes: `GET /public/:slug`, `GET /public/:slug/slots?service=&staff=&date=`, `POST /public/:slug/appointments`, `POST /public/appointments/cancel`.
-  - There's no rate limit or captcha yet. Add both before advertising the link.
 - **Card payments** use Stripe Terminal. One Stripe account serves the deployment, and each shop's card sales are told apart by their PaymentIntent.
-  - Put `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` in `apps/api/.env` (git ignores it). Connect a reader in Settings. In test mode, the code `simulated-wpe` adds a simulated reader, and Checkout offers a "Simulate a card tap" button.
+  - Put `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` in `apps/api/.env` (git ignores it). Charges are in Canadian dollars (set `STRIPE_CURRENCY` to change it). Connect a reader in Settings. In test mode, the code `simulated-wpe` adds a simulated reader, and Checkout offers a "Simulate a card tap" button.
   - Locally, forward webhooks with `stripe listen --forward-to localhost:3000/webhooks/stripe`, and use the `whsec_…` secret it prints.
   - A card sale stays open until `payment_intent.succeeded` arrives; then it posts like a cash sale, debiting Stripe clearing.
   - `charge.refunded` (full refunds only) reverses the sale.

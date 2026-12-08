@@ -59,7 +59,7 @@ export function ReportList() {
 type Pnl = { rows: ReportRow[]; netIncome: string };
 type Bs = { rows: ReportRow[]; assets: string; liabilitiesAndEquity: string };
 
-export function ReportView({ tenant, name, company }: { tenant: string; name: string; company: string }) {
+export function ReportView({ name, company }: { name: string; company: string }) {
   const [preset, setPreset] = useState<Period>('this-year');
   const [custom, setCustom] = useState(period('this-year'));
   const { from, to } = preset === 'custom' ? custom : period(preset);

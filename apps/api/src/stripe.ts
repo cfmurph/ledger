@@ -127,7 +127,7 @@ export function stripeRoutes(app: FastifyInstance) {
         city: z.string().trim().min(1),
         state: z.string().trim().max(50).default(''),
         postal_code: z.string().trim().min(1),
-        country: z.string().trim().length(2).default('US'),
+        country: z.string().trim().length(2).default('CA'),
       })
       .parse(req.body);
     const shop = await run(req, (trx) => trx.selectFrom('tenants').select(['id', 'name', 'stripe_location_id']).executeTakeFirstOrThrow());
@@ -164,7 +164,7 @@ export function stripeRoutes(app: FastifyInstance) {
         await stripe().paymentIntents.create(
           {
             amount: toCents(sale.total),
-            currency: process.env.STRIPE_CURRENCY ?? 'usd', // shortcut: one currency per deployment
+            currency: process.env.STRIPE_CURRENCY ?? 'cad', // shortcut: one currency per deployment (Canadian shops)
             allowed_payment_method_types: ['card_present'],
             capture_method: 'automatic',
             metadata: { tenant_id: shop.id, sale_id: sale.id },
