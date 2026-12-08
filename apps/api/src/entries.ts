@@ -12,7 +12,8 @@ export const EntryBody = z.object({
   lines: z.array(z.object({ accountId: id, amount: money, description: z.string().optional() })).min(1),
 });
 
-export type NewEntry = z.infer<typeof EntryBody> & { externalId?: string; source?: string };
+type Line = z.infer<typeof EntryBody>['lines'][number] & { staffId?: string };
+export type NewEntry = Omit<z.infer<typeof EntryBody>, 'lines'> & { lines: Line[]; externalId?: string; source?: string };
 
 /** The one path that writes journal entries; the database triggers check balance, locks and tenancy. */
 export async function createEntry(trx: Transaction<DB>, b: NewEntry, post = false) {
@@ -24,7 +25,7 @@ export async function createEntry(trx: Transaction<DB>, b: NewEntry, post = fals
   const lines = await trx
     .insertInto('journal_lines')
     .values(
-      b.lines.map((l) => ({ entry_id: e.id, account_id: l.accountId, amount: l.amount, description: l.description || null })),
+      b.lines.map((l) => ({ entry_id: e.id, account_id: l.accountId, amount: l.amount, description: l.description || null, staff_id: l.staffId ?? null })),
     )
     .returningAll()
     .execute();

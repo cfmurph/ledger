@@ -3,6 +3,7 @@ import { sql } from 'kysely';
 import { z, ZodError } from 'zod';
 import { authRoutes, httpError, run, sessionOf } from './auth.js';
 import { createEntry, date, EntryBody, id } from './entries.js';
+import { salesRoutes } from './sales.js';
 import { shopRoutes } from './shop.js';
 
 const AccountBody = z.object({
@@ -49,6 +50,7 @@ export function buildApp(opts: { logger?: boolean } = {}) {
   app.get('/', () => ({ status: 'ok', note: 'API only; sign in with POST /login, then call the routes in the README' }));
   authRoutes(app);
   shopRoutes(app);
+  salesRoutes(app);
 
   app.get('/me', (req) => ({ ...req.session }));
 

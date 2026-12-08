@@ -1,0 +1,242 @@
+import { useEffect, useState } from 'react';
+import { api, type Company, type Me, type Product, type Sale, type Service, type Staff } from './api';
+import { fmt, fromUnits, sum, timesRate, toUnits } from './money';
+import { Empty, PageHeader, toast } from './ui';
+
+type Item = { key: string; service_id?: string; product_id?: string; name: string; price: string; taxable: boolean; qty: number };
+const tipPresets = ['0', '15', '20', '25'];
+
+/** Ring up services and products for one barber, add a tip, take payment. */
+export function Checkout({ me, company, prefill }: { me: Me; company: Company; prefill?: { staff?: string; service?: string; customer?: string; appointment?: string } }) {
+  const [staff, setStaff] = useState<Staff[]>([]);
+  const [services, setServices] = useState<Service[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [sales, setSales] = useState<Sale[]>([]);
+  const [barber, setBarber] = useState(prefill?.staff ?? '');
+  const [customer, setCustomer] = useState(prefill?.customer ?? '');
+  const [cart, setCart] = useState<Item[]>([]);
+  const [tipPct, setTipPct] = useState('20');
+  const [customTip, setCustomTip] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const owner = me.role === 'owner';
+
+  const loadSales = () => api<Sale[]>('/sales').then(setSales, (e: Error) => setError(e.message));
+  useEffect(() => {
+    const fail = (e: Error) => setError(e.message);
+    if (owner) api<Staff[]>('/staff').then((s) => setStaff(s.filter((x) => x.active)), fail);
+    api<Service[]>('/services').then((s) => {
+      const active = s.filter((x) => x.active);
+      setServices(active);
+      const pre = active.find((x) => x.id === prefill?.service);
+      if (pre) add({ key: `s${pre.id}`, service_id: pre.id, name: pre.name, price: pre.price, taxable: pre.taxable, qty: 1 });
+    }, fail);
+    api<Product[]>('/products').then((p) => setProducts(p.filter((x) => x.active)), fail);
+    loadSales();
+  }, []);
+
+  function add(item: Item) {
+    setCart((c) => (c.some((x) => x.key === item.key) ? c.map((x) => (x.key === item.key ? { ...x, qty: x.qty + 1 } : x)) : [...c, item]));
+  }
+  const setQty = (key: string, qty: number) => setCart((c) => (qty < 1 ? c.filter((x) => x.key !== key) : c.map((x) => (x.key === key ? { ...x, qty } : x))));
+
+  // A preview with the API's rounding; the API prices the sale itself from the catalog.
+  const amounts = cart.map((i) => ({ ...i, amount: fromUnits((toUnits(i.price) ?? 0n) * BigInt(i.qty)) }));
+  const subtotal = sum(amounts.map((a) => a.amount));
+  const tax = timesRate(sum(amounts.filter((a) => a.taxable).map((a) => a.amount)), company.sales_tax_rate);
+  const tip = tipPct === 'custom' ? customTip.trim() || '0' : timesRate(subtotal, String(Number(tipPct) / 100));
+  const tipValid = (toUnits(tip) ?? -1n) >= 0n;
+  const total = sum([subtotal, tax, tipValid ? tip : '0']);
+
+  async function pay(method: 'cash' | 'card') {
+    setBusy(true);
+    try {
+      const sale = await api<Sale>('/sales', {
+        staff_id: owner ? barber : undefined,
+        customer: customer || undefined,
+        items: cart.map((i) => ({ service_id: i.service_id, product_id: i.product_id, qty: i.qty })),
+        tip: fromUnits(toUnits(tip) ?? 0n),
+        method,
+        appointment_id: prefill?.appointment,
+      });
+      toast(`Sale #${sale.id}: ${fmt(sale.total)} ${sale.status === 'paid' ? 'paid' : 'waiting for the card reader'}.`);
+      setCart([]);
+      setCustomer('');
+      setError('');
+      loadSales();
+      api<Product[]>('/products').then((p) => setProducts(p.filter((x) => x.active)));
+      if (prefill?.appointment) location.hash = '#/calendar';
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function refund(s: Sale) {
+    if (!confirm(`Refund sale #${s.id} (${fmt(s.total)})? Its products go back in stock.`)) return;
+    try {
+      await api(`/sales/${s.id}/refund`, {});
+      toast(`Sale #${s.id} refunded.`);
+      loadSales();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  return (
+    <>
+      <PageHeader title="Checkout" />
+      {error && <p role="alert">{error}</p>}
+      <div className="checkout">
+        <div className="checkout-pick">
+          <section className="card">
+            <h2>Services</h2>
+            <div className="tiles">
+              {services.map((s) => (
+                <button key={s.id} className="tile" onClick={() => add({ key: `s${s.id}`, service_id: s.id, name: s.name, price: s.price, taxable: s.taxable, qty: 1 })}>
+                  <span>{s.name}</span>
+                  <span className="muted">{fmt(s.price)}</span>
+                </button>
+              ))}
+              {!services.length && <p className="muted">Add services first.</p>}
+            </div>
+          </section>
+          <section className="card">
+            <h2>Products</h2>
+            <div className="tiles">
+              {products.map((p) => (
+                <button key={p.id} className="tile" onClick={() => add({ key: `p${p.id}`, product_id: p.id, name: p.name, price: p.price, taxable: p.taxable, qty: 1 })}>
+                  <span>{p.name}</span>
+                  <span className="muted">
+                    {fmt(p.price)} · {p.on_hand} in stock
+                  </span>
+                </button>
+              ))}
+              {!products.length && <p className="muted">No products for sale.</p>}
+            </div>
+          </section>
+        </div>
+
+        <section className="card ticket" aria-label="Current sale">
+          {owner && (
+            <label className="field">
+              Barber
+              <select value={barber} onChange={(e) => setBarber(e.target.value)}>
+                <option value="">Choose a barber</option>
+                {staff.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <label className="field">
+            Customer (optional)
+            <input value={customer} onChange={(e) => setCustomer(e.target.value)} />
+          </label>
+
+          {cart.length ? (
+            <table className="compact">
+              <tbody>
+                {amounts.map((i) => (
+                  <tr key={i.key}>
+                    <td>{i.name}</td>
+                    <td className="qty">
+                      <button className="icon-button" aria-label={`One less ${i.name}`} onClick={() => setQty(i.key, i.qty - 1)}>
+                        −
+                      </button>
+                      {i.qty}
+                      <button className="icon-button" aria-label={`One more ${i.name}`} onClick={() => setQty(i.key, i.qty + 1)}>
+                        +
+                      </button>
+                    </td>
+                    <td className="num">{fmt(i.amount)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <p className="muted">Tap a service or product to add it.</p>
+          )}
+
+          <div className="tip" role="group" aria-label="Tip">
+            <span className="field">Tip</span>
+            <div className="segmented">
+              {tipPresets.map((p) => (
+                <button key={p} aria-pressed={tipPct === p} onClick={() => setTipPct(p)}>
+                  {p === '0' ? 'None' : `${p}%`}
+                </button>
+              ))}
+              <button aria-pressed={tipPct === 'custom'} onClick={() => setTipPct('custom')}>
+                Other
+              </button>
+            </div>
+            {tipPct === 'custom' && <input aria-label="Tip amount" inputMode="decimal" value={customTip} onChange={(e) => setCustomTip(e.target.value)} placeholder="0.00" />}
+          </div>
+
+          <dl className="totals">
+            <dt>Subtotal</dt>
+            <dd>{fmt(subtotal)}</dd>
+            <dt>Sales tax</dt>
+            <dd>{fmt(tax)}</dd>
+            <dt>Tip</dt>
+            <dd>{tipValid ? fmt(tip) : '—'}</dd>
+            <dt className="total">Total</dt>
+            <dd className="total">{fmt(total)}</dd>
+          </dl>
+          <div className="row">
+            <button className="button primary grow" disabled={busy || !cart.length || !tipValid || (owner && !barber)} onClick={() => pay('cash')}>
+              Paid in cash
+            </button>
+          </div>
+        </section>
+      </div>
+
+      <section className="card flush">
+        <div className="card-head">
+          <h2>Today's sales</h2>
+        </div>
+        {sales.length ? (
+          <table className="list-table">
+            <thead>
+              <tr>
+                <th>Sale</th>
+                <th>Barber</th>
+                <th>Items</th>
+                <th>Paid</th>
+                <th className="num">Total</th>
+                <th className="c-del" />
+              </tr>
+            </thead>
+            <tbody>
+              {sales.map((s) => (
+                <tr key={s.id}>
+                  <td>
+                    #{s.id} {s.customer && <span className="muted">· {s.customer}</span>}
+                  </td>
+                  <td>{s.staff_name}</td>
+                  <td className="muted">{s.lines.map((l) => (l.qty > 1 ? `${l.qty} × ${l.name}` : l.name)).join(', ')}</td>
+                  <td>
+                    <span className={`pill ${s.status === 'paid' ? 'posted' : 'draft'}`}>{s.status === 'paid' ? s.method : s.status}</span>
+                  </td>
+                  <td className="num">{fmt(s.total)}</td>
+                  <td>
+                    {owner && s.status === 'paid' && (
+                      <button className="link" onClick={() => refund(s)}>
+                        Refund
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <Empty title="No sales yet today" />
+        )}
+      </section>
+    </>
+  );
+}

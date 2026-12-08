@@ -8,7 +8,7 @@ import type { DB } from './db-types.js';
 import { SHOP_ACCOUNTS } from './shop/accounts.js';
 
 export type Role = 'owner' | 'barber';
-export type Session = { userId: string; tenantId: string; role: Role };
+export type Session = { userId: string; tenantId: string; role: Role; staffId: string | null };
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -52,7 +52,7 @@ export async function sessionOf(req: FastifyRequest): Promise<Session | undefine
   const row = await db
     .selectFrom('sessions')
     .innerJoin('users', 'users.id', 'sessions.user_id')
-    .select(['users.id as userId', 'users.tenant_id as tenantId', 'users.role'])
+    .select(['users.id as userId', 'users.tenant_id as tenantId', 'users.role', 'users.staff_id as staffId'])
     .where('sessions.token_hash', '=', sha256(token))
     .where('sessions.expires_at', '>', sql<Date>`now()`)
     .executeTakeFirst();

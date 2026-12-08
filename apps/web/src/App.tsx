@@ -2,6 +2,8 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Accounts } from './Accounts';
 import { api, type Company, type Me } from './api';
 import { Products, Services } from './Catalog';
+import { Checkout } from './Checkout';
+import { Inventory } from './Inventory';
 import { Home } from './Home';
 import { Import } from './import/Import';
 import { JournalForm, JournalList } from './Journal';
@@ -14,6 +16,7 @@ import { closeMenu, Empty, Icon, Toasts } from './ui';
 // Barbers see only the shop screens; the books are the owner's.
 const nav = [
   { href: '#/', label: 'Home', icon: Icon.Home },
+  { href: '#/checkout', label: 'Checkout', icon: Icon.Register, barber: true },
   { href: '#/team', label: 'Team', icon: Icon.Team },
   { href: '#/services', label: 'Services', icon: Icon.Scissors, barber: true },
   { href: '#/products', label: 'Products', icon: Icon.Box, barber: true },
@@ -74,7 +77,7 @@ export function App() {
   }, []);
 
   const screens: Record<string, ReactNode> = {
-    '': me?.role === 'barber' ? <Services readOnly /> : <Home tenant={tenant} company={company} />,
+    '': me?.role === 'barber' && companyRow ? <Checkout me={me} company={companyRow} /> : <Home tenant={tenant} company={company} />,
     accounts: <Accounts tenant={tenant} />,
     journal:
       sub === 'new' ? (
@@ -87,7 +90,8 @@ export function App() {
     settings: companyRow && <Settings company={companyRow} onSaved={load} />,
     team: <Team />,
     services: <Services readOnly={me?.role !== 'owner'} />,
-    products: <Products readOnly={me?.role !== 'owner'} />,
+    products: me?.role === 'owner' ? <Inventory /> : <Products readOnly />,
+    checkout: me && companyRow && <Checkout me={me} company={companyRow} prefill={Object.fromEntries(params)} />,
   };
 
   if (me === undefined) return null;

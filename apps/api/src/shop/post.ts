@@ -1,0 +1,68 @@
+// Pure pricing and posting for shop sales: no database, so every rule here is unit-tested.
+import type { ShopAccount } from './accounts.js';
+
+// Exact money as BigInt ten-thousandths, matching numeric(19,4). (Same scheme as apps/web/src/money.ts.)
+const SCALE = 10000n;
+export function toUnits(s: string): bigint {
+  const m = /^(-?)(\d+)(?:\.(\d{0,4}))?$/.exec(s.trim());
+  if (!m) throw new Error(`not an amount: ${s}`);
+  const u = BigInt(m[2]) * SCALE + BigInt((m[3] ?? '').padEnd(4, '0'));
+  return m[1] ? -u : u;
+}
+export function fromUnits(u: bigint): string {
+  const abs = u < 0n ? -u : u;
+  return `${u < 0n ? '-' : ''}${abs / SCALE}.${(abs % SCALE).toString().padStart(4, '0')}`;
+}
+/** n / d rounded half away from zero (n, d > 0 in practice). */
+const divRound = (n: bigint, d: bigint) => (n >= 0n ? (2n * n + d) / (2n * d) : -((-2n * n + d) / (2n * d)));
+/** amount × (rate ÷ divisor), rounded half-up to whole cents. rate is a decimal string like '0.0825' or '45.00'. */
+function mulToCents(amount: bigint, rate: string, divisor = 1n) {
+  const [i, f = ''] = rate.split('.');
+  return divRound(amount * BigInt(i + f), 10n ** BigInt(f.length) * divisor * 100n) * 100n;
+}
+
+export type PricedLine = { kind: 'service' | 'product'; amount: string; taxable: boolean; qty: number; unitCost?: string };
+export type Pay = { pay_type: 'commission' | 'booth_rent' | 'hourly'; commission_pct: string; name: string };
+
+/** Subtotal, tax (rounded half-up once per sale, to the cent) and total. Tips are never taxed. */
+export function priceSale(lines: Pick<PricedLine, 'amount' | 'taxable'>[], taxRate: string, tip: string) {
+  const subtotal = lines.reduce((s, l) => s + toUnits(l.amount), 0n);
+  const taxable = lines.filter((l) => l.taxable).reduce((s, l) => s + toUnits(l.amount), 0n);
+  const tax = mulToCents(taxable, taxRate);
+  const t = toUnits(tip);
+  return { subtotal: fromUnits(subtotal), tax: fromUnits(tax), tip: fromUnits(t), total: fromUnits(subtotal + tax + t) };
+}
+
+export type DraftLine = { account: ShopAccount; amount: string; description: string; staff?: boolean };
+
+/**
+ * One balanced journal entry for a paid sale (positive = debit):
+ * money in; service and product income; sales tax; the barber's tip; cost of goods sold;
+ * a commission barber's cut; a booth renter's services belong to them, not the shop.
+ */
+export function saleEntry(
+  sale: { subtotal: string; tax: string; tip: string; total: string },
+  lines: PricedLine[],
+  staff: Pay,
+  method: 'cash' | 'card',
+): DraftLine[] {
+  const sum = (ls: PricedLine[]) => ls.reduce((s, l) => s + toUnits(l.amount), 0n);
+  const services = sum(lines.filter((l) => l.kind === 'service'));
+  const products = sum(lines.filter((l) => l.kind === 'product'));
+  const cost = lines.reduce((s, l) => s + (l.unitCost ? toUnits(l.unitCost) * BigInt(l.qty) : 0n), 0n);
+  const commission = staff.pay_type === 'commission' ? mulToCents(services, staff.commission_pct, 100n) : 0n;
+  const booth = staff.pay_type === 'booth_rent';
+
+  const out: [ShopAccount, bigint, string, boolean?][] = [
+    [method === 'cash' ? 'cash' : 'stripe', toUnits(sale.total), `Sale (${method})`],
+    [booth ? 'dueToBarbers' : 'services', -services, booth ? `Services by ${staff.name} (booth rent)` : 'Services', booth],
+    ['products', -products, 'Products'],
+    ['salesTax', -toUnits(sale.tax), 'Sales tax'],
+    ['tips', -toUnits(sale.tip), `Tip for ${staff.name}`, true],
+    ['cogs', cost, 'Cost of products sold'],
+    ['inventory', -cost, 'Products sold'],
+    ['commission', commission, `${Number(staff.commission_pct)}% commission for ${staff.name}`],
+    ['dueToBarbers', -commission, `Commission for ${staff.name}`, true],
+  ];
+  return out.filter(([, u]) => u !== 0n).map(([account, u, description, s]) => ({ account, amount: fromUnits(u), description, staff: s }));
+}

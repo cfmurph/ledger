@@ -35,3 +35,11 @@ export function naturalBalance(type: string, debit: string, credit: string): str
 const display = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 /** Formats an API amount string for display. Intl formats decimal strings exactly, without a float round-trip. */
 export const fmt = (s: string) => display.format(s as `${number}`);
+
+/** amount × rate (a decimal string like '0.0825'), rounded half-up to the cent. Mirrors the API's sale pricing. */
+export function timesRate(amount: string, rate: string): string {
+  const [i, f = ''] = rate.split('.');
+  const n = (toUnits(amount) ?? 0n) * BigInt(i + f);
+  const d = 10n ** BigInt(f.length) * 100n;
+  return fromUnits(((2n * n + d) / (2n * d)) * 100n);
+}

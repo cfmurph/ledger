@@ -1,5 +1,5 @@
-import { expect, it } from 'vitest';
-import { fromUnits, lineAmount, naturalBalance, sum, toUnits } from './money';
+import { describe, expect, it } from 'vitest';
+import { fromUnits, lineAmount, naturalBalance, sum, timesRate, toUnits } from './money';
 
 it('sums exactly and shows balances in natural sign', () => {
   expect(sum(['0.1', '0.2', '-0.3000'])).toBe('0.0000');
@@ -29,4 +29,13 @@ it('parses and prints amounts exactly', () => {
   expect(fromUnits(0n)).toBe('0.0000');
   // The float trap: 0.1 + 0.2 - 0.3 is exactly zero here.
   expect(toUnits('0.1')! + toUnits('0.2')! - toUnits('0.3')!).toBe(0n);
+});
+
+describe('timesRate', () => {
+  it('rounds half-up to the cent like the API', () => {
+    expect(timesRate('44', '0.0825')).toBe('3.6300');
+    expect(timesRate('0.1', '0.05')).toBe('0.0100');
+    expect(timesRate('84', '0.18')).toBe('15.1200');
+    expect(timesRate('0', '0.2')).toBe('0.0000');
+  });
 });

@@ -1,0 +1,257 @@
+import type { FastifyInstance } from 'fastify';
+import { sql, type Transaction } from 'kysely';
+import { z } from 'zod';
+import { httpError, run, type Session } from './auth.js';
+import type { DB } from './db-types.js';
+import { createEntry, date, id } from './entries.js';
+import { SHOP_ACCOUNTS, type ShopAccount } from './shop/accounts.js';
+import { fromUnits, priceSale, saleEntry, toUnits, type Pay } from './shop/post.js';
+
+type Trx = Transaction<DB>;
+const price = z.string().regex(/^\d{1,15}(\.\d{1,4})?$/);
+const IdParams = z.object({ id });
+
+const SaleBody = z.object({
+  staff_id: id.optional(), // barbers always sell as themselves
+  customer: z.string().trim().max(100).optional(),
+  items: z
+    .array(z.object({ service_id: id.optional(), product_id: id.optional(), qty: z.number().int().min(1).max(999).default(1) }))
+    .min(1)
+    .max(50)
+    .refine((items) => items.every((i) => !!i.service_id !== !!i.product_id), 'each item is a service or a product'),
+  tip: price.default('0'),
+  method: z.enum(['cash', 'card']),
+});
+
+/** The shop's account ids by role. */
+export async function shopAccounts(trx: Trx) {
+  const rows = await trx.selectFrom('accounts').select(['id', 'code']).where('code', 'in', Object.values(SHOP_ACCOUNTS).map((a) => a.code)).execute();
+  const byCode = new Map(rows.map((r) => [r.code, r.id]));
+  return Object.fromEntries(
+    Object.entries(SHOP_ACCOUNTS).map(([role, a]) => {
+      const accountId = byCode.get(a.code);
+      if (!accountId) throw httpError(400, `account ${a.code} (${a.name}) is missing from the chart of accounts`);
+      return [role, accountId];
+    }),
+  ) as Record<ShopAccount, string>;
+}
+
+/** Today in the shop's time zone (the server runs in UTC). */
+export const shopToday = async (trx: Trx) =>
+  (await sql<{ d: string }>`select (now() at time zone timezone)::date::text as d from tenants`.execute(trx)).rows[0].d;
+
+/** Adds stock and moves the product's average cost: (on hand × avg + qty × cost) / (on hand + qty). */
+async function addStock(trx: Trx, m: { productId: string; qty: number; unitCost: string; kind: 'receive' | 'refund'; date: string; saleId?: string }) {
+  const p = await trx.selectFrom('products').select('id').where('id', '=', m.productId).forUpdate().executeTakeFirst();
+  if (!p) throw httpError(404, `product ${m.productId} not found`);
+  // Negative stock (oversold) counts as zero so a later receipt isn't priced off a phantom.
+  await sql`
+    update products p set avg_cost = round((greatest(s.on_hand, 0) * p.avg_cost + ${m.qty} * ${m.unitCost}::numeric) / (greatest(s.on_hand, 0) + ${m.qty}), 4)
+    from product_stock s where s.product_id = p.id and p.id = ${m.productId}`.execute(trx);
+  return trx
+    .insertInto('stock_moves')
+    .values({ product_id: m.productId, qty: m.qty, unit_cost: m.unitCost, kind: m.kind, date: m.date, sale_id: m.saleId ?? null })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+}
+
+/** Prices the items from the catalog and records an open sale. */
+async function createSale(trx: Trx, b: z.infer<typeof SaleBody>, s: Session) {
+  const staffId = s.role === 'barber' ? s.staffId : b.staff_id;
+  if (!staffId) throw httpError(400, s.role === 'barber' ? 'your sign-in is not linked to a barber' : 'choose a barber');
+  const staff = await trx.selectFrom('staff').selectAll().where('id', '=', staffId).executeTakeFirst();
+  if (!staff) throw httpError(404, `barber ${staffId} not found`);
+
+  const ids = (k: 'service_id' | 'product_id') => b.items.flatMap((i) => (i[k] ? [i[k]] : []));
+  const services = ids('service_id').length ? await trx.selectFrom('services').selectAll().where('id', 'in', ids('service_id')).where('active', '=', true).execute() : [];
+  const products = ids('product_id').length ? await trx.selectFrom('products').selectAll().where('id', 'in', ids('product_id')).where('active', '=', true).execute() : [];
+
+  const lines = b.items.map((i) => {
+    const item = i.service_id ? services.find((x) => x.id === i.service_id) : products.find((x) => x.id === i.product_id);
+    if (!item) throw httpError(400, `${i.service_id ? 'service' : 'product'} ${i.service_id ?? i.product_id} is not for sale`);
+    return {
+      service_id: i.service_id ?? null,
+      product_id: i.product_id ?? null,
+      name: item.name,
+      qty: i.qty,
+      unit_price: item.price,
+      amount: fromUnits(toUnits(item.price) * BigInt(i.qty)),
+      taxable: item.taxable,
+      unit_cost: 'avg_cost' in item ? item.avg_cost : null,
+    };
+  });
+
+  const { sales_tax_rate } = await trx.selectFrom('tenants').select('sales_tax_rate').executeTakeFirstOrThrow();
+  const totals = priceSale(lines, sales_tax_rate, b.tip);
+  if (toUnits(totals.total) <= 0n) throw httpError(400, 'nothing to charge');
+
+  const sale = await trx
+    .insertInto('sales')
+    .values({ ...totals, date: await shopToday(trx), staff_id: staffId, customer: b.customer || null, method: b.method })
+    .returningAll()
+    .executeTakeFirstOrThrow();
+  await trx.insertInto('sale_lines').values(lines.map((l) => ({ ...l, sale_id: sale.id }))).execute();
+  return sale;
+}
+
+/** Marks an open sale paid: posts its journal entry and takes products out of stock. A paid sale is left alone. */
+export async function completeSale(trx: Trx, saleId: string) {
+  const sale = await trx.selectFrom('sales').selectAll().where('id', '=', saleId).forUpdate().executeTakeFirst();
+  if (!sale) throw httpError(404, `sale ${saleId} not found`);
+  if (sale.status !== 'open') return sale;
+  const lines = await trx.selectFrom('sale_lines').selectAll().where('sale_id', '=', saleId).orderBy('id').execute();
+  const staff = await trx.selectFrom('staff').selectAll().where('id', '=', sale.staff_id).executeTakeFirstOrThrow();
+  const acct = await shopAccounts(trx);
+
+  const draft = saleEntry(
+    sale,
+    lines.map((l) => ({ kind: l.service_id ? 'service' : 'product', amount: l.amount, taxable: l.taxable, qty: l.qty, unitCost: l.unit_cost ?? undefined })),
+    staff as Pay,
+    sale.method as 'cash' | 'card',
+  );
+  const entry = await createEntry(
+    trx,
+    {
+      date: sale.date,
+      memo: `Sale #${sale.id}${sale.customer ? ` · ${sale.customer}` : ''} · ${staff.name}`,
+      externalId: `sale:${sale.id}`,
+      source: 'shop',
+      lines: draft.map((l) => ({ accountId: acct[l.account], amount: l.amount, description: l.description, staffId: l.staff ? sale.staff_id : undefined })),
+    },
+    true,
+  );
+  const sold = lines.filter((l) => l.product_id);
+  if (sold.length)
+    await trx
+      .insertInto('stock_moves')
+      .values(sold.map((l) => ({ product_id: l.product_id!, qty: -l.qty, unit_cost: l.unit_cost!, kind: 'sale', date: sale.date, sale_id: sale.id })))
+      .execute();
+  return trx.updateTable('sales').set({ status: 'paid', entry_id: entry.id }).where('id', '=', saleId).returningAll().executeTakeFirstOrThrow();
+}
+
+/** Reverses a paid sale's entry and puts its products back in stock. */
+export async function refundSale(trx: Trx, saleId: string) {
+  const sale = await trx.selectFrom('sales').selectAll().where('id', '=', saleId).forUpdate().executeTakeFirst();
+  if (!sale) throw httpError(404, `sale ${saleId} not found`);
+  if (sale.status === 'refunded') return sale;
+  if (sale.status !== 'paid' || !sale.entry_id) throw httpError(400, `sale ${saleId} isn't paid`);
+  const today = await shopToday(trx);
+  const { rows } = await sql<{ id: string }>`select reverse_entry(${sale.entry_id}, ${today}::date) as id`.execute(trx);
+  const lines = await trx.selectFrom('sale_lines').selectAll().where('sale_id', '=', saleId).where('product_id', 'is not', null).execute();
+  for (const l of lines) await addStock(trx, { productId: l.product_id!, qty: l.qty, unitCost: l.unit_cost!, kind: 'refund', date: today, saleId });
+  return trx.updateTable('sales').set({ status: 'refunded', refund_entry_id: rows[0].id }).where('id', '=', saleId).returningAll().executeTakeFirstOrThrow();
+}
+
+const saleWithLines = async (trx: Trx, sale: { id: string }) => ({
+  ...sale,
+  lines: await trx.selectFrom('sale_lines').selectAll().where('sale_id', '=', sale.id).orderBy('id').execute(),
+});
+
+export function salesRoutes(app: FastifyInstance) {
+  // Cash sales are paid on the spot; card sales stay open until the card processor confirms.
+  app.post('/sales', async (req, reply) => {
+    const b = SaleBody.parse(req.body);
+    const sale = await run(
+      req,
+      async (trx) => {
+        const s = await createSale(trx, b, req.session!);
+        return saleWithLines(trx, b.method === 'cash' ? await completeSale(trx, s.id) : s);
+      },
+      ['owner', 'barber'],
+    );
+    return reply.code(201).send(sale);
+  });
+
+  app.get('/sales', (req) => {
+    const q = z.object({ date: date.optional() }).parse(req.query);
+    const s = req.session!;
+    return run(
+      req,
+      async (trx) => {
+        const day = q.date ?? (await shopToday(trx));
+        const sales = await trx
+          .selectFrom('sales')
+          .innerJoin('staff', 'staff.id', 'sales.staff_id')
+          .selectAll('sales')
+          .select('staff.name as staff_name')
+          .where('sales.date', '=', day)
+          .$if(s.role === 'barber', (qb) => qb.where('sales.staff_id', '=', s.staffId ?? '0'))
+          .orderBy('sales.id', 'desc')
+          .execute();
+        return Promise.all(sales.map((x) => saleWithLines(trx, x)));
+      },
+      ['owner', 'barber'],
+    );
+  });
+
+  app.post('/sales/:id/refund', async (req) => {
+    const { id: saleId } = IdParams.parse(req.params);
+    return run(req, (trx) => refundSale(trx, saleId));
+  });
+
+  app.post('/products/:id/receive', async (req, reply) => {
+    const { id: productId } = IdParams.parse(req.params);
+    const b = z.object({ qty: z.number().int().min(1).max(100000), unit_cost: price, paid_from: z.enum(['checking', 'cash']) }).parse(req.body);
+    const result = await run(req, async (trx) => {
+      const today = await shopToday(trx);
+      const move = await addStock(trx, { productId, qty: b.qty, unitCost: b.unit_cost, kind: 'receive', date: today });
+      const amount = fromUnits(toUnits(b.unit_cost) * BigInt(b.qty));
+      const acct = await shopAccounts(trx);
+      if (toUnits(amount) !== 0n)
+        await createEntry(
+          trx,
+          {
+            date: today,
+            memo: `Stock received: ${b.qty} × product ${productId}`,
+            externalId: `stock:${move.id}`,
+            source: 'shop',
+            lines: [
+              { accountId: acct.inventory, amount },
+              { accountId: acct[b.paid_from], amount: `-${amount}` },
+            ],
+          },
+          true,
+        );
+      return trx.selectFrom('products').selectAll().where('id', '=', productId).executeTakeFirstOrThrow();
+    });
+    return reply.code(201).send(result);
+  });
+
+  // A stock count: the difference from the books is shrinkage (or a found item), valued at average cost.
+  app.post('/products/:id/count', async (req) => {
+    const { id: productId } = IdParams.parse(req.params);
+    const { counted } = z.object({ counted: z.number().int().min(0).max(1000000) }).parse(req.body);
+    return run(req, async (trx) => {
+      const p = await trx.selectFrom('products').selectAll().where('id', '=', productId).forUpdate().executeTakeFirst();
+      if (!p) throw httpError(404, `product ${productId} not found`);
+      const { on_hand } = await trx.selectFrom('product_stock').select('on_hand').where('product_id', '=', productId).executeTakeFirstOrThrow();
+      const diff = counted - (on_hand ?? 0);
+      if (diff === 0) return { ...p, on_hand, diff };
+      const today = await shopToday(trx);
+      const move = await trx
+        .insertInto('stock_moves')
+        .values({ product_id: productId, qty: diff, unit_cost: p.avg_cost, kind: 'count', date: today })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      const value = toUnits(p.avg_cost) * BigInt(diff); // negative when items are missing
+      if (value !== 0n) {
+        const acct = await shopAccounts(trx);
+        await createEntry(
+          trx,
+          {
+            date: today,
+            memo: `Stock count: ${p.name} ${diff > 0 ? '+' : ''}${diff}`,
+            externalId: `stock:${move.id}`,
+            source: 'shop',
+            lines: [
+              { accountId: acct.inventory, amount: fromUnits(value) },
+              { accountId: acct.shrinkage, amount: fromUnits(-value) },
+            ],
+          },
+          true,
+        );
+      }
+      return { ...p, on_hand: counted, diff };
+    });
+  });
+}

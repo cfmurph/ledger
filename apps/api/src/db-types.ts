@@ -67,6 +67,7 @@ export interface JournalLines {
   description: string | null;
   entry_id: Int8;
   id: Generated<Int8>;
+  staff_id: Int8 | null;
   tenant_id: Generated<Int8>;
 }
 
@@ -85,6 +86,42 @@ export interface Products {
   sku: string | null;
   taxable: Generated<boolean>;
   tenant_id: Generated<Int8>;
+}
+
+export interface ProductStock {
+  on_hand: number | null;
+  product_id: Int8 | null;
+}
+
+export interface SaleLines {
+  amount: Numeric;
+  id: Generated<Int8>;
+  name: string;
+  product_id: Int8 | null;
+  qty: number;
+  sale_id: Int8;
+  service_id: Int8 | null;
+  taxable: boolean;
+  tenant_id: Generated<Int8>;
+  unit_cost: Numeric | null;
+  unit_price: Numeric;
+}
+
+export interface Sales {
+  created_at: Generated<Timestamp>;
+  customer: string | null;
+  date: string;
+  entry_id: Int8 | null;
+  id: Generated<Int8>;
+  method: string;
+  refund_entry_id: Int8 | null;
+  staff_id: Int8;
+  status: Generated<string>;
+  subtotal: Numeric;
+  tax: Numeric;
+  tenant_id: Generated<Int8>;
+  tip: Numeric;
+  total: Numeric;
 }
 
 export interface SchemaMigrations {
@@ -125,6 +162,18 @@ export interface StaffHours {
   weekday: number;
 }
 
+export interface StockMoves {
+  created_at: Generated<Timestamp>;
+  date: string;
+  id: Generated<Int8>;
+  kind: string;
+  product_id: Int8;
+  qty: number;
+  sale_id: Int8 | null;
+  tenant_id: Generated<Int8>;
+  unit_cost: Numeric;
+}
+
 export interface Tenants {
   id: Generated<Int8>;
   name: string;
@@ -157,12 +206,16 @@ export interface DB {
   journal_entries: JournalEntries;
   journal_lines: JournalLines;
   period_locks: PeriodLocks;
+  product_stock: ProductStock;
   products: Products;
+  sale_lines: SaleLines;
+  sales: Sales;
   schema_migrations: SchemaMigrations;
   services: Services;
   sessions: Sessions;
   staff: Staff;
   staff_hours: StaffHours;
+  stock_moves: StockMoves;
   tenants: Tenants;
   trial_balance: TrialBalance;
   users: Users;

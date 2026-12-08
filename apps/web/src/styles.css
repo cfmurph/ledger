@@ -1129,3 +1129,114 @@ tr.muted td {
   width: 100%;
   padding: 8px 12px;
 }
+
+/* ---------- Checkout ---------- */
+.checkout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  gap: 16px;
+  align-items: start;
+  margin-bottom: 16px;
+}
+.checkout-pick {
+  display: grid;
+  gap: 16px;
+}
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+.tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.tile:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.ticket {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  position: sticky;
+  top: 16px;
+}
+.ticket .field {
+  display: flex;
+}
+.ticket td.qty {
+  white-space: nowrap;
+  text-align: center;
+}
+.ticket td.qty .icon-button {
+  width: 24px;
+  height: 24px;
+  margin: 0 4px;
+}
+.segmented {
+  display: flex;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  overflow: hidden;
+  margin-top: 6px;
+}
+.segmented button {
+  flex: 1;
+  padding: 7px 0;
+  border: 0;
+  border-left: 1px solid var(--border-strong);
+  background: var(--surface);
+  font: inherit;
+  cursor: pointer;
+}
+.segmented button:first-child {
+  border-left: 0;
+}
+.segmented button[aria-pressed='true'] {
+  background: var(--accent);
+  color: #fff;
+}
+.tip input {
+  margin-top: 8px;
+  width: 100%;
+}
+.totals {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 12px;
+  margin: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.totals dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.totals .total {
+  font-weight: 650;
+  font-size: 17px;
+}
+.grow {
+  flex: 1;
+  justify-content: center;
+}
+@media (max-width: 900px) {
+  .checkout {
+    grid-template-columns: 1fr;
+  }
+}
+.card.flush > .card-head {
+  padding: 16px 20px 0;
+}

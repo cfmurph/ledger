@@ -83,7 +83,7 @@ export function shopRoutes(app: FastifyInstance) {
   ] as const) {
     // One table name for Kysely's types; both tables share this route shape.
     const table = path as 'services';
-    app.get(`/${path}`, (req) => run(req, (trx) => trx.selectFrom(table).selectAll().orderBy('name').execute(), [...everyone]));
+    if (path === 'services') app.get(`/${path}`, (req) => run(req, (trx) => trx.selectFrom(table).selectAll().orderBy('name').execute(), [...everyone]));
     app.post(`/${path}`, async (req, reply) => {
       const b = Body.parse(req.body) as z.infer<typeof ServiceBody>;
       return reply.code(201).send(await run(req, (trx) => trx.insertInto(table).values(b).returningAll().executeTakeFirstOrThrow()));
@@ -95,4 +95,20 @@ export function shopRoutes(app: FastifyInstance) {
       return row ?? reply.code(404).send({ error: `${path.slice(0, -1)} ${rowId} not found` });
     });
   }
+
+  // Products with stock on hand (from stock_moves).
+  app.get('/products', (req) =>
+    run(
+      req,
+      (trx) =>
+        trx
+          .selectFrom('products')
+          .innerJoin('product_stock', 'product_stock.product_id', 'products.id')
+          .selectAll('products')
+          .select('product_stock.on_hand')
+          .orderBy('name')
+          .execute(),
+      [...everyone],
+    ),
+  );
 }
