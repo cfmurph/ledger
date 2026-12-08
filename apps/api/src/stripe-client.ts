@@ -1,0 +1,23 @@
+import Stripe from 'stripe';
+import { httpError } from './auth.js';
+
+let client: Stripe | undefined;
+
+/** The Stripe API client, from STRIPE_SECRET_KEY. Card features answer 400 until it's set. */
+export function stripe() {
+  const key = process.env.STRIPE_SECRET_KEY;
+  if (!key) throw httpError(400, 'card payments are not set up: add STRIPE_SECRET_KEY to the API environment');
+  return (client ??= new Stripe(key));
+}
+
+export const testMode = () => !!process.env.STRIPE_SECRET_KEY?.startsWith('sk_test_');
+
+/** '95.6300' → 9563 cents. Stripe takes whole cents only. */
+export function toCents(amount: string) {
+  const m = /^(\d+)\.(\d{2})00$/.exec(amount);
+  if (!m) throw httpError(400, `${amount} is not a whole number of cents`);
+  return Number(m[1]) * 100 + Number(m[2]);
+}
+
+/** 9563 → '95.63'. */
+export const fromCents = (cents: number) => `${cents < 0 ? '-' : ''}${Math.floor(Math.abs(cents) / 100)}.${String(Math.abs(cents) % 100).padStart(2, '0')}`;

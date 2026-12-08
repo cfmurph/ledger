@@ -19,6 +19,8 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
   const [customTip, setCustomTip] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [card, setCard] = useState<{ configured: boolean; testMode: boolean; reader: string | null }>();
+  const [waiting, setWaiting] = useState<Sale>(); // a card sale on the reader
   const owner = me.role === 'owner';
 
   const loadSales = () => api<Sale[]>('/sales').then(setSales, (e: Error) => setError(e.message));
@@ -33,7 +35,31 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
     }, fail);
     api<Product[]>('/products').then((p) => setProducts(p.filter((x) => x.active)), fail);
     loadSales();
+    api<typeof card>('/stripe/status').then(setCard, () => setCard(undefined));
   }, []);
+
+  // While a card sale is on the reader, check every 2 s whether Stripe has confirmed it.
+  useEffect(() => {
+    if (!waiting) return;
+    const t = setInterval(async () => {
+      const s = await api<Sale>(`/sales/${waiting.id}`).catch(() => undefined);
+      if (s?.status === 'paid') {
+        toast(`Sale #${s.id}: ${fmt(s.total)} paid by card.`);
+        setWaiting(undefined);
+        done();
+      }
+    }, 2000);
+    return () => clearInterval(t);
+  }, [waiting]);
+
+  function done() {
+    setCart([]);
+    setCustomer('');
+    setError('');
+    loadSales();
+    api<Product[]>('/products').then((p) => setProducts(p.filter((x) => x.active)));
+    if (prefill?.appointment) location.hash = '#/calendar';
+  }
 
   function add(item: Item) {
     setCart((c) => (c.some((x) => x.key === item.key) ? c.map((x) => (x.key === item.key ? { ...x, qty: x.qty + 1 } : x)) : [...c, item]));
@@ -59,13 +85,13 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
         method,
         appointment_id: prefill?.appointment,
       });
-      toast(`Sale #${sale.id}: ${fmt(sale.total)} ${sale.status === 'paid' ? 'paid' : 'waiting for the card reader'}.`);
-      setCart([]);
-      setCustomer('');
-      setError('');
-      loadSales();
-      api<Product[]>('/products').then((p) => setProducts(p.filter((x) => x.active)));
-      if (prefill?.appointment) location.hash = '#/calendar';
+      if (method === 'card') {
+        await api(`/sales/${sale.id}/charge`, {});
+        setWaiting(sale);
+        return;
+      }
+      toast(`Sale #${sale.id}: ${fmt(sale.total)} paid in cash.`);
+      done();
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -186,11 +212,31 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
             <dt className="total">Total</dt>
             <dd className="total">{fmt(total)}</dd>
           </dl>
-          <div className="row">
-            <button className="button primary grow" disabled={busy || !cart.length || !tipValid || (owner && !barber)} onClick={() => pay('cash')}>
-              Paid in cash
-            </button>
-          </div>
+          {waiting ? (
+            <div className="waiting" role="status">
+              <strong>Waiting for the card… {fmt(waiting.total)}</strong>
+              <span className="muted">Ask the customer to tap, insert or swipe on the reader.</span>
+              {card?.testMode && (
+                <button className="button" onClick={() => api('/stripe/simulate-tap', {}).catch((e: Error) => setError(e.message))}>
+                  Simulate a card tap (test mode)
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="row">
+              <button className="button grow" disabled={busy || !cart.length || !tipValid || (owner && !barber)} onClick={() => pay('cash')}>
+                Cash
+              </button>
+              <button
+                className="button primary grow"
+                disabled={busy || !cart.length || !tipValid || (owner && !barber) || !card?.reader}
+                title={card?.reader ? undefined : 'Connect a card reader in Settings'}
+                onClick={() => pay('card')}
+              >
+                Card
+              </button>
+            </div>
+          )}
         </section>
       </div>
 

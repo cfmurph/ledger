@@ -6,6 +6,7 @@ import type { DB } from './db-types.js';
 import { createEntry, date, id } from './entries.js';
 import { SHOP_ACCOUNTS, type ShopAccount } from './shop/accounts.js';
 import { fromUnits, priceSale, saleEntry, toUnits, type Pay } from './shop/post.js';
+import { stripe } from './stripe-client.js';
 
 type Trx = Transaction<DB>;
 const price = z.string().regex(/^\d{1,15}(\.\d{1,4})?$/);
@@ -85,25 +86,23 @@ async function createSale(trx: Trx, b: z.infer<typeof SaleBody>, s: Session) {
   const { sales_tax_rate } = await trx.selectFrom('tenants').select('sales_tax_rate').executeTakeFirstOrThrow();
   const totals = priceSale(lines, sales_tax_rate, b.tip);
   if (toUnits(totals.total) <= 0n) throw httpError(400, 'nothing to charge');
-
-  const sale = await trx
-    .insertInto('sales')
-    .values({ ...totals, date: await shopToday(trx), staff_id: staffId, customer: b.customer || null, method: b.method })
-    .returningAll()
-    .executeTakeFirstOrThrow();
-  await trx.insertInto('sale_lines').values(lines.map((l) => ({ ...l, sale_id: sale.id }))).execute();
   if (b.appointment_id) {
-    const done = await trx
-      .updateTable('appointments')
-      .set({ status: 'done', sale_id: sale.id })
+    const booked = await trx
+      .selectFrom('appointments')
+      .select('id')
       .where('id', '=', b.appointment_id)
       .where('staff_id', '=', staffId)
       .where('status', '=', 'booked')
-      .returning('id')
       .executeTakeFirst();
-    if (!done) throw httpError(400, `appointment ${b.appointment_id} isn't an open booking for this barber`);
-    return trx.updateTable('sales').set({ appointment_id: done.id }).where('id', '=', sale.id).returningAll().executeTakeFirstOrThrow();
+    if (!booked) throw httpError(400, `appointment ${b.appointment_id} isn't an open booking for this barber`);
   }
+
+  const sale = await trx
+    .insertInto('sales')
+    .values({ ...totals, date: await shopToday(trx), staff_id: staffId, customer: b.customer || null, method: b.method, appointment_id: b.appointment_id ?? null })
+    .returningAll()
+    .executeTakeFirstOrThrow();
+  await trx.insertInto('sale_lines').values(lines.map((l) => ({ ...l, sale_id: sale.id }))).execute();
   return sale;
 }
 
@@ -139,6 +138,8 @@ export async function completeSale(trx: Trx, saleId: string) {
       .insertInto('stock_moves')
       .values(sold.map((l) => ({ product_id: l.product_id!, qty: -l.qty, unit_cost: l.unit_cost!, kind: 'sale', date: sale.date, sale_id: sale.id })))
       .execute();
+  if (sale.appointment_id)
+    await trx.updateTable('appointments').set({ status: 'done', sale_id: sale.id }).where('id', '=', sale.appointment_id).where('status', '=', 'booked').execute();
   return trx.updateTable('sales').set({ status: 'paid', entry_id: entry.id }).where('id', '=', saleId).returningAll().executeTakeFirstOrThrow();
 }
 
@@ -197,8 +198,12 @@ export function salesRoutes(app: FastifyInstance) {
     );
   });
 
+  // A card sale is refunded at Stripe first (once, by idempotency key), then in the books. Stripe's charge.refunded webhook is then a no-op.
   app.post('/sales/:id/refund', async (req) => {
     const { id: saleId } = IdParams.parse(req.params);
+    const sale = await run(req, (trx) => trx.selectFrom('sales').select(['tenant_id', 'status', 'stripe_pi']).where('id', '=', saleId).executeTakeFirst());
+    if (sale?.status === 'paid' && sale.stripe_pi)
+      await stripe().refunds.create({ payment_intent: sale.stripe_pi }, { idempotencyKey: `refund:${sale.tenant_id}:${saleId}` });
     return run(req, (trx) => refundSale(trx, saleId));
   });
 

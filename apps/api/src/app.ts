@@ -6,6 +6,7 @@ import { createEntry, date, EntryBody, id } from './entries.js';
 import { bookingRoutes } from './book.js';
 import { salesRoutes } from './sales.js';
 import { shopRoutes } from './shop.js';
+import { stripeRoutes } from './stripe.js';
 
 const AccountBody = z.object({
   code: z.string().min(1),
@@ -53,6 +54,7 @@ export function buildApp(opts: { logger?: boolean } = {}) {
   shopRoutes(app);
   salesRoutes(app);
   bookingRoutes(app);
+  stripeRoutes(app);
 
   app.get('/me', (req) => ({ ...req.session }));
 

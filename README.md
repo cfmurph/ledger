@@ -23,7 +23,7 @@ Production needs a real Postgres 17+: set `DATABASE_URL` (and leave `DB_POOL_MAX
 ## API
 Sign up (`POST /signup` creates the shop, its owner login and a barber-shop chart of accounts) or sign in (`POST /login`); both set an HttpOnly `sid` session cookie that every other route needs. Barbers (logins the owner gives from Team) may read the team, services and products; everything else is owner-only. The API accepts JSON bodies only.
 
-`POST /signup` · `POST /login` · `POST /logout` · `GET /me` · `GET /company` · `PUT /settings` · `GET|POST /staff` · `PUT /staff/:id` · `POST /staff/:id/login` · `GET|POST /services` · `PUT /services/:id` · `GET|POST /products` · `PUT /products/:id` · `POST /products/:id/receive` · `POST /products/:id/count` · `GET|POST /sales` · `POST /sales/:id/refund` · `GET /appointments?date=` · `POST /appointments/:id/status` · `GET|POST /accounts` · `GET|POST /entries` · `POST /entries/:id/post` · `POST /entries/:id/reverse` · `PUT /period-lock` · `GET /reports/trial-balance` · `GET /reports/pnl?from=&to=` · `GET /reports/monthly?year=` · `GET /reports/balance-sheet?asOf=` · `POST /import/accounts` · `POST /import/entries`
+`POST /signup` · `POST /login` · `POST /logout` · `GET /me` · `GET /company` · `PUT /settings` · `GET|POST /staff` · `PUT /staff/:id` · `POST /staff/:id/login` · `GET|POST /services` · `PUT /services/:id` · `GET|POST /products` · `PUT /products/:id` · `POST /products/:id/receive` · `POST /products/:id/count` · `GET|POST /sales` · `POST /sales/:id/refund` · `GET /appointments?date=` · `POST /appointments/:id/status` · `GET /sales/:id` · `POST /sales/:id/charge` · `GET /stripe/status` · `POST /stripe/reader` · `POST /stripe/simulate-tap` · `POST /webhooks/stripe` · `GET|POST /accounts` · `GET|POST /entries` · `POST /entries/:id/post` · `POST /entries/:id/reverse` · `PUT /period-lock` · `GET /reports/trial-balance` · `GET /reports/pnl?from=&to=` · `GET /reports/monthly?year=` · `GET /reports/balance-sheet?asOf=` · `POST /import/accounts` · `POST /import/entries`
 
 ## Barber shop
 - **Checkout** rings up services and products for one barber, adds a tip and takes cash. The API prices every sale from the catalog. Tax is rounded half-up once per sale, and tips are never taxed. Each paid sale posts one entry (`external_id sale:<id>`):
@@ -38,6 +38,13 @@ Sign up (`POST /signup` creates the shop, its owner login and a barber-shop char
   - Booking locks the barber's row, so two customers can't take the same time.
   - Public routes: `GET /public/:slug`, `GET /public/:slug/slots?service=&staff=&date=`, `POST /public/:slug/appointments`, `POST /public/appointments/cancel`.
   - There's no rate limit or captcha yet. Add both before advertising the link.
+- **Card payments** use Stripe Terminal. One Stripe account serves the deployment, and each shop's card sales are told apart by their PaymentIntent.
+  - Put `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` in `apps/api/.env` (git ignores it). Connect a reader in Settings. In test mode, the code `simulated-wpe` adds a simulated reader, and Checkout offers a "Simulate a card tap" button.
+  - Locally, forward webhooks with `stripe listen --forward-to localhost:3000/webhooks/stripe`, and use the `whsec_…` secret it prints.
+  - A card sale stays open until `payment_intent.succeeded` arrives; then it posts like a cash sale, debiting Stripe clearing.
+  - `charge.refunded` (full refunds only) reverses the sale.
+  - `payout.paid` posts Dr Checking (net) / Dr Card fees / Cr Stripe clearing (gross) to each shop in the payout.
+  - Every webhook is safe to repeat.
 - **Calendar** shows a day of bookings per barber (barbers see their own). Check out opens Checkout with the booking filled in.
 - **Inventory** is a ledger of stock moves (on hand = their sum). Receiving stock moves the moving-average cost and posts Dr Inventory / Cr Checking or Cash. A count books the difference to Inventory shrinkage.
 

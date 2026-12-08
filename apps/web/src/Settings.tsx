@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { api, type Company } from './api';
 import { PageHeader, toast } from './ui';
 
@@ -52,6 +52,80 @@ export function Settings({ company, onSaved }: { company: Company; onSaved: () =
           </div>
         </form>
       </section>
+      <CardReader />
     </>
+  );
+}
+
+/** Stripe Terminal: shows whether card payments are set up, and connects the shop's reader. */
+function CardReader() {
+  const [status, setStatus] = useState<{ configured: boolean; testMode: boolean; reader: string | null }>();
+  const [error, setError] = useState('');
+  const load = () => api<typeof status>('/stripe/status').then(setStatus, (e: Error) => setError(e.message));
+  useEffect(() => void load(), []);
+
+  async function connect(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    try {
+      await api('/stripe/reader', Object.fromEntries(new FormData(e.currentTarget)));
+      toast('Card reader connected.');
+      setError('');
+      load();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  return (
+    <section className="card">
+      <div className="card-head">
+        <h2>Card payments</h2>
+        {status?.testMode && <span className="pill draft">Stripe test mode</span>}
+      </div>
+      {error && <p role="alert">{error}</p>}
+      {!status ? null : !status.configured ? (
+        <p className="muted">Card payments use Stripe. Add STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET to the API's environment, then restart it.</p>
+      ) : status.reader ? (
+        <p>
+          Reader connected <span className="muted">({status.reader})</span>. Checkout can take cards.
+        </p>
+      ) : (
+        <form className="settings-form" onSubmit={connect}>
+          <p className="muted">
+            Enter the code shown on your Stripe card reader and the shop's address.{' '}
+            {status.testMode && (
+              <>
+                In test mode, the code <code>simulated-wpe</code> adds a simulated reader.
+              </>
+            )}
+          </p>
+          <label className="field">
+            Reader registration code
+            <input name="registration_code" required defaultValue={status.testMode ? 'simulated-wpe' : ''} />
+          </label>
+          <label className="field">
+            Street address
+            <input name="line1" required autoComplete="address-line1" />
+          </label>
+          <div className="row">
+            <label className="field">
+              City
+              <input name="city" required autoComplete="address-level2" />
+            </label>
+            <label className="field">
+              State
+              <input name="state" size={4} autoComplete="address-level1" />
+            </label>
+            <label className="field">
+              Postal code
+              <input name="postal_code" required size={8} autoComplete="postal-code" />
+            </label>
+          </div>
+          <div>
+            <button className="button primary">Connect reader</button>
+          </div>
+        </form>
+      )}
+    </section>
   );
 }

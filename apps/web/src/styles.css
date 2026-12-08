@@ -1405,3 +1405,11 @@ tr.muted td {
 .appt-actions {
   margin-top: 0;
 }
+.waiting {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+}

@@ -134,6 +134,7 @@ export interface Sales {
   refund_entry_id: Int8 | null;
   staff_id: Int8;
   status: Generated<string>;
+  stripe_pi: string | null;
   subtotal: Numeric;
   tax: Numeric;
   tenant_id: Generated<Int8>;
@@ -196,6 +197,8 @@ export interface Tenants {
   name: string;
   sales_tax_rate: Generated<Numeric>;
   slug: string | null;
+  stripe_location_id: string | null;
+  stripe_reader_id: string | null;
   timezone: Generated<string>;
 }
 
