@@ -1,0 +1,16 @@
+# The API, serving the built web app on the same domain (see buildApp's `web` in apps/api/src/app.ts).
+FROM node:22-slim
+WORKDIR /app
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+RUN corepack enable
+COPY . .
+# The phone app (apps/mobile) is built by EAS, not here.
+RUN pnpm install --frozen-lockfile --filter '!mobile'
+
+# Baked into the web build (see README → Customer app): the privacy page's contact, and the files that let booking links open the app.
+ARG VITE_SUPPORT_EMAIL APPLE_TEAM_ID ANDROID_CERT_SHA256
+RUN pnpm --filter web build
+
+ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000 TRUST_PROXY=true WEB_DIST=/app/apps/web/dist
+EXPOSE 3000
+CMD ["pnpm", "--filter", "api", "start"]

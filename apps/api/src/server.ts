@@ -7,11 +7,11 @@ if (existsSync('.env')) process.loadEnvFile('.env');
 // Encrypts two-step sign-in secrets; a dev default would let anyone with the database copy make codes.
 if (!process.env.SECRET_KEY && process.env.NODE_ENV !== 'development') throw new Error('set SECRET_KEY (a long random string) in apps/api/.env');
 
-const app = buildApp({ logger: true });
+const app = buildApp({ logger: true, web: process.env.WEB_DIST, trustProxy: process.env.TRUST_PROXY === 'true' });
 // tsx watch can start the new server before the old one has let go of the port; wait up to 5 s for it.
 for (let i = 0; ; i++) {
   try {
-    await app.listen({ port: Number(process.env.PORT ?? 3000) });
+    await app.listen({ port: Number(process.env.PORT ?? 3000), host: process.env.HOST ?? 'localhost' });
     break;
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'EADDRINUSE' || i >= 20) throw err;

@@ -1445,3 +1445,11 @@ code.secret { font-size: 18px; letter-spacing: 1px; user-select: all; }
 .receipt td, .receipt th { padding: 3px 0; text-align: left; }
 .receipt .num { text-align: right; }
 .pay-bill { flex-basis: 100%; display: grid; gap: 10px; margin-top: 8px; }
+
+.poster-actions { display: flex; gap: 8px; }
+@media print {
+  body.print-poster .card:not(.poster), body.print-poster .poster .no-print { display: none !important; }
+  body.print-poster .poster { text-align: center; }
+  body.print-poster .poster h2 { font-size: 32px; }
+  body.print-poster .poster img { width: 60vw; height: auto; }
+}

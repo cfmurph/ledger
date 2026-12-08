@@ -15,6 +15,21 @@ No Docker needed: dev and tests run [PGlite](https://pglite.dev), Postgres compi
 PGlite is a single session shared by every client, so the app uses one connection, and a `SET` (or a restore script's header) run from psql changes the app's session too; restart `pnpm dev` afterwards. COPY isn't supported, so load dumps made with `pg_dump --inserts`.
 Production needs a real Postgres 17+: set `DATABASE_URL` (and leave `DB_POOL_MAX` unset), then `pnpm db:migrate`.
 
+### Going live on Fly.io
+
+The `Dockerfile` builds one image: the API, which also serves the built web app on the same domain (`/api/*` is the API, everything else is a page). `fly.toml` runs it in Toronto on one always-on machine and runs the migrations before each release.
+
+1. Install flyctl (`brew install flyctl`) and sign in: `fly auth login`.
+2. `fly launch --no-deploy` (keep the existing `fly.toml`; it adds the app name).
+3. Database: `fly mpg create` (pick `yyz` if offered, otherwise the nearest region), then `fly mpg attach <id>`, which sets `DATABASE_URL`. The migrations create a `ledger_app` role for row-level security, so the database user needs permission to create roles; if the first deploy's migration fails on that, create the role once by hand as the admin user.
+4. Secrets: `fly secrets set SECRET_KEY=$(openssl rand -base64 32) APP_URL=https://<your domain> RESEND_API_KEY=… EMAIL_FROM=… STRIPE_SECRET_KEY=… STRIPE_PUBLISHABLE_KEY=… STRIPE_WEBHOOK_SECRET=…`. Start with Stripe's **test** keys. Optional: `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`, `EXPO_ACCESS_TOKEN`.
+5. `fly deploy`, then `fly certs add <your domain>` and add the DNS records it prints.
+6. Stripe Dashboard → Webhooks: add `https://<your domain>/api/webhooks/stripe` (payment and payout events) and put its signing secret in `STRIPE_WEBHOOK_SECRET`.
+7. Resend: verify your domain so sign-in codes and reminders reach inboxes.
+8. Fill in `[build.args]` in `fly.toml` (support email, Apple team id, Android fingerprint) before submitting the phone app, and deploy again.
+
+Check it: `https://<your domain>/api/` answers `{"status":"ok"}`, `/` is the staff sign-in, `/privacy.html` shows your email.
+
 ## Rules the database enforces
 - Entries start as drafts. Posting requires ≥ 2 lines that sum to exactly 0 and a date after the tenant's period lock (Settings → Lock the books; only days before today).
 - Posted entries and their lines never change. Corrections use `POST /entries/:id/reverse`.
@@ -114,7 +129,7 @@ cd apps/mobile && npx expo start --ios     # opens it in Expo Go in the iOS Simu
 
 1. Accounts: an [Apple Developer](https://developer.apple.com/programs/) membership ($99 US a year), a [Google Play Console](https://play.google.com/console/signup) account ($25 US once) and a free [Expo](https://expo.dev/signup) account.
 2. In `apps/mobile`, run `npx eas-cli login`, then `npx eas-cli init` (adds the project id to `app.json`; push notifications need it).
-3. Set the API's address for the builds: `npx eas-cli env:create --name EXPO_PUBLIC_API_URL --value https://<your API> --environment production --environment preview`.
+3. Set the API's address for the builds: `npx eas-cli env:create --name EXPO_PUBLIC_API_URL --value https://<your domain>/api --environment production --environment preview`.
 4. Build the web app with these set, so its site can open the app and the stores have a privacy policy:
    - `VITE_SUPPORT_EMAIL`: the support address shown on `/privacy.html`. Both stores ask for the privacy policy link and a support contact.
    - `APPLE_TEAM_ID`: from developer.apple.com → Membership. The build writes `/.well-known/apple-app-site-association`.

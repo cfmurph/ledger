@@ -1,5 +1,7 @@
 import rateLimit from '@fastify/rate-limit';
+import fastifyStatic from '@fastify/static';
 import Fastify from 'fastify';
+import type { IncomingMessage } from 'node:http';
 import { sql } from 'kysely';
 import { z, ZodError } from 'zod';
 import { authRoutes, httpError, run, sessionOf, validZone } from './auth.js';
@@ -36,15 +38,26 @@ const ImportEntriesBody = z.object({
 // Postgres error code → HTTP status. Ledger rules raise check_violation (23514).
 const pgStatus: Record<string, number> = { P0002: 404, '23505': 409, '42501': 403 };
 
-export function buildApp(opts: { logger?: boolean } = {}) {
-  const app = Fastify({ ...opts, bodyLimit: 10 * 1024 * 1024 }); // import batches run to a few MB
+/**
+ * `web`: in production, also serve the built web app (apps/web/dist) on the same domain: /api/* is the API, as Vite's dev
+ * proxy has it, and every other path a file. One domain keeps cookies, booking links and the app-link files simple.
+ * `trustProxy`: behind a proxy (Fly), so rate limits see each client's address, not the proxy's.
+ */
+export function buildApp(opts: { logger?: boolean; web?: string; trustProxy?: boolean } = {}) {
+  const { web, ...fastifyOpts } = opts;
+  const app = Fastify({
+    ...fastifyOpts,
+    bodyLimit: 10 * 1024 * 1024, // import batches run to a few MB
+    ...(web && { rewriteUrl: (req: IncomingMessage) => (/^\/api(\/|$)/.test(req.url!) ? req.url!.slice(4) || '/' : `/_web${req.url}`) }),
+  });
+  if (web) app.register(fastifyStatic, { root: web, prefix: '/_web/', dotfiles: 'allow' }); // .well-known
 
   // JSON bodies only: text/plain is a type a cross-site form may send without a CORS preflight.
   app.removeContentTypeParser('text/plain');
 
   // Every route but these needs a signed-in session; run() then scopes the request to its tenant.
   // Customer routes check their own (customer) session.
-  const open = /^\/($|\?|signup|login|logout|password\/(forgot|reset)|public\/|webhooks\/|customer\/)/;
+  const open = /^\/($|\?|_web\/|signup|login|logout|password\/(forgot|reset)|public\/|webhooks\/|customer\/)/;
   app.addHook('onRequest', async (req) => {
     if (open.test(req.url)) return;
     req.session = await sessionOf(req);
@@ -63,7 +76,7 @@ export function buildApp(opts: { logger?: boolean } = {}) {
     return reply.code(500).send({ error: 'something went wrong' });
   });
 
-  // shortcut: limits count per process and per client IP; set trustProxy and a shared store behind a load balancer.
+  // shortcut: limits count per process (one machine on Fly); add a shared store before running more than one.
   app.register(rateLimit, { max: 300, timeWindow: '1 minute' });
   // Routes load after the limiter so it sees every one of them.
   app.register(async (app) => {

@@ -1,3 +1,4 @@
+import QRCode from 'qrcode';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, type Company, type Me } from './api';
 import { PageHeader, toast } from './ui';
@@ -6,7 +7,6 @@ const zones = Intl.supportedValuesOf('timeZone');
 
 export function Settings({ company, me, onSaved }: { company: Company; me: Me; onSaved: () => void }) {
   const [error, setError] = useState('');
-  const bookingLink = `${location.origin}/book.html#${company.slug}`;
 
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -56,19 +56,47 @@ export function Settings({ company, me, onSaved }: { company: Company; me: Me; o
             </select>
           </label>
           <p className="muted">Once registered for GST, booth rent is charged with GST. Register once taxable sales pass $30,000 in four quarters in a row.</p>
-          <p className="muted">
-            Booking link for customers: <a href={bookingLink}>{bookingLink}</a>
-          </p>
           {error && <p role="alert">{error}</p>}
           <div>
             <button className="button primary">Save</button>
           </div>
         </form>
       </section>
+      <BookingPoster company={company} />
       <LockBooks company={company} onSaved={onSaved} />
       <CardReader />
       <Logins me={me} />
     </>
+  );
+}
+
+/** The shop's booking link and a QR code to print for the counter: customers scan it to book or add the shop in the app. */
+function BookingPoster({ company }: { company: Company }) {
+  const link = `${location.origin}/book.html#${company.slug}`;
+  const [qr, setQr] = useState('');
+  useEffect(() => void QRCode.toDataURL(link, { width: 600, margin: 1 }).then(setQr), [link]);
+  const print = () => {
+    document.body.classList.add('print-poster'); // the print styles then hide everything but this card
+    window.print();
+    document.body.classList.remove('print-poster');
+  };
+  return (
+    <section className="card poster">
+      <h2>Book online at {company.name}</h2>
+      <p>
+        <a href={link}>{link}</a>
+      </p>
+      {qr && <img src={qr} width={240} height={240} alt={`QR code for ${link}`} />}
+      <p className="muted">Scan to book, see your visits and pay from your phone.</p>
+      <div className="no-print poster-actions">
+        <button className="button" onClick={() => navigator.clipboard.writeText(link).then(() => toast('Link copied.'))}>
+          Copy link
+        </button>
+        <button className="button primary" onClick={print}>
+          Print QR code
+        </button>
+      </div>
+    </section>
   );
 }
 
