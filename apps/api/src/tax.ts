@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { sql, type Transaction } from 'kysely';
 import { z } from 'zod';
@@ -214,9 +213,9 @@ export function taxRoutes(app: FastifyInstance) {
   // A bill paid on the spot (rent, supplies…), with the GST on it claimed back as an input tax credit.
   app.post('/expenses', async (req, reply) => {
     const b = z
-      .object({ account_id: id, amount: price, gst: price.default('0'), paid_from: z.enum(['cash', 'checking']), memo: z.string().trim().max(200).optional(), date: date.optional(), key: z.uuid().default(() => randomUUID()) })
+      .object({ account_id: id, amount: price, gst: price.default('0'), paid_from: z.enum(['cash', 'checking']), memo: z.string().trim().max(200).optional(), date: date.optional(), key: z.uuid() })
       .parse(req.body);
-    const externalId = `expense:${b.key}`; // one key per form, so a double click records it once
+    const externalId = `expense:${b.key}`; // the caller sends one key per expense (required), so a retry records it once
     if (toUnits(b.amount) <= 0n) throw httpError(400, 'enter an amount');
     const entry = await run(req, async (trx) => {
       const account = await trx.selectFrom('accounts').select(['id', 'name', 'type']).where('id', '=', b.account_id).executeTakeFirst();

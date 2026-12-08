@@ -27,11 +27,12 @@ describe('GST', () => {
     const today = (await call('GET', '/close')).body.date as string;
     await call('POST', `/barbers/${bo}/rent/charge`, { month: today.slice(0, 7) }); // GST 40.00
     const supplies = (await call('GET', '/accounts')).body.find((a: { code: string }) => a.code === '6700').id;
+    expect((await call('POST', '/expenses', { account_id: supplies, amount: '100', paid_from: 'checking' })).status).toBe(400); // no key
     const key = crypto.randomUUID();
     expect((await call('POST', '/expenses', { account_id: supplies, amount: '100', gst: '5', paid_from: 'checking', key })).status).toBe(201);
     expect((await call('POST', '/expenses', { account_id: supplies, amount: '100', gst: '5', paid_from: 'checking', key })).status).toBe(409); // double click
     const income = (await call('GET', '/accounts')).body.find((a: { code: string }) => a.code === '4000').id;
-    expect((await call('POST', '/expenses', { account_id: income, amount: '1', paid_from: 'cash' })).status).toBe(400);
+    expect((await call('POST', '/expenses', { key: crypto.randomUUID(), account_id: income, amount: '1', paid_from: 'cash' })).status).toBe(400);
 
     const from = `${today.slice(0, 7)}-01`;
     const r = (await call('GET', `/reports/gst?from=${from}&to=${today}`)).body;
@@ -70,10 +71,10 @@ describe('year-end tax pack', () => {
     await call('POST', `/barbers/${bo}/rent/charge`, { month: today.slice(0, 7) });
     const accounts = (await call('GET', '/accounts')).body as { id: string; code: string }[];
     const acct = (code: string) => accounts.find((a) => a.code === code)!.id;
-    await call('POST', '/expenses', { account_id: acct('6500'), amount: '1000', paid_from: 'checking', date: `${year}-03-01` });
+    await call('POST', '/expenses', { key: crypto.randomUUID(), account_id: acct('6500'), amount: '1000', paid_from: 'checking', date: `${year}-03-01` });
     const flyers = (await call('POST', '/accounts', { code: '6900', name: 'Flyers', type: 'expense' })).body.id;
-    await call('POST', '/expenses', { account_id: flyers, amount: '50', paid_from: 'cash' });
-    await call('POST', `/barbers/${ana}/payroll`, { paid_from: 'cash', cpp: '1', ei: '0.5' });
+    await call('POST', '/expenses', { key: crypto.randomUUID(), account_id: flyers, amount: '50', paid_from: 'cash' });
+    await call('POST', `/barbers/${ana}/payroll`, { key: crypto.randomUUID(), paid_from: 'cash', cpp: '1', ei: '0.5' });
     expect((await call('PUT', '/partners', { effective_from: `${year}-07-01`, partners: [{ name: 'Owner', share: '50' }, { name: 'Pat', share: '40' }] })).status).toBe(400);
     await call('PUT', '/partners', { effective_from: `${year}-07-01`, partners: [{ name: 'Owner', share: '50' }, { name: 'Pat', share: '50' }] });
 
@@ -108,7 +109,7 @@ describe('year-end tax pack', () => {
     const call = caller(app, s.cookie);
     for (const rate of ['20', '25']) {
       const sam = (await call('POST', '/staff', { name: 'Sam', pay_type: 'hourly', hourly_rate: rate })).body.id;
-      await call('POST', `/barbers/${sam}/payroll`, { paid_from: 'cash', hours: '1' });
+      await call('POST', `/barbers/${sam}/payroll`, { key: crypto.randomUUID(), paid_from: 'cash', hours: '1' });
     }
     const year = (await call('GET', '/close')).body.date.slice(0, 4);
     const t4 = (await call('GET', `/reports/tax-pack?year=${year}`)).body.t4 as { name: string; box14: string }[];

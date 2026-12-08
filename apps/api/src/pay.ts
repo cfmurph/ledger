@@ -162,9 +162,9 @@ export function payRoutes(app: FastifyInstance) {
   app.post('/barbers/:id/payroll', async (req, reply) => {
     const { id: staffId } = IdParams.parse(req.params);
     const b = z
-      .object({ paid_from: z.enum(['cash', 'checking']), hours: z.string().regex(/^\d{1,4}(\.\d{1,2})?$/).default('0'), cpp: price.default('0'), cpp2: price.default('0'), ei: price.default('0'), tax: price.default('0'), key: z.uuid().default(() => randomUUID()) })
+      .object({ paid_from: z.enum(['cash', 'checking']), hours: z.string().regex(/^\d{1,4}(\.\d{1,2})?$/).default('0'), cpp: price.default('0'), cpp2: price.default('0'), ei: price.default('0'), tax: price.default('0'), key: z.uuid() })
       .parse(req.body);
-    const externalId = `payroll:${staffId}:${b.key}`; // the form sends one key per pay, so a double click pays once
+    const externalId = `payroll:${staffId}:${b.key}`; // the caller sends one key per pay (required), so a retry or double click pays once
     const result = await run(req, async (trx) => {
       const staff = await trx.selectFrom('staff').selectAll().where('id', '=', staffId).forUpdate().executeTakeFirst();
       if (!staff) throw httpError(404, `barber ${staffId} not found`);
