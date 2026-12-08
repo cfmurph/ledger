@@ -7,8 +7,8 @@ COPY . .
 # The phone app (apps/mobile) is built by EAS, not here.
 RUN pnpm install --frozen-lockfile --filter '!mobile'
 
-# Baked into the web build (see README → Customer app): the privacy page's contact, and the files that let booking links open the app.
-ARG VITE_SUPPORT_EMAIL APPLE_TEAM_ID ANDROID_CERT_SHA256
+# Baked into the web build (see README → Customer app): the privacy page's contact, the files that let booking links open the app, and its store links.
+ARG VITE_SUPPORT_EMAIL APPLE_TEAM_ID ANDROID_CERT_SHA256 VITE_APP_STORE_URL VITE_PLAY_STORE_URL
 RUN pnpm --filter web build
 
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000 TRUST_PROXY=true WEB_DIST=/app/apps/web/dist

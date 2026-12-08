@@ -55,10 +55,14 @@ export function Visits({ onMove, refreshKey }: { onMove: (v: Visit) => void; ref
             <Muted>
               {v.service} with {v.barber} · {v.shop}
             </Muted>
-            <View style={s.row}>
-              <Button title="Move" onPress={() => onMove(v)} />
-              <Button title="Cancel" onPress={() => cancel(v)} />
-            </View>
+            {v.billed ? (
+              <Muted>Checked out: your bill is above.</Muted>
+            ) : (
+              <View style={s.row}>
+                <Button title="Move" onPress={() => onMove(v)} />
+                <Button title="Cancel" onPress={() => cancel(v)} />
+              </View>
+            )}
           </Card>
         ))
       ) : (

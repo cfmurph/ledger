@@ -298,9 +298,6 @@ importers:
 
   apps/web:
     dependencies:
-      '@ledger/customer-api':
-        specifier: workspace:*
-        version: link:../../packages/customer-api
       papaparse:
         specifier: ^5.7.1
         version: 5.7.1

@@ -140,7 +140,7 @@ function Shops({ shops, onPick, onAdded }: { shops?: Shop[]; onPick: (slug: stri
 
   async function add(text: string) {
     const slug = slugFrom(text);
-    if (!slug) return setError("That isn't a shop's booking link. It looks like …/book.html#shop-name");
+    if (!slug) return setError("That isn't a shop's booking link. It looks like …/book.html?shop=shop-name");
     try {
       onAdded(await api.addShop(slug));
     } catch (err) {

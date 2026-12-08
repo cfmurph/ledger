@@ -60,25 +60,23 @@ async function startSession(reply: FastifyReply, userId: string) {
 const cookieOf = (req: FastifyRequest, name: string) => new RegExp(`(?:^|;\\s*)${name}=([^;]+)`).exec(req.headers.cookie ?? '')?.[1];
 const tokenOf = (req: FastifyRequest) => cookieOf(req, 'sid');
 
-// Customers (the booking page and the phone app) have their own sessions: a `cid` cookie on the web, a Bearer token in the app.
+// Customers sign in only in the phone app, which sends its session as a Bearer token.
 const CUSTOMER_DAYS = 90;
-const customerToken = (req: FastifyRequest) => cookieOf(req, 'cid') ?? /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1];
+const customerToken = (req: FastifyRequest) => /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1];
 
-export async function startCustomerSession(reply: FastifyReply, customerId: string, app: boolean) {
+/** Starts a customer session; the app keeps the token in the phone's secure storage. */
+export async function startCustomerSession(customerId: string) {
   const token = randomBytes(32).toString('base64url');
   await db
     .insertInto('customer_sessions')
     .values({ token_hash: sha256(token), customer_id: customerId, expires_at: sql`now() + make_interval(days => ${CUSTOMER_DAYS})` })
     .execute();
-  if (app) return token; // the app keeps it in the phone's secure storage
-  const secure = process.env.NODE_ENV === 'development' ? '' : '; Secure';
-  reply.header('set-cookie', `cid=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${CUSTOMER_DAYS * 86400}${secure}`);
+  return token;
 }
 
-export async function endCustomerSession(req: FastifyRequest, reply: FastifyReply) {
+export async function endCustomerSession(req: FastifyRequest) {
   const token = customerToken(req);
   if (token) await db.deleteFrom('customer_sessions').where('token_hash', '=', sha256(token)).execute();
-  reply.header('set-cookie', 'cid=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
 }
 
 export const customerSessionHash = (req: FastifyRequest) => {

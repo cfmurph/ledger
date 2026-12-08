@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
+import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { sql } from 'kysely';
 import { z } from 'zod';
@@ -32,10 +32,11 @@ const visits = (customerId: string) => sql<{
   time: string;
   status: string;
   upcoming: boolean;
+  billed: boolean;
 }>`
   select a.id, t.name as shop, t.slug, a.staff_id, s.name as barber, a.service_id, sv.name as service,
          to_char(a.starts_at at time zone t.timezone, 'YYYY-MM-DD') as date, to_char(a.starts_at at time zone t.timezone, 'HH24:MI') as time,
-         a.status, a.starts_at > now() as upcoming
+         a.status, a.starts_at > now() as upcoming, exists (select 1 from sales where appointment_id = a.id) as billed
   from appointments a join tenants t on t.id = a.tenant_id join staff s on s.id = a.staff_id join services sv on sv.id = a.service_id
   where a.customer_id = ${customerId}`;
 
@@ -65,7 +66,6 @@ export function customerRoutes(app: FastifyInstance) {
           .string()
           .trim()
           .regex(/^\d{6}$/, 'enter the 6-digit code'),
-        app: z.boolean().default(false),
       })
       .parse(req.body);
     // Counting the try first, in the same statement that checks the limit, so parallel guesses can't get past 5.
@@ -96,12 +96,11 @@ export function customerRoutes(app: FastifyInstance) {
     await sql`insert into customer_shops (customer_id, tenant_id) select distinct ${c.id}::bigint, tenant_id from appointments where customer_id = ${c.id} on conflict do nothing`.execute(
       db,
     );
-    const token = await startCustomerSession(reply, c.id, b.app);
-    return token ? { token } : { ok: true };
+    return { token: await startCustomerSession(c.id) };
   });
 
-  app.post('/customer/logout', async (req, reply) => {
-    await endCustomerSession(req, reply);
+  app.post('/customer/logout', async (req) => {
+    await endCustomerSession(req);
     return { ok: true };
   });
 
@@ -138,10 +137,9 @@ export function customerRoutes(app: FastifyInstance) {
   });
 
   // Deletes the account and signs out everywhere. Shops keep their bookings and sales (with the name as typed), unlinked.
-  app.delete('/customer/me', async (req, reply) => {
+  app.delete('/customer/me', async (req) => {
     const c = await signedIn(req);
     await db.deleteFrom('customers').where('id', '=', c).execute();
-    reply.header('set-cookie', 'cid=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
     return { deleted: true };
   });
 
@@ -215,9 +213,10 @@ export function customerRoutes(app: FastifyInstance) {
       .where('customer_id', '=', c)
       .where('status', '=', 'booked')
       .where('starts_at', '>', sql<Date>`now()`)
+      .where(({ not, exists, selectFrom }) => not(exists(selectFrom('sales').select('id').whereRef('sales.appointment_id', '=', 'appointments.id')))) // checked out: the bill stands; the shop can change it
       .returning('id')
       .executeTakeFirst();
-    if (!row) throw httpError(404, 'visit not found, already cancelled or already started');
+    if (!row) throw httpError(404, 'visit not found, cancelled, started or already checked out');
     return { cancelled: true };
   });
 
@@ -233,12 +232,13 @@ export function customerRoutes(app: FastifyInstance) {
       .where('customer_id', '=', c)
       .where('status', '=', 'booked')
       .where('starts_at', '>', sql<Date>`now()`)
+      .where(({ not, exists, selectFrom }) => not(exists(selectFrom('sales').select('id').whereRef('sales.appointment_id', '=', 'appointments.id'))))
       .executeTakeFirst();
-    if (!old) throw httpError(404, 'visit not found, cancelled or already started');
+    if (!old) throw httpError(404, 'visit not found, cancelled, started or already checked out');
     return withTenant(old.tenant_id, 'public', async (trx) => {
       await trx.updateTable('appointments').set({ status: 'cancelled' }).where('id', '=', apptId).execute();
       const slot = { ...b, staff_id: b.staff_id ?? old.staff_id, service_id: old.service_id, name: old.customer_name, phone: old.phone, email: old.email ?? '' };
-      return bookSlot(trx, slot, c, randomBytes(24).toString('base64url'));
+      return bookSlot(trx, slot, c);
     });
   });
 }

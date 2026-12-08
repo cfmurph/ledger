@@ -2,7 +2,9 @@ import { expect, it, vi } from 'vitest';
 import { customerApi, slugFrom, tipFor } from './index';
 
 it('reads the shop from a booking link, its QR code, or a bare slug', () => {
-  expect(slugFrom('https://ledger.example/book.html#bow-river-barbers')).toBe('bow-river-barbers');
+  expect(slugFrom('https://ledger.example/book.html?shop=bow-river-barbers')).toBe('bow-river-barbers');
+  expect(slugFrom('exp://127.0.0.1:8082/--/book.html?shop=bow-river-barbers&x=1')).toBe('bow-river-barbers');
+  expect(slugFrom('https://ledger.example/book.html#bow-river-barbers')).toBe('bow-river-barbers'); // older links
   expect(slugFrom('  Bow-River-Barbers ')).toBe('bow-river-barbers');
   expect(slugFrom('https://ledger.example/book.html')).toBeUndefined();
   expect(slugFrom('not a link')).toBeUndefined();

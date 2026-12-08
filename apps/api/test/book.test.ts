@@ -1,5 +1,5 @@
 import { sql } from 'kysely';
-import { afterAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { db } from '../src/db.js';
 import { caller, signup } from './helpers.js';
@@ -26,12 +26,13 @@ async function setup(timezone = 'America/Chicago') {
   const cut = (await call('POST', '/services', { name: 'Cut', minutes: 30, price: '40' })).body.id;
   const { slug } = (await call('GET', '/company')).body;
   const day = daysFromNow(7);
-  const book = (time: string, staff_id = ana) => pub('POST', `/public/${slug}/appointments`, { service_id: cut, staff_id, date: day, time, name: 'Jo', phone: '555 123 4567' });
+  // Staff book phone-ins; customers book in the app (customers.test.ts).
+  const book = (time: string, staff_id = ana) => call('POST', '/appointments', { service_id: cut, staff_id, date: day, time, name: 'Jo', phone: '555 123 4567' });
   const times = async (staff?: string) => (await pub('GET', `/public/${slug}/slots?service=${cut}&date=${day}${staff ? `&staff=${staff}` : ''}`)).body;
   return { call, ana, cut, slug, day, book, times };
 }
 
-describe('online booking', () => {
+describe('booking', () => {
   it('lists the shop, offers free times, and books one exactly once', async () => {
     const s = await setup();
     const info = (await pub('GET', `/public/${s.slug}`)).body;
@@ -41,7 +42,6 @@ describe('online booking', () => {
     const ok = await s.book('09:30');
     expect(ok.status).toBe(201);
     expect(ok.body).toMatchObject({ staff: 'Ana', service: 'Cut', time: '09:30' });
-    expect(ok.body.cancel_token).toBeTruthy();
     expect((await s.book('09:30')).status).toBe(409);
     expect((await s.book('09:15')).status).toBe(409); // would run into 09:30
     expect((await s.book('09:10')).status).toBe(409); // not on the 15-minute grid
@@ -53,25 +53,19 @@ describe('online booking', () => {
     expect(race.map((r) => r.status).sort()).toEqual([201, 409]);
   });
 
-  it('asks for the robot check once a captcha key is set, and checks it with Cloudflare', async () => {
+  it("won't take a booking from someone signed out, and barbers book only themselves", async () => {
     const s = await setup();
-    vi.stubEnv('TURNSTILE_SITE_KEY', 'site-key');
-    vi.stubEnv('TURNSTILE_SECRET_KEY', 'secret-key');
-    const verify = vi.fn(async (_url: string, init: RequestInit) => Response.json({ success: (init.body as URLSearchParams).get('response') === 'good' }));
-    vi.stubGlobal('fetch', verify);
-    try {
-      expect((await pub('GET', `/public/${s.slug}`)).body.captcha).toBe('site-key');
-      const booking = (captcha?: string) =>
-        pub('POST', `/public/${s.slug}/appointments`, { service_id: s.cut, staff_id: s.ana, date: s.day, time: '09:00', name: 'Jo', phone: '555 123 4567', 'cf-turnstile-response': captcha });
-      expect((await booking()).body.error).toBe("please tick the box to show you're not a robot");
-      expect((await booking('bad')).status).toBe(400);
-      expect((await booking('good')).status).toBe(201);
-      expect(verify.mock.calls[0][0]).toBe('https://challenges.cloudflare.com/turnstile/v0/siteverify');
-      expect((verify.mock.calls[0][1].body as URLSearchParams).get('secret')).toBe('secret-key');
-    } finally {
-      vi.unstubAllEnvs();
-      vi.unstubAllGlobals();
-    }
+    const guest = await pub('POST', `/public/${s.slug}/appointments`, { service_id: s.cut, staff_id: s.ana, date: s.day, time: '09:00', name: 'Jo', phone: '555 123 4567' });
+    expect(guest).toMatchObject({ status: 401, body: { error: 'please sign in to book' } });
+
+    const bo = (await s.call('POST', '/staff', { name: 'Bo', pay_type: 'hourly', hours: allWeek('09:00', '12:00') })).body.id;
+    const email = `bo${Date.now()}@test.dev`;
+    await s.call('POST', `/staff/${bo}/login`, { email, password: 'bo-password' });
+    const login = await app.inject({ method: 'POST', url: '/login', payload: { email, password: 'bo-password' } });
+    const asBo = caller(app, String(login.headers['set-cookie']).split(';')[0]);
+    const booking = (staff_id: string) => asBo('POST', '/appointments', { service_id: s.cut, staff_id, date: s.day, time: '09:00', name: 'Jo', phone: '555 123 4567' });
+    expect((await booking(s.ana)).status).toBe(403);
+    expect((await booking(bo)).body).toMatchObject({ staff: 'Bo', time: '09:00' });
   });
 
   it("stores the shop's local time as the right instant", async () => {
@@ -88,8 +82,7 @@ describe('online booking', () => {
     const first = await s.book('09:00');
     expect((await s.times()).slice(0, 2)).toEqual([{ time: '09:00', staff_id: bo }, { time: '09:15', staff_id: bo }]);
 
-    expect((await pub('POST', '/public/appointments/cancel', { token: first.body.cancel_token })).body).toEqual({ cancelled: true });
-    expect((await pub('POST', '/public/appointments/cancel', { token: first.body.cancel_token })).status).toBe(404);
+    expect((await s.call('POST', `/appointments/${first.body.id}/status`, { status: 'cancelled' })).body.status).toBe('cancelled');
     expect((await s.times(s.ana))[0].time).toBe('09:00');
   });
 
@@ -98,7 +91,7 @@ describe('online booking', () => {
     expect((await pub('GET', `/public/${s.slug}/slots?service=${s.cut}&date=${daysFromNow(-2)}`)).status).toBe(400);
     expect((await pub('GET', `/public/${s.slug}/slots?service=${s.cut}&date=${daysFromNow(90)}`)).status).toBe(400);
     expect((await pub('GET', '/public/no-such-shop')).status).toBe(404);
-    const bad = await pub('POST', `/public/${s.slug}/appointments`, { service_id: s.cut, staff_id: s.ana, date: s.day, time: '09:00', name: 'Jo', phone: 'call me' });
+    const bad = await s.call('POST', '/appointments', { service_id: s.cut, staff_id: s.ana, date: s.day, time: '09:00', name: 'Jo', phone: 'call me' });
     expect(bad.status).toBe(400);
   });
 

@@ -4,12 +4,11 @@ export type Customer = { id: string; email: string; name: string | null; phone: 
 export type Shop = { name: string; slug: string };
 export type ShopInfo = {
   shop: { name: string; timezone: string };
-  captcha: string | null;
   services: { id: string; name: string; minutes: number; price: string }[];
   staff: { id: string; name: string }[];
 };
 export type Slot = { time: string; staff_id: string };
-export type Booked = { id: string; date: string; time: string; staff: string; service: string; cancel_token?: string };
+export type Booked = { id: string; date: string; time: string; staff: string; service: string };
 export type Visit = {
   id: string;
   shop: string;
@@ -22,16 +21,17 @@ export type Visit = {
   time: string;
   status: 'booked' | 'cancelled' | 'done' | 'no_show';
   upcoming: boolean;
+  billed: boolean; // checked out: the shop has made the bill, so it can't be moved or cancelled
 };
 export type SaleRow = { id: string; date: string; subtotal: string; tax: string; total: string; status: 'open' | 'paid' | 'refunded'; shop: string; barber: string };
 export type Receipt = SaleRow & { tip: string; method: string; gst_number: string | null; lines: { name: string; qty: number; amount: string }[] };
 export type PayStart = { client_secret: string; customer: string; customer_session: string; publishable_key: string | null; total: string };
 export type BookingDetails = { service_id: string; staff_id: string; date: string; time: string; name: string; phone: string; email?: string };
 
-/** The shop in a booking link or its QR code (https://…/book.html#bow-river-barbers), or a bare slug. */
+/** The shop in a booking link or its QR code (https://…/book.html?shop=bow-river-barbers; older links …/book.html#bow-river-barbers), or a bare slug. */
 export function slugFrom(text: string) {
   const s = text.trim();
-  const m = /#([a-z0-9-]+)/i.exec(s) ?? /^([a-z0-9-]+)$/i.exec(s);
+  const m = /[?&]shop=([a-z0-9-]+)/i.exec(s) ?? /#([a-z0-9-]+)/i.exec(s) ?? /^([a-z0-9-]+)$/i.exec(s);
   return m?.[1].toLowerCase();
 }
 
@@ -53,7 +53,7 @@ export function customerApi(base: string, token: () => Promise<string | null>) {
   }
   return {
     sendCode: (email: string) => call('/customer/code', { email }),
-    verify: (email: string, code: string) => call<{ token: string }>('/customer/verify', { email, code, app: true }),
+    verify: (email: string, code: string) => call<{ token: string }>('/customer/verify', { email, code }),
     logout: () => call('/customer/logout', {}),
     me: () => call<Customer>('/customer/me'),
     updateMe: (b: { name: string; phone: string }) => call<Customer>('/customer/me', b, 'PUT'),

@@ -28,11 +28,11 @@ The `Dockerfile` builds one image: the API, which also serves the built web app 
 1. Install flyctl (`brew install flyctl`) and sign in: `fly auth login`.
 2. `fly launch --no-deploy` (keep the existing `fly.toml`; it adds the app name).
 3. Database: `fly mpg create` (pick `yyz` if offered, otherwise the nearest region), then `fly mpg attach <id>`, which sets `DATABASE_URL`. The migrations create a `ledger_app` role for row-level security, so the database user needs permission to create roles; if the first deploy's migration fails on that, create the role once by hand as the admin user.
-4. Secrets: `fly secrets set SECRET_KEY=$(openssl rand -base64 32) APP_URL=https://<your domain> RESEND_API_KEY=… EMAIL_FROM=… STRIPE_SECRET_KEY=… STRIPE_PUBLISHABLE_KEY=… STRIPE_WEBHOOK_SECRET=…`. Start with Stripe's **test** keys. Optional: `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`, `EXPO_ACCESS_TOKEN`.
+4. Secrets: `fly secrets set SECRET_KEY=$(openssl rand -base64 32) APP_URL=https://<your domain> RESEND_API_KEY=… EMAIL_FROM=… STRIPE_SECRET_KEY=… STRIPE_PUBLISHABLE_KEY=… STRIPE_WEBHOOK_SECRET=…`. Start with Stripe's **test** keys. Optional: `EXPO_ACCESS_TOKEN`.
 5. `fly deploy`, then `fly certs add <your domain>` and add the DNS records it prints.
 6. Stripe Dashboard → Webhooks: add `https://<your domain>/api/webhooks/stripe` (payment and payout events) and put its signing secret in `STRIPE_WEBHOOK_SECRET`.
 7. Resend: verify your domain so sign-in codes and reminders reach inboxes.
-8. Fill in `[build.args]` in `fly.toml` (support email, Apple team id, Android fingerprint) before submitting the phone app, and deploy again.
+8. Fill in `[build.args]` in `fly.toml` (support email, Apple team id, Android fingerprint; the store links once the app is published) and deploy again.
 
 Check it: `https://<your domain>/api/` answers `{"status":"ok"}`, `/` is the staff sign-in, `/privacy.html` shows your email.
 
@@ -55,19 +55,17 @@ Sign up (`POST /signup` creates the shop, its owner login and a barber-shop char
   - A commission barber's cut: Dr Commission expense / Cr Due to barbers.
   - A booth renter's services go to Due to barbers instead of income.
 - **Refunds** reverse the sale's entry and put its products back in stock.
-- **Online booking** is a separate customer page, `book.html#<shop slug>` (the link is in Settings), with no sign-in:
-  - Customers pick a service, a barber (or "anyone") and a free time, then leave a name and phone number. They get a cancel link.
+- **Booking:** customers book in the phone app (below); staff book phone-ins and walk-ins from Calendar → Book a customer (`POST /appointments`; barbers book only themselves).
   - Free times come from each barber's weekly hours minus their bookings, on a 15-minute grid, in the shop's time zone.
   - Booking locks the barber's row, so two customers can't take the same time.
-  - Public routes: `GET /public/:slug`, `GET /public/:slug/slots?service=&staff=&date=`, `POST /public/:slug/appointments`, `POST /public/appointments/cancel`.
-- **Customer sign-in** (on the booking page): customers type their email and get a 6-digit code; there's no password.
-  - Signed in, they book without retyping their details or doing the robot check.
-  - "My visits" lists their visits at every shop; upcoming ones can be moved or cancelled.
-  - Bookings made earlier with the same email are linked to the account.
-  - The phone app signs in the same way, but gets a token (`"app": true`), sent as `Authorization: Bearer`.
+  - Public routes (no sign-in): `GET /public/:slug` and `GET /public/:slug/slots?service=&staff=&date=`. Booking, `POST /public/:slug/appointments`, needs a signed-in customer.
+  - **Booking link and QR code** (Settings): `book.html?shop=<slug>`. It opens the app on that shop when the app is installed; otherwise a page with the shop's name and the store links (`VITE_APP_STORE_URL`, `VITE_PLAY_STORE_URL`; "coming soon" until set).
+- **Customers** use only the phone app. They sign in with their email and a 6-digit code (no password), and the app sends the session as `Authorization: Bearer`.
+  - My visits lists their visits at every shop. Upcoming ones can be moved or cancelled until the shop checks them out.
+  - Bookings made earlier with the same email (staff can add it) are linked to the account.
   - Customers can delete their account. Shops keep the bookings, unlinked.
   - Checking out a booking links the sale to the customer, so it shows under Receipts with its lines, GST and tip.
-  - **Pay on phone:** at Checkout, a booking made signed in gets a "Pay on phone" button. The customer gets a push and an email, picks a tip, and pays with Stripe (card, Apple Pay, Google Pay) on the booking page or in the app; the card is saved for next time. The usual `payment_intent.succeeded` webhook marks it paid. Needs `STRIPE_PUBLISHABLE_KEY` as well as `STRIPE_SECRET_KEY`.
+  - **Pay on phone:** at Checkout, a booking on a customer's account gets a "Pay on phone" button. The customer gets a push and an email, picks a tip, and pays with Stripe (card, Apple Pay, Google Pay) in the app; the card is saved for next time. The usual `payment_intent.succeeded` webhook marks it paid. Needs `STRIPE_PUBLISHABLE_KEY` as well as `STRIPE_SECRET_KEY`.
   - **Reminders:** every 10 minutes the API emails (and pushes to the phone app) visits starting in 23 to 25 hours, once each. Push goes through Expo; set `EXPO_ACCESS_TOKEN` if the Expo project requires it.
 - **Card payments** use Stripe Terminal. One Stripe account serves the deployment, and each shop's card sales are told apart by their PaymentIntent.
   - Put `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` in `apps/api/.env` (git ignores it). Charges are in Canadian dollars (set `STRIPE_CURRENCY` to change it). Connect a reader in Settings. In test mode, the code `simulated-wpe` adds a simulated reader, and Checkout offers a "Simulate a card tap" button.
@@ -106,9 +104,6 @@ Sign up (`POST /signup` creates the shop, its owner login and a barber-shop char
   - The secrets are encrypted with `SECRET_KEY`, a long random string. Set it in `apps/api/.env`; the server won't start without it outside local dev. Losing or changing it turns off everyone's two-step sign-in.
   - An owner or admin can turn it off for someone who lost their phone (Settings → Who can sign in).
   - Only the owner can turn off their own.
-- **Booking captcha:** set `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` from [Cloudflare Turnstile](https://www.cloudflare.com/products/turnstile/) and the booking page asks for a "not a robot" check.
-  - Without the keys there's no check (local dev).
-  - Cloudflare's test keys `1x00000000000000000000AA` / `1x0000000000000000000000000000000AA` always pass.
 - **Year-end tax pack** (Reports → Year-end Tax Pack), for one calendar year:
   - **T2125:** income, cost of goods sold (opening inventory, purchases, closing inventory) and expenses by line. Each account's line is set at the bottom of the page; unset accounts count as other income or other expenses. Net income matches the P&L.
   - **Owner shares:** a sole owner by default. When a partner joins, set everyone's shares from the start date, and each day's profit is split by the shares in force that day.
@@ -120,7 +115,7 @@ Sign up (`POST /signup` creates the shop, its owner login and a barber-shop char
 
 ## Customer app (`apps/mobile`)
 
-One Expo (React Native) app for iPhone and Android, for every shop's customers. Customers sign in with an emailed code, add shops by scanning a QR code or pasting a booking link, book, move and cancel visits, see receipts, and add a tip and pay bills their barber sends to their phone. It talks to the same `/customer/*` API as the booking page, through the shared typed client in `packages/customer-api`.
+One Expo (React Native) app for iPhone and Android, for every shop's customers. Customers sign in with an emailed code, add shops by scanning a QR code or pasting a booking link, book, move and cancel visits, see receipts, and add a tip and pay bills their barber sends to their phone. It's the only way customers use Ledger. It talks to the `/customer/*` and `/public/*` API through the typed client in `packages/customer-api`.
 
 ```sh
 pnpm dev                                   # the API, on :3000

@@ -72,7 +72,7 @@ export function Settings({ company, me, onSaved }: { company: Company; me: Me; o
 
 /** The shop's booking link and a QR code to print for the counter: customers scan it to book or add the shop in the app. */
 function BookingPoster({ company }: { company: Company }) {
-  const link = `${location.origin}/book.html#${company.slug}`;
+  const link = `${location.origin}/book.html?shop=${company.slug}`;
   const [qr, setQr] = useState('');
   useEffect(() => void QRCode.toDataURL(link, { width: 600, margin: 1 }).then(setQr), [link]);
   const print = () => {
@@ -87,7 +87,7 @@ function BookingPoster({ company }: { company: Company }) {
         <a href={link}>{link}</a>
       </p>
       {qr && <img src={qr} width={240} height={240} alt={`QR code for ${link}`} />}
-      <p className="muted">Scan to book, see your visits and pay from your phone.</p>
+      <p className="muted">Scan to get the app and book. Customers book, see their visits and pay in the app.</p>
       <div className="no-print poster-actions">
         <button className="button" onClick={() => navigator.clipboard.writeText(link).then(() => toast('Link copied.'))}>
           Copy link

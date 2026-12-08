@@ -27,7 +27,7 @@ export async function notifyBill(log: FastifyBaseLogger, customerId: string, sal
   const r = rows[0];
   const amount = `$${Number(r.total).toFixed(2)}`;
   await pushTo(log, customerId, `Your bill at ${r.shop}`, `${amount}: tap to add a tip and pay.`);
-  const link = `${process.env.APP_URL ?? 'http://localhost:5173'}/book.html#${r.slug}`;
+  const link = `${process.env.APP_URL ?? 'http://localhost:5173'}/book.html?shop=${r.slug}`;
   sendEmail(log, r.email, `Your bill at ${r.shop}: ${amount}`, `Add a tip and pay it here, under My visits:\n\n${link}`).catch((err) => log.error(err));
 }
 

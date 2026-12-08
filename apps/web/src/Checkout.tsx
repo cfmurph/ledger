@@ -225,7 +225,7 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
               {onPhone ? (
                 <>
                   <strong>Sent to the customer's phone…</strong>
-                  <span className="muted">They add a tip and pay in the app or on the booking page. This finishes once they've paid.</span>
+                  <span className="muted">They add a tip and pay in the app. This finishes once they've paid.</span>
                 </>
               ) : (
                 <>

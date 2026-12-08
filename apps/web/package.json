@@ -9,7 +9,6 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@ledger/customer-api": "workspace:*",
     "papaparse": "^5.7.1",
     "qrcode": "^1.5.4",
     "react": "^19.3.1",

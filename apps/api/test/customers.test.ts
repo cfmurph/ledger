@@ -31,10 +31,10 @@ const codeFor = async (email: string) => {
   return /(\d{6})/.exec(mail.find((m) => m.to === email)!.subject)![1];
 };
 
-/** Signs a customer in with an emailed code; returns a caller using their web cookie. */
+/** Signs a customer in with an emailed code, as the phone app does; returns a caller sending their token. */
 async function customer(email = `jo${Date.now()}-${ips}@test.dev`) {
-  const { cookie } = await send('POST', '/customer/verify', { email, code: await codeFor(email) });
-  return { email, call: (method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: object) => send(method, url, payload, { cookie }) };
+  const { token } = (await send('POST', '/customer/verify', { email, code: await codeFor(email) })).body;
+  return { email, call: (method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: object) => send(method, url, payload, { authorization: `Bearer ${token}` }) };
 }
 
 const allWeek = [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({ weekday, start_time: '09:00', end_time: '17:00' }));
@@ -52,19 +52,20 @@ async function shop() {
 }
 
 describe('customer sign-in', () => {
-  it('signs in with a one-time emailed code, and gives the app a token instead of a cookie', async () => {
+  it('signs in with a one-time emailed code and gives the app a token, never a cookie', async () => {
     const email = `code${Date.now()}@test.dev`;
     expect((await send('POST', '/customer/code', { email: 'nobody@test.dev' })).body).toEqual({ ok: true });
     const code = await codeFor(email);
     const wrong = code === '000000' ? '111111' : '000000';
     expect((await send('POST', '/customer/verify', { email, code: wrong })).body.error).toBe("that code isn't right");
-    const ok = await send('POST', '/customer/verify', { email, code, app: true });
+    const ok = await send('POST', '/customer/verify', { email, code });
     expect(ok.body.token).toMatch(/^[\w-]{40,}$/);
     expect(ok.cookie).toBe('');
     expect((await send('POST', '/customer/verify', { email, code })).status).toBe(400); // used up
     const me = await send('GET', '/customer/me', undefined, { authorization: `Bearer ${ok.body.token}` });
     expect(me.body).toMatchObject({ email, name: null });
     expect((await send('GET', '/customer/me')).status).toBe(401);
+    expect((await send('GET', '/customer/me', undefined, { cookie: `cid=${ok.body.token}` })).status).toBe(401); // the old web cookie no longer signs in
   });
 
   it('stops after 5 wrong tries, even with the right code', async () => {
@@ -137,7 +138,7 @@ describe('customer visits', () => {
   it('links bookings made before signing up with the same email, and adds shops by link', async () => {
     const s = await shop();
     const email = `before${Date.now()}@test.dev`;
-    await send('POST', `/public/${s.slug}/appointments`, {
+    await s.owner('POST', '/appointments', { // booked by phone, before they had the app
       service_id: s.cut,
       staff_id: s.ana,
       date: s.day,
@@ -177,6 +178,17 @@ describe('customer receipts', () => {
     expect((await c.call('GET', `/customer/sales/${sale.id}`)).body).toMatchObject({ subtotal: '40.0000', tax: '2.0000', tip: '6.0000', total: '48.0000', lines: [{ name: 'Cut', qty: 1, amount: '40.0000' }] });
     const other = await customer();
     expect((await other.call('GET', `/customer/sales/${sale.id}`)).status).toBe(404);
-    expect((await c.call('GET', '/customer/appointments')).body[0].status).toBe('done');
+    expect((await c.call('GET', '/customer/appointments')).body[0]).toMatchObject({ status: 'done', billed: true });
+  });
+
+  it("won't let the customer move or cancel a visit that's been checked out and is waiting for them to pay", async () => {
+    const s = await shop();
+    const c = await customer();
+    const visit = (await c.call('POST', `/public/${s.slug}/appointments`, { service_id: s.cut, staff_id: s.ana, date: s.day, time: '11:00', name: 'Jo', phone: '403 555 0101' })).body;
+    expect((await c.call('GET', '/customer/appointments')).body[0]).toMatchObject({ status: 'booked', billed: false });
+    await s.owner('POST', '/sales', { staff_id: s.ana, items: [{ service_id: s.cut }], method: 'card', appointment_id: visit.id }); // open: they pay on their phone
+    expect((await c.call('GET', '/customer/appointments')).body[0]).toMatchObject({ status: 'booked', billed: true });
+    expect((await c.call('POST', `/customer/appointments/${visit.id}/cancel`, {})).status).toBe(404);
+    expect((await c.call('POST', `/customer/appointments/${visit.id}/move`, { date: s.day, time: '12:00' })).status).toBe(404);
   });
 });

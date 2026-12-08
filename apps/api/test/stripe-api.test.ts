@@ -99,7 +99,7 @@ describe('Stripe API calls', () => {
     const email = `pay${Date.now()}@test.dev`;
     await app.inject({ method: 'POST', url: '/customer/code', payload: { email }, remoteAddress: '10.7.0.1' });
     await db.updateTable('customer_codes').set({ code_hash: createHash('sha256').update('424242').digest('hex') }).where('email', '=', email).execute();
-    const { token } = (await app.inject({ method: 'POST', url: '/customer/verify', payload: { email, code: '424242', app: true }, remoteAddress: '10.7.0.2' })).json();
+    const { token } = (await app.inject({ method: 'POST', url: '/customer/verify', payload: { email, code: '424242' }, remoteAddress: '10.7.0.2' })).json();
     const me = { authorization: `Bearer ${token}` };
     const pay = async (id: string, tip: string) => (await app.inject({ method: 'POST', url: `/customer/sales/${id}/pay`, payload: { tip }, headers: me })).json();
     const day = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);

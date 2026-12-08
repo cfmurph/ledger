@@ -6,6 +6,8 @@ primary_region = 'yyz' # Toronto
     VITE_SUPPORT_EMAIL = ''  # fill in before the first store submission
     APPLE_TEAM_ID = ''
     ANDROID_CERT_SHA256 = ''
+    VITE_APP_STORE_URL = ''  # the app's store pages, once published; the booking link page shows "coming soon" until then
+    VITE_PLAY_STORE_URL = ''
 
 [deploy]
   release_command = 'pnpm db:migrate' # runs before each new version starts

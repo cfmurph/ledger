@@ -31,7 +31,7 @@ vi.stubGlobal(
 async function appCustomer(email: string) {
   await app.inject({ method: 'POST', url: '/customer/code', payload: { email }, remoteAddress: '10.6.0.1' });
   await db.updateTable('customer_codes').set({ code_hash: createHash('sha256').update('424242').digest('hex') }).where('email', '=', email).execute();
-  const { token } = (await app.inject({ method: 'POST', url: '/customer/verify', payload: { email, code: '424242', app: true }, remoteAddress: '10.6.0.2' })).json();
+  const { token } = (await app.inject({ method: 'POST', url: '/customer/verify', payload: { email, code: '424242' }, remoteAddress: '10.6.0.2' })).json();
   return { authorization: `Bearer ${token}` };
 }
 

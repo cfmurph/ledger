@@ -145,7 +145,7 @@ export function Services({ readOnly }: { readOnly?: boolean }) {
         { name: 'minutes', label: 'Length (minutes)', kind: 'int', required: true },
         { name: 'price', label: 'Price', kind: 'money', required: true },
         { name: 'taxable', label: 'Charge GST', kind: 'check', checked: true },
-        { name: 'active', label: 'Offered (shows on the booking page)', kind: 'check', checked: true },
+        { name: 'active', label: 'Offered (customers can book it in the app)', kind: 'check', checked: true },
       ]}
       columns={[
         { label: 'Name', cell: (r) => r.name },

@@ -32,8 +32,21 @@ const cut = (await staffCall(owner, 'POST', '/services', { name: 'Skin fade', mi
 const { slug } = (await staffCall(owner, 'GET', '/company')).data;
 step(`shop set up: ${slug}`);
 
-// The customer, through the phone app's client
+// Customers book only in the app; staff book phone-ins, and an email links them to the customer's account later.
 const email = `pat-${stamp}@test.dev`;
+const today = (await staffCall(owner, 'GET', '/close')).data.date;
+const day = (n: number) => new Date(Date.parse(today) + n * 86400000).toISOString().slice(0, 10);
+const signedOut = await fetch(`${BASE}/api/public/${slug}/appointments`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ service_id: cut, staff_id: ana, date: day(2), time: '10:00', name: 'X', phone: '403-555-0000' }),
+});
+assert.equal(signedOut.status, 401);
+const phoneIn = (await staffCall(owner, 'POST', '/appointments', { service_id: cut, staff_id: ana, date: day(2), time: '10:00', name: 'Pat Deploy', phone: '403-555-0142', email }))
+  .data;
+step('signed-out booking refused; staff booked a phone-in');
+
+// The customer, through the phone app's client
 let token: string | null = null;
 const api = customerApi(`${BASE}/api`, async () => token);
 await api.sendCode(email);
@@ -42,16 +55,19 @@ const code = latestCode(email);
 assert.ok(code, 'sign-in code in the logs');
 token = (await api.verify(email, code)).token;
 await api.updateMe({ name: 'Pat Deploy', phone: '403-555-0142' });
-step('customer signed in by emailed code');
+assert.ok(
+  (await api.visits()).some((v) => v.id === phoneIn.id),
+  'the phone-in shows in their app',
+);
+step('customer signed in by emailed code, and sees the phone-in');
 
 await api.addShop(slug);
-const today = (await staffCall(owner, 'GET', '/close')).data.date;
-const tomorrow = new Date(Date.parse(today) + 86400000).toISOString().slice(0, 10);
+const tomorrow = day(1);
 const slots = await api.slots(slug, cut, tomorrow, ana);
 const booked = await api.book(slug, { service_id: cut, staff_id: ana, date: tomorrow, time: slots[0].time, name: 'Pat Deploy', phone: '403-555-0142' });
 const moved = await api.move(booked.id, { date: tomorrow, time: slots[1].time, staff_id: ana });
 await api.cancel(moved.id);
-assert.deepEqual((await api.visits()).map((v) => v.status).sort(), ['cancelled', 'cancelled']);
+assert.deepEqual((await api.visits()).map((v) => v.status).sort(), ['booked', 'cancelled', 'cancelled']);
 step(`booked ${slots[0].time}, moved to ${slots[1].time}, cancelled`);
 
 // Today's visit, checked out by the barber

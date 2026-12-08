@@ -58,7 +58,7 @@ const screens: Record<string, ReactElement> = {
   expense: <Expense company={company} />,
   'tax pack': <TaxPack />,
   team: <Team />,
-  'booking page': <Book />,
+  'booking link page': <Book />,
   import: <Import tenant="1" />,
 };
 
@@ -67,6 +67,7 @@ describe('every screen draws', () => {
 
   it('shows the sign-in form, and the lock date in settings', () => {
     expect(renderToString(screens.login)).toContain('Forgot your password?');
+    expect(renderToString(screens['booking link page'])).toContain('coming soon to the App Store');
     expect(renderToString(<Settings company={{ ...company, locked_through: '2026-09-30' }} me={owner} onSaved={() => {}} />)).toContain('value="2026-09-30"');
   });
 });

@@ -1,4 +1,3 @@
-import { createHash, randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { sql, type Transaction } from 'kysely';
 import { z } from 'zod';
@@ -9,7 +8,6 @@ import { date, id } from './entries.js';
 import { fromMinutes, slots, toMinutes } from './shop/slots.js';
 
 type Trx = Transaction<DB>;
-const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 const BOOK_DAYS_AHEAD = 60;
 
@@ -72,23 +70,11 @@ const Booking = z.object({
   name: z.string().trim().min(1).max(100),
   phone: z.string().trim().regex(/^[\d\s()+.-]{7,30}$/, 'enter a phone number'),
   email: z.union([z.literal(''), z.string().trim().toLowerCase().pipe(z.email())]).optional(),
-  'cf-turnstile-response': z.string().max(4096).optional(), // the captcha widget adds this to the form
 });
+type Slot = z.infer<typeof Booking>;
 
-/** Cloudflare Turnstile: checks a person, not a script, filled in the booking form. Off when TURNSTILE_SECRET_KEY isn't set (local dev). */
-async function checkCaptcha(token: string | undefined, ip: string) {
-  const secret = process.env.TURNSTILE_SECRET_KEY;
-  if (!secret) return;
-  if (!token) throw httpError(400, "please tick the box to show you're not a robot");
-  const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', { method: 'POST', body: new URLSearchParams({ secret, response: token, remoteip: ip }) });
-  const { success } = (await res.json()) as { success: boolean };
-  if (!success) throw httpError(400, 'the robot check expired; please try again');
-}
-
-type Slot = Pick<z.infer<typeof Booking>, 'service_id' | 'staff_id' | 'date' | 'time' | 'name' | 'phone' | 'email'>;
-
-/** Books a free time for a barber, inside the shop's transaction. Used by the booking page and by a customer moving a visit. */
-export async function bookSlot(trx: Trx, b: Slot, customerId: string | null, token: string) {
+/** Books a free time for a barber, inside the shop's transaction: customers in the app, staff for phone-ins, and moved visits. */
+export async function bookSlot(trx: Trx, b: Slot, customerId: string | null) {
   await checkDay(trx, b.date);
   // Locking the barber serializes bookings for them: two customers racing for one slot can't both get it.
   const staff = await trx.selectFrom('staff').select(['id', 'name']).where('id', '=', b.staff_id).where('active', '=', true).forUpdate().executeTakeFirst();
@@ -107,7 +93,6 @@ export async function bookSlot(trx: Trx, b: Slot, customerId: string | null, tok
       customer_name: b.name,
       phone: b.phone,
       email: b.email || null,
-      cancel_token_hash: sha256(token),
       customer_id: customerId,
     })
     .returning(['id', 'starts_at'])
@@ -120,7 +105,6 @@ export function bookingRoutes(app: FastifyInstance) {
     const { slug } = z.object({ slug: z.string() }).parse(req.params);
     return asShop(slug, async (trx) => ({
       shop: await trx.selectFrom('tenants').select(['name', 'timezone']).executeTakeFirstOrThrow(),
-      captcha: process.env.TURNSTILE_SITE_KEY ?? null, // public by design: the widget needs it
       services: await trx.selectFrom('services').select(['id', 'name', 'minutes', 'price']).where('active', '=', true).orderBy('name').execute(),
       staff: await trx
         .selectFrom('staff')
@@ -148,41 +132,29 @@ export function bookingRoutes(app: FastifyInstance) {
     });
   });
 
+  // Customers book in the app, signed in; the emailed code proved a person, and the visit goes on their account.
   app.post('/public/:slug/appointments', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
     const { slug } = z.object({ slug: z.string() }).parse(req.params);
     const b = Booking.parse(req.body);
     const customerId = await customerOf(req);
-    if (customerId) {
-      // Signed in: the emailed code already proved a person, and the booking goes on their account.
-      const c = await db.selectFrom('customers').select('email').where('id', '=', customerId).executeTakeFirstOrThrow();
-      b.email ||= c.email;
-    } else await checkCaptcha(b['cf-turnstile-response'], req.ip);
-    const token = randomBytes(24).toString('base64url');
-    const appt = await asShop(slug, (trx) => bookSlot(trx, b, customerId ?? null, token));
-    if (customerId) {
-      await db
-        .updateTable('customers')
-        .set({ name: sql`coalesce(name, ${b.name})`, phone: sql`coalesce(phone, ${b.phone})` })
-        .where('id', '=', customerId)
-        .execute();
-      await sql`insert into customer_shops (customer_id, tenant_id) select ${customerId}, id from tenants where slug = ${slug} on conflict do nothing`.execute(db);
-    }
-    return reply.code(201).send({ ...appt, cancel_token: token });
+    if (!customerId) throw httpError(401, 'please sign in to book');
+    b.email ||= (await db.selectFrom('customers').select('email').where('id', '=', customerId).executeTakeFirstOrThrow()).email;
+    const appt = await asShop(slug, (trx) => bookSlot(trx, b, customerId));
+    await db
+      .updateTable('customers')
+      .set({ name: sql`coalesce(name, ${b.name})`, phone: sql`coalesce(phone, ${b.phone})` })
+      .where('id', '=', customerId)
+      .execute();
+    await sql`insert into customer_shops (customer_id, tenant_id) select ${customerId}, id from tenants where slug = ${slug} on conflict do nothing`.execute(db);
+    return reply.code(201).send(appt);
   });
 
-  // The cancel link carries a secret token, so this needs no shop or sign-in. Only future bookings can be cancelled.
-  app.post('/public/appointments/cancel', async (req) => {
-    const { token } = z.object({ token: z.string().min(10).max(100) }).parse(req.body);
-    const row = await db
-      .updateTable('appointments')
-      .set({ status: 'cancelled' })
-      .where('cancel_token_hash', '=', sha256(token))
-      .where('status', '=', 'booked')
-      .where('starts_at', '>', sql<Date>`now()`)
-      .returning('id')
-      .executeTakeFirst();
-    if (!row) throw httpError(404, 'booking not found, already cancelled or already started');
-    return { cancelled: true };
+  // Staff book phone-ins and walk-ins. An email links the visit to the customer's app account when they sign in.
+  app.post('/appointments', async (req, reply) => {
+    const b = Booking.parse(req.body);
+    const s = req.session!;
+    if (s.role === 'barber' && b.staff_id !== s.staffId) throw httpError(403, 'barbers book only themselves');
+    return reply.code(201).send(await run(req, (trx) => bookSlot(trx, b, null), ['owner', 'barber']));
   });
 
   // Staff calendar: one day of bookings in shop-local times. Barbers see their own.
