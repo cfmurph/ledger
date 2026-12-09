@@ -1,16 +1,16 @@
-import { tipFor, type Receipt, type SaleRow, type Visit } from '@ledger/customer-api';
-import { initPaymentSheet, initStripe, presentPaymentSheet } from '@stripe/stripe-react-native';
+import { tipFor, type PayStart, type Receipt, type SaleRow, type Visit } from '@ledger/customer-api';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { api } from './api';
+import { payWithSheet } from './pay';
 import { Button, Card, colors, ErrorText, Field, fmtDay, Loading, money, Muted, s, Title } from './ui';
 
-/** Upcoming visits (move or cancel), bills to pay, receipts and past visits, at every shop. */
+/** Upcoming visits (prepay, move or cancel), bills to pay, tips after prepaid visits, and past visits, at every shop. Receipts are on the Prices tab. */
 export function Visits({ onMove, refreshKey }: { onMove: (v: Visit) => void; refreshKey: number }) {
   const [visits, setVisits] = useState<Visit[]>();
   const [sales, setSales] = useState<SaleRow[]>([]);
-  const [open, setOpen] = useState<Receipt>();
-  const [paying, setPaying] = useState<SaleRow>();
+  const [paying, setPaying] = useState<string>(); // the bill or visit whose payment is open
+  const [noTip, setNoTip] = useState<string[]>([]); // shortcut: "No thanks" lasts until the app restarts; the offer ends a week after the visit anyway
   const [error, setError] = useState('');
   const load = useCallback(async () => {
     await Promise.all([api.visits().then(setVisits), api.sales().then(setSales)]).catch((e: Error) => setError(e.message));
@@ -18,16 +18,27 @@ export function Visits({ onMove, refreshKey }: { onMove: (v: Visit) => void; ref
   useEffect(() => void load(), [load, refreshKey]);
 
   const cancel = (v: Visit) =>
-    Alert.alert('Cancel this visit?', `${v.service} with ${v.barber}, ${fmtDay(v.date)} at ${v.time}`, [
-      { text: 'Keep it', style: 'cancel' },
-      { text: 'Cancel visit', style: 'destructive', onPress: () => api.cancel(v.id).then(load, (e: Error) => setError(e.message)) },
-    ]);
+    Alert.alert(
+      'Cancel this visit?',
+      `${v.service} with ${v.barber}, ${fmtDay(v.date)} at ${v.time}${v.prepaid ? `\n\nYou'll get a full refund of ${money(v.prepay_total!)}.` : ''}`,
+      [
+        { text: 'Keep it', style: 'cancel' },
+        { text: 'Cancel visit', style: 'destructive', onPress: () => api.cancel(v.id).then(load, (e: Error) => setError(e.message)) },
+      ],
+    );
+  async function prepay(v: Visit) {
+    try {
+      if (await payWithSheet(await api.prepay(v.id), v.shop)) load();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
 
   if (!visits) return error ? <ErrorText message={error} /> : <Loading />;
   const upcoming = visits.filter((v) => v.upcoming && v.status === 'booked').reverse();
   const past = visits.filter((v) => v.status !== 'cancelled' && !upcoming.includes(v));
-  const bills = sales.filter((x) => x.status === 'open');
-  const receipts = sales.filter((x) => x.status !== 'open');
+  const bills = sales.filter((x) => x.status === 'open' && x.kind === 'sale'); // open prepays and tips are payments the customer didn't finish
+  const tips = visits.filter((v) => v.tip_due && !noTip.includes(v.id));
 
   return (
     <ScrollView contentContainerStyle={{ gap: 12 }} refreshControl={<RefreshControl refreshing={false} onRefresh={load} />}>
@@ -38,10 +49,32 @@ export function Visits({ onMove, refreshKey }: { onMove: (v: Visit) => void; ref
           <Muted>
             {fmtDay(b.date)} · {b.barber} · {money(b.subtotal)} + GST {money(b.tax)}
           </Muted>
-          {paying?.id === b.id ? (
-            <PayBill sale={b} onPaid={() => (setPaying(undefined), load())} />
+          {paying === b.id ? (
+            <TipAndPay
+              base={b.subtotal}
+              owed={(Number(b.subtotal) + Number(b.tax)).toFixed(2)}
+              shop={b.shop}
+              start={(tip) => api.pay(b.id, tip)}
+              onPaid={() => (setPaying(undefined), load())}
+            />
           ) : (
-            <Button kind="primary" title="Add a tip and pay" onPress={() => setPaying(b)} />
+            <Button kind="primary" title="Add a tip and pay" onPress={() => setPaying(b.id)} />
+          )}
+        </Card>
+      ))}
+      {tips.map((v) => (
+        <Card key={v.id}>
+          <Title>How was your cut?</Title>
+          <Muted>
+            {v.service} with {v.barber}, {fmtDay(v.date)} · prepaid {money(v.prepay_total!)}
+          </Muted>
+          {paying === v.id ? (
+            <TipAndPay base={v.prepay_total!} owed="0" shop={v.shop} start={(tip) => api.tip(v.id, tip)} onPaid={() => (setPaying(undefined), load())} />
+          ) : (
+            <View style={s.row}>
+              <Button kind="primary" title={`Add a tip for ${v.barber}`} onPress={() => setPaying(v.id)} />
+              <Button title="No thanks" onPress={() => setNoTip((ids) => [...ids, v.id])} />
+            </View>
           )}
         </Card>
       ))}
@@ -55,10 +88,12 @@ export function Visits({ onMove, refreshKey }: { onMove: (v: Visit) => void; ref
             <Muted>
               {v.service} with {v.barber} · {v.shop}
             </Muted>
+            {v.prepaid && <Muted>Prepaid {money(v.prepay_total!)} · add a tip after your cut</Muted>}
             {v.billed ? (
               <Muted>Checked out: your bill is above.</Muted>
             ) : (
               <View style={s.row}>
+                {!v.prepaid && <Button kind="primary" title="Pay now" onPress={() => prepay(v)} />}
                 <Button title="Move" onPress={() => onMove(v)} />
                 <Button title="Cancel" onPress={() => cancel(v)} />
               </View>
@@ -68,17 +103,6 @@ export function Visits({ onMove, refreshKey }: { onMove: (v: Visit) => void; ref
       ) : (
         <Muted>No upcoming visits.</Muted>
       )}
-      {receipts.length > 0 && <Title>Receipts</Title>}
-      {receipts.map((x) => (
-        <Card key={x.id}>
-          <Button
-            kind="link"
-            title={`${fmtDay(x.date)} · ${x.shop} · ${money(x.total)}${x.status === 'refunded' ? ' · refunded' : ''}`}
-            onPress={() => (open?.id === x.id ? setOpen(undefined) : api.receipt(x.id).then(setOpen))}
-          />
-          {open?.id === x.id && <ReceiptLines r={open} />}
-        </Card>
-      ))}
       {past.length > 0 && <Title>Past visits</Title>}
       {past.map((v) => (
         <Muted key={v.id}>
@@ -90,7 +114,7 @@ export function Visits({ onMove, refreshKey }: { onMove: (v: Visit) => void; ref
   );
 }
 
-function ReceiptLines({ r }: { r: Receipt }) {
+export function ReceiptLines({ r }: { r: Receipt }) {
   const line = (label: string, amount: string, bold = false, key = label) => (
     <View key={key} style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
       <Text style={bold && { fontWeight: '700' }}>{label}</Text>
@@ -107,38 +131,19 @@ function ReceiptLines({ r }: { r: Receipt }) {
   );
 }
 
-/** Tip, then Stripe's payment sheet (saved cards, Apple Pay, Google Pay). Stripe tells the API, which marks the bill paid. */
-function PayBill({ sale, onPaid }: { sale: SaleRow; onPaid: () => void }) {
-  const [tip, setTip] = useState(tipFor(sale.subtotal, 20));
+/** Pick a tip (a percent of `base`, or typed), then pay `owed` plus the tip with Stripe's payment sheet. `owed` is 0 for a tip on its own. */
+function TipAndPay({ base, owed, shop, start, onPaid }: { base: string; owed: string; shop: string; start: (tip: string) => Promise<PayStart>; onPaid: () => void }) {
+  const tipOnly = Number(owed) === 0;
+  const [tip, setTip] = useState(tipFor(base, tipOnly ? 15 : 20));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const total = (Number(sale.subtotal) + Number(sale.tax) + (Number(tip) || 0)).toFixed(2);
+  const total = (Number(owed) + (Number(tip) || 0)).toFixed(2);
 
   async function pay() {
     setBusy(true);
     setError('');
     try {
-      const p = await api.pay(sale.id, tip);
-      if (!p.publishable_key) throw new Error("this shop can't take payments online yet; pay at the shop");
-      await initStripe({ publishableKey: p.publishable_key, merchantIdentifier: 'merchant.com.ledger.customer', urlScheme: 'ledger' });
-      const init = await initPaymentSheet({
-        merchantDisplayName: sale.shop,
-        customerId: p.customer,
-        customerSessionClientSecret: p.customer_session,
-        paymentIntentClientSecret: p.client_secret,
-        applePay: { merchantCountryCode: 'CA' },
-        googlePay: { merchantCountryCode: 'CA', testEnv: __DEV__ },
-        returnURL: 'ledger://stripe-redirect',
-      });
-      if (init.error) throw new Error(init.error.message);
-      const result = await presentPaymentSheet();
-      if (result.error) return result.error.code === 'Canceled' ? undefined : setError(result.error.message);
-      // Paid at Stripe; the bill shows paid once Stripe's webhook reaches the API.
-      for (let i = 0; i < 15; i++) {
-        if ((await api.receipt(sale.id)).status === 'paid') return onPaid();
-        await new Promise((r) => setTimeout(r, 2000));
-      }
-      onPaid();
+      if (await payWithSheet(await start(tip), shop)) onPaid();
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -149,14 +154,14 @@ function PayBill({ sale, onPaid }: { sale: SaleRow; onPaid: () => void }) {
   return (
     <View style={{ gap: 10 }}>
       <View style={s.row} accessibilityLabel="Tip">
-        {[0, 15, 18, 20, 25].map((pct) => {
-          const on = tip === tipFor(sale.subtotal, pct);
-          return <Button key={pct} title={pct ? `${pct}%` : 'None'} kind={on ? 'primary' : 'plain'} onPress={() => setTip(tipFor(sale.subtotal, pct))} />;
+        {(tipOnly ? [10, 15, 20, 25] : [0, 15, 18, 20, 25]).map((pct) => {
+          const on = tip === tipFor(base, pct);
+          return <Button key={pct} title={pct ? `${pct}%` : 'None'} kind={on ? 'primary' : 'plain'} onPress={() => setTip(tipFor(base, pct))} />;
         })}
       </View>
       <Field label="Tip" value={tip} onChangeText={setTip} keyboardType="decimal-pad" />
       <ErrorText message={error} />
-      <Button kind="primary" title={busy ? 'Paying…' : `Pay ${money(total)}`} onPress={pay} disabled={busy || !/^\d{1,6}(\.\d{1,2})?$/.test(tip)} />
+      <Button kind="primary" title={busy ? 'Paying…' : `Pay ${money(total)}`} onPress={pay} disabled={busy || !/^\d{1,6}(\.\d{1,2})?$/.test(tip) || Number(total) <= 0} />
       <Text style={{ color: colors.muted, fontSize: 12 }}>Your card is saved with Stripe for next time.</Text>
     </View>
   );

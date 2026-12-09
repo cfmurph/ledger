@@ -3,6 +3,7 @@ import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { api } from './api';
+import { payWithSheet } from './pay';
 import { Button, Card, colors, ErrorText, Field, fmtDay, Loading, money, Muted, s, Title } from './ui';
 
 const days = Array.from({ length: 14 }, (_, i) => new Date(Date.now() + i * 86400000).toLocaleDateString('en-CA'));
@@ -20,6 +21,7 @@ export function Book({ me, shop: start, moving, onDone }: { me: Customer; shop?:
   const [name, setName] = useState(me.name ?? '');
   const [phone, setPhone] = useState(me.phone ?? '');
   const [booked, setBooked] = useState<Booked>();
+  const [prepaid, setPrepaid] = useState<boolean>(); // undefined: paying after the cut
   const [error, setError] = useState('');
   const fail = (e: Error) => setError(e.message);
 
@@ -37,11 +39,14 @@ export function Book({ me, shop: start, moving, onDone }: { me: Customer; shop?:
     api.slots(slug, service.id, day, barber || undefined).then(setSlots, fail);
   }, [slug, service, barber, day]);
 
-  async function book(chosen: Slot) {
+  // Pay now books first, then pays: if paying fails or they close the sheet, the visit stays booked and can be paid from My visits.
+  async function book(chosen: Slot, payNow = false) {
     try {
       if (moving) return setBooked(await api.move(moving.id, { date: day, time: chosen.time, staff_id: chosen.staff_id }));
-      setBooked(await api.book(slug!, { service_id: service!.id, staff_id: chosen.staff_id, date: day, time: chosen.time, name: name.trim(), phone: phone.trim() }));
+      const b = await api.book(slug!, { service_id: service!.id, staff_id: chosen.staff_id, date: day, time: chosen.time, name: name.trim(), phone: phone.trim() });
+      setBooked(b);
       setError('');
+      if (payNow) setPrepaid(await payWithSheet(await api.prepay(b.id), info!.shop.name).catch((e: Error) => (setError(e.message), false)));
     } catch (err) {
       fail(err as Error);
       setSlot(undefined);
@@ -67,6 +72,9 @@ export function Book({ me, shop: start, moving, onDone }: { me: Customer; shop?:
           {'\n'}
           {fmtDay(booked.date)} at {booked.time}
         </Text>
+        {prepaid === true && <Muted>Paid. Add a tip after your cut, if you like.</Muted>}
+        {prepaid === false && <Muted>Not paid yet: you can pay from My visits, or after your cut.</Muted>}
+        <ErrorText message={error} />
         <Button kind="primary" title="See my visits" onPress={onDone} />
       </Card>
     );
@@ -124,7 +132,8 @@ export function Book({ me, shop: start, moving, onDone }: { me: Customer; shop?:
           </Text>
           <Field label="Name" value={name} onChangeText={setName} autoComplete="name" textContentType="name" />
           <Field label="Phone" value={phone} onChangeText={setPhone} keyboardType="phone-pad" autoComplete="tel" textContentType="telephoneNumber" />
-          <Button kind="primary" title="Book it" onPress={() => book(slot)} disabled={!name.trim() || phone.trim().length < 7} />
+          <Button kind="primary" title={`Book and pay now · ${money(service.price)} + GST`} onPress={() => book(slot, true)} disabled={!name.trim() || phone.trim().length < 7} />
+          <Button title="Book, and pay after your cut" onPress={() => book(slot)} disabled={!name.trim() || phone.trim().length < 7} />
         </Card>
       )}
     </ScrollView>

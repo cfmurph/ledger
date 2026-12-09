@@ -202,6 +202,7 @@ export interface Sales {
   date: string;
   entry_id: Int8 | null;
   id: Generated<Int8>;
+  kind: Generated<string>;
   method: string;
   refund_entry_id: Int8 | null;
   staff_id: Int8;

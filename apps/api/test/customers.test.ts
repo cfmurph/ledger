@@ -120,7 +120,7 @@ describe('customer visits', () => {
     expect(list.find((v) => v.id === other.body.id)!.status).toBe('booked');
     expect(list.filter((v) => v.status === 'cancelled')).toHaveLength(2); // the two moved-from times
 
-    expect((await c.call('POST', `/customer/appointments/${other.body.id}/cancel`)).body).toEqual({ cancelled: true });
+    expect((await c.call('POST', `/customer/appointments/${other.body.id}/cancel`)).body).toEqual({ cancelled: true, refunded: false });
     expect((await c.call('POST', `/customer/appointments/${other.body.id}/cancel`)).status).toBe(404);
   });
 

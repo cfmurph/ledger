@@ -65,6 +65,55 @@ async function payoutTxns(payoutId: string) {
   return out;
 }
 
+export const Tip = z.object({ tip: z.string().regex(/^\d{1,6}(\.\d{1,2})?$/, 'enter the tip in dollars and cents') });
+
+/**
+ * Sets the tip on the customer's open card sale and returns what the app's PaymentSheet needs.
+ * The existing payment_intent.succeeded webhook completes the sale.
+ */
+export async function startOnlinePay(customerId: string, saleId: string, tip: string) {
+  if (!process.env.STRIPE_SECRET_KEY || !process.env.STRIPE_PUBLISHABLE_KEY) throw httpError(400, "this shop can't take payments online yet; pay at the shop");
+  const sale = await db.selectFrom('sales').selectAll().where('id', '=', saleId).where('customer_id', '=', customerId).executeTakeFirst();
+  if (!sale) throw httpError(404, 'bill not found');
+  if (sale.status !== 'open' || sale.method !== 'card') throw httpError(400, 'this bill is already paid');
+  const existing = sale.stripe_pi ? await stripe().paymentIntents.retrieve(sale.stripe_pi) : undefined;
+  if (existing?.payment_method_types.includes('card_present')) throw httpError(400, 'this bill is being paid on the card reader at the shop');
+  if (sale.kind === 'prepay' && !(await db.selectFrom('appointments').select('id').where('id', '=', sale.appointment_id!).where('status', '=', 'booked').executeTakeFirst()))
+    throw httpError(400, 'this visit has already happened or been cancelled');
+
+  const total = fromUnits(toUnits(sale.subtotal) + toUnits(sale.tax) + toUnits(tip));
+  if (toUnits(total) <= 0n) throw httpError(400, 'nothing to pay');
+  // Only while still open: a payment landing between the read and here keeps the total it was paid at.
+  const updated = await db.updateTable('sales').set({ tip, total }).where('id', '=', saleId).where('status', '=', 'open').executeTakeFirst();
+  if (!updated.numUpdatedRows) throw httpError(400, 'this bill is already paid');
+
+  const customer = await db.selectFrom('customers').select(['email', 'stripe_customer_id']).where('id', '=', customerId).executeTakeFirstOrThrow();
+  const stripeCustomer = customer.stripe_customer_id ?? (await stripe().customers.create({ email: customer.email }, { idempotencyKey: `customer:${customerId}` })).id;
+  if (!customer.stripe_customer_id) await db.updateTable('customers').set({ stripe_customer_id: stripeCustomer }).where('id', '=', customerId).execute();
+
+  const amount = toCents(total);
+  const pi = existing
+    ? await stripe().paymentIntents.update(existing.id, { amount }) // the tip changed
+    : await stripe().paymentIntents.create(
+        {
+          amount,
+          currency: process.env.STRIPE_CURRENCY ?? 'cad',
+          customer: stripeCustomer,
+          automatic_payment_methods: { enabled: true }, // cards, Apple Pay, Google Pay
+          setup_future_usage: 'off_session', // saves the card for next time
+          metadata: { tenant_id: sale.tenant_id, sale_id: sale.id },
+        },
+        { idempotencyKey: `online:${sale.tenant_id}:${sale.id}` },
+      );
+  if (!existing) await db.updateTable('sales').set({ stripe_pi: pi.id }).where('id', '=', saleId).execute();
+  // The app's PaymentSheet shows (and can save) the customer's cards through a customer session.
+  const session = await stripe().customerSessions.create({
+    customer: stripeCustomer,
+    components: { mobile_payment_element: { enabled: true, features: { payment_method_save: 'enabled', payment_method_redisplay: 'enabled', payment_method_remove: 'enabled' } } },
+  });
+  return { sale_id: sale.id, client_secret: pi.client_secret, customer: stripeCustomer, customer_session: session.client_secret, publishable_key: process.env.STRIPE_PUBLISHABLE_KEY ?? null, total };
+}
+
 export async function handleEvent(event: Stripe.Event) {
   switch (event.type) {
     case 'payment_intent.succeeded': {
@@ -202,52 +251,12 @@ export function stripeRoutes(app: FastifyInstance) {
     return { sent: true };
   });
 
-  // The customer pays an open sale from the booking page or the app: sets their tip, then gets a PaymentIntent for
-  // Stripe's Payment Element (web) or PaymentSheet (app). The existing payment_intent.succeeded webhook completes the sale.
+  // The customer pays an open sale in the app: a bill, a prepaid visit or a tip.
   app.post('/customer/sales/:id/pay', async (req) => {
     const customerId = await customerOf(req);
     if (!customerId) throw httpError(401, 'please sign in');
-    if (!process.env.STRIPE_SECRET_KEY || !process.env.STRIPE_PUBLISHABLE_KEY) throw httpError(400, "this shop can't take payments online yet; pay at the shop");
     const { id: saleId } = IdParams.parse(req.params);
-    const b = z
-      .object({ tip: z.string().regex(/^\d{1,6}(\.\d{1,2})?$/, 'enter the tip in dollars and cents') })
-      .parse(req.body);
-    const sale = await db.selectFrom('sales').selectAll().where('id', '=', saleId).where('customer_id', '=', customerId).executeTakeFirst();
-    if (!sale) throw httpError(404, 'bill not found');
-    if (sale.status !== 'open' || sale.method !== 'card') throw httpError(400, 'this bill is already paid');
-    const existing = sale.stripe_pi ? await stripe().paymentIntents.retrieve(sale.stripe_pi) : undefined;
-    if (existing?.payment_method_types.includes('card_present')) throw httpError(400, 'this bill is being paid on the card reader at the shop');
-
-    const total = fromUnits(toUnits(sale.subtotal) + toUnits(sale.tax) + toUnits(b.tip));
-    // Only while still open: a payment landing between the read and here keeps the total it was paid at.
-    const updated = await db.updateTable('sales').set({ tip: b.tip, total }).where('id', '=', saleId).where('status', '=', 'open').executeTakeFirst();
-    if (!updated.numUpdatedRows) throw httpError(400, 'this bill is already paid');
-
-    const customer = await db.selectFrom('customers').select(['email', 'stripe_customer_id']).where('id', '=', customerId).executeTakeFirstOrThrow();
-    const stripeCustomer = customer.stripe_customer_id ?? (await stripe().customers.create({ email: customer.email }, { idempotencyKey: `customer:${customerId}` })).id;
-    if (!customer.stripe_customer_id) await db.updateTable('customers').set({ stripe_customer_id: stripeCustomer }).where('id', '=', customerId).execute();
-
-    const amount = toCents(total);
-    const pi = existing
-      ? await stripe().paymentIntents.update(existing.id, { amount }) // the tip changed
-      : await stripe().paymentIntents.create(
-          {
-            amount,
-            currency: process.env.STRIPE_CURRENCY ?? 'cad',
-            customer: stripeCustomer,
-            automatic_payment_methods: { enabled: true }, // cards, Apple Pay, Google Pay
-            setup_future_usage: 'off_session', // saves the card for next time
-            metadata: { tenant_id: sale.tenant_id, sale_id: sale.id },
-          },
-          { idempotencyKey: `online:${sale.tenant_id}:${sale.id}` },
-        );
-    if (!existing) await db.updateTable('sales').set({ stripe_pi: pi.id }).where('id', '=', saleId).execute();
-    // The app's PaymentSheet shows (and can save) the customer's cards through a customer session.
-    const session = await stripe().customerSessions.create({
-      customer: stripeCustomer,
-      components: { mobile_payment_element: { enabled: true, features: { payment_method_save: 'enabled', payment_method_redisplay: 'enabled', payment_method_remove: 'enabled' } } },
-    });
-    return { client_secret: pi.client_secret, customer: stripeCustomer, customer_session: session.client_secret, publishable_key: process.env.STRIPE_PUBLISHABLE_KEY ?? null, total };
+    return startOnlinePay(customerId, saleId, Tip.parse(req.body).tip);
   });
 
   // Test mode only: taps a test card on the simulated reader.

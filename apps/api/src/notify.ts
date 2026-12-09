@@ -31,6 +31,12 @@ export async function notifyBill(log: FastifyBaseLogger, customerId: string, sal
   sendEmail(log, r.email, `Your bill at ${r.shop}: ${amount}`, `Add a tip and pay it here, under My visits:\n\n${link}`).catch((err) => log.error(err));
 }
 
+/** After a prepaid visit is done: asks for an optional tip in the app. */
+export async function notifyTip(log: FastifyBaseLogger, customerId: string, apptId: string) {
+  const { rows } = await sql<{ barber: string }>`select s.name as barber from appointments a join staff s on s.id = a.staff_id where a.id = ${apptId}`.execute(db);
+  await pushTo(log, customerId, 'How was your cut?', `Add a tip for ${rows[0].barber} under My visits, if you like.`);
+}
+
 /**
  * Reminds customers of visits starting in 23 to 25 hours, by email and push. Each visit is claimed by setting
  * reminded_at in the same statement, so overlapping runs (or several API processes) remind it once.

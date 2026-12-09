@@ -10,10 +10,11 @@ import { api, clearToken } from './src/api';
 import { Book } from './src/Book';
 import { registerPush } from './src/push';
 import { SignIn } from './src/SignIn';
+import { Prices } from './src/Prices';
 import { colors, Loading } from './src/ui';
 import { Visits } from './src/Visits';
 
-type Tab = 'visits' | 'book' | 'account';
+type Tab = 'visits' | 'book' | 'prices' | 'account';
 
 export default function App() {
   const [me, setMe] = useState<Customer | null>(); // undefined while checking the saved sign-in
@@ -60,15 +61,17 @@ export default function App() {
             <Visits refreshKey={refresh} onMove={(v) => (setMoving(v), setTab('book'))} />
           ) : tab === 'book' ? (
             <Book key={`${shop}-${moving?.id}-${refresh}`} me={me} shop={shop} moving={moving} onDone={() => go('visits')} />
+          ) : tab === 'prices' ? (
+            <Prices refreshKey={refresh} />
           ) : (
             <Account me={me} onChanged={setMe} onSignedOut={() => (setMe(null), setTab('visits'))} />
           )}
         </View>
         {me && (
           <View accessibilityRole="tablist" style={{ flexDirection: 'row', borderTopWidth: 1, borderColor: colors.border, backgroundColor: 'white' }}>
-            {(['visits', 'book', 'account'] as const).map((t) => (
+            {(['visits', 'book', 'prices', 'account'] as const).map((t) => (
               <Pressable key={t} accessibilityRole="tab" accessibilityState={{ selected: tab === t }} onPress={() => go(t)} style={{ flex: 1, padding: 14, alignItems: 'center' }}>
-                <Text style={{ fontWeight: '600', color: tab === t ? colors.brand : colors.muted }}>{{ visits: 'My visits', book: 'Book', account: 'Account' }[t]}</Text>
+                <Text style={{ fontWeight: '600', color: tab === t ? colors.brand : colors.muted }}>{{ visits: 'My visits', book: 'Book', prices: 'Prices', account: 'Account' }[t]}</Text>
               </Pressable>
             ))}
           </View>

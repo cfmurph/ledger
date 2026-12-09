@@ -14,6 +14,7 @@ const fake = vi.hoisted(() => ({
     }),
     retrieve: vi.fn(async (id: string) => ({ id, payment_method_types: id.startsWith('pi_reader') ? ['card_present'] : ['card'] })),
     update: vi.fn(async (id: string, p: { amount: number }) => ({ id, client_secret: `${id}_secret`, amount: p.amount })),
+    cancel: vi.fn(async (id: string) => ({ id, status: 'canceled' })),
   },
   customers: { create: vi.fn(async () => ({ id: 'cus_1' })) },
   customerSessions: { create: vi.fn(async () => ({ client_secret: 'cuss_1' })) },
@@ -130,5 +131,80 @@ describe('Stripe API calls', () => {
     const tb = (await owner('GET', '/reports/trial-balance')).body as { code: string; debit: string; credit: string }[];
     expect(tb.find((r) => r.code === '2200')).toMatchObject({ credit: '10.0000' }); // the tip is the barber's
     vi.unstubAllEnvs();
+  });
+
+  it('prepays a visit in the app, keeps it with its barber, refunds it when cancelled, and takes a tip after the cut', async () => {
+    const s = await signup(app);
+    const owner = caller(app, s.cookie);
+    await owner('PUT', '/settings', { name: 'Prepay', timezone: 'America/Edmonton', salesTaxRate: '0.05' });
+    const hours = [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({ weekday, start_time: '09:00', end_time: '17:00' }));
+    const ana = (await owner('POST', '/staff', { name: 'Ana', pay_type: 'commission', commission_pct: '40', hours })).body.id;
+    const bo = (await owner('POST', '/staff', { name: 'Bo', pay_type: 'hourly', hours })).body.id;
+    const cut = (await owner('POST', '/services', { name: 'Cut', minutes: 30, price: '40' })).body.id;
+    const { slug } = (await owner('GET', '/company')).body;
+    const email = `prepay${Date.now()}@test.dev`;
+    await app.inject({ method: 'POST', url: '/customer/code', payload: { email }, remoteAddress: '10.7.1.1' });
+    await db.updateTable('customer_codes').set({ code_hash: createHash('sha256').update('424242').digest('hex') }).where('email', '=', email).execute();
+    const { token } = (await app.inject({ method: 'POST', url: '/customer/verify', payload: { email, code: '424242' }, remoteAddress: '10.7.1.2' })).json();
+    const as = async (method: 'GET' | 'POST', url: string, payload?: object) =>
+      (await app.inject({ method, url, payload, headers: { authorization: `Bearer ${token}` } })).json();
+    const day = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
+    const book = (time: string) => as('POST', `/public/${slug}/appointments`, { service_id: cut, staff_id: ana, date: day, time, name: 'Jo', phone: '403 555 0101' });
+    const visit = async (id: string) => ((await as('GET', '/customer/appointments')) as { id: string }[]).find((v) => v.id === id);
+    const paid = async (saleId: string, cents: number) => {
+      const pi = (await db.selectFrom('sales').select('stripe_pi').where('id', '=', saleId).executeTakeFirstOrThrow()).stripe_pi!;
+      await handleEvent({ type: 'payment_intent.succeeded', data: { object: { id: pi, amount_received: cents } } } as never);
+      return pi;
+    };
+    vi.stubEnv('STRIPE_SECRET_KEY', 'sk_test_x');
+    vi.stubEnv('STRIPE_PUBLISHABLE_KEY', 'pk_test_x');
+    try {
+      // Pay now: the service and GST, once, however many times they open the payment sheet.
+      const first = await book('10:00');
+      const start = await as('POST', `/customer/appointments/${first.id}/prepay`);
+      expect(start).toMatchObject({ total: '42.0000', client_secret: expect.stringMatching(/^pi_online_/) });
+      const creates = fake.paymentIntents.create.mock.calls.length;
+      expect((await as('POST', `/customer/appointments/${first.id}/prepay`)).sale_id).toBe(start.sale_id);
+      expect(fake.paymentIntents.create.mock.calls.length).toBe(creates);
+      await paid(start.sale_id, 4200);
+      expect(await visit(first.id)).toMatchObject({ status: 'booked', prepaid: true, prepay_total: '42.0000', billed: false, tip_due: false });
+      expect((await as('POST', `/customer/appointments/${first.id}/prepay`)).error).toBe('this visit is already paid');
+
+      // It moves in time but stays with Ana; the shop can't charge it again.
+      expect((await as('POST', `/customer/appointments/${first.id}/move`, { date: day, time: '11:00', staff_id: bo })).error).toMatch(/stays with its barber/);
+      const moved = await as('POST', `/customer/appointments/${first.id}/move`, { date: day, time: '11:00' });
+      expect(await visit(moved.id)).toMatchObject({ time: '11:00', prepaid: true });
+      expect((await owner('POST', '/sales', { staff_id: ana, items: [{ service_id: cut }], method: 'card', appointment_id: moved.id })).body.error).toMatch(/already prepaid/);
+      expect((await owner('GET', `/appointments?date=${day}`)).body.appointments[0]).toMatchObject({ id: moved.id, prepaid: true });
+      expect((await owner('POST', `/appointments/${moved.id}/status`, { status: 'cancelled' })).body.error).toMatch(/prepaid/);
+
+      // After the cut: the shop marks it done, and the customer adds a tip, paid on its own.
+      expect((await owner('POST', `/appointments/${moved.id}/status`, { status: 'done' })).body).toEqual({ id: moved.id, status: 'done' });
+      expect(await visit(moved.id)).toMatchObject({ status: 'done', tip_due: true });
+      expect((await as('POST', `/customer/appointments/${moved.id}/tip`, { tip: '0' })).error).toBe('enter a tip');
+      const tip = await as('POST', `/customer/appointments/${moved.id}/tip`, { tip: '8' });
+      expect(tip.total).toBe('8.0000');
+      await paid(tip.sale_id, 800);
+      expect(await visit(moved.id)).toMatchObject({ tip_due: false });
+      const kinds = ((await as('GET', '/customer/sales')) as { kind: string; status: string }[]).map((x) => `${x.kind}:${x.status}`);
+      expect(kinds).toEqual(['tip:paid', 'prepay:paid']);
+      const tb = (await owner('GET', '/reports/trial-balance')).body as { code: string; debit: string; credit: string }[];
+      expect(tb.find((r) => r.code === '2200')).toMatchObject({ credit: '8.0000' }); // the tip is Ana's
+
+      // Cancelling a paid visit refunds it in full; an unpaid one calls the payment off.
+      const second = await book('13:00');
+      const pi = await paid((await as('POST', `/customer/appointments/${second.id}/prepay`)).sale_id, 4200);
+      expect(await as('POST', `/customer/appointments/${second.id}/cancel`)).toEqual({ cancelled: true, refunded: true });
+      expect(fake.refunds.create).toHaveBeenLastCalledWith({ payment_intent: pi }, { idempotencyKey: expect.stringMatching(/^refund:/) });
+      expect(await visit(second.id)).toMatchObject({ status: 'cancelled', prepaid: false });
+
+      const third = await book('14:00');
+      const open = await as('POST', `/customer/appointments/${third.id}/prepay`);
+      expect(await as('POST', `/customer/appointments/${third.id}/cancel`)).toEqual({ cancelled: true, refunded: false });
+      expect(fake.paymentIntents.cancel).toHaveBeenCalledWith(open.client_secret.replace('_secret', ''));
+      expect((await db.selectFrom('sales').select('status').where('id', '=', open.sale_id).executeTakeFirstOrThrow()).status).toBe('void');
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

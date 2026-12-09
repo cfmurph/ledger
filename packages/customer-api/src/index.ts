@@ -22,10 +22,13 @@ export type Visit = {
   status: 'booked' | 'cancelled' | 'done' | 'no_show';
   upcoming: boolean;
   billed: boolean; // checked out: the shop has made the bill, so it can't be moved or cancelled
+  prepaid: boolean; // paid in the app before the visit (service and GST)
+  prepay_total: string | null;
+  tip_due: boolean; // a prepaid visit that's done: the app offers a tip for a week
 };
-export type SaleRow = { id: string; date: string; subtotal: string; tax: string; total: string; status: 'open' | 'paid' | 'refunded'; shop: string; barber: string };
+export type SaleRow = { id: string; date: string; subtotal: string; tax: string; total: string; status: 'open' | 'paid' | 'refunded'; kind: 'sale' | 'prepay' | 'tip'; shop: string; barber: string };
 export type Receipt = SaleRow & { tip: string; method: string; gst_number: string | null; lines: { name: string; qty: number; amount: string }[] };
-export type PayStart = { client_secret: string; customer: string; customer_session: string; publishable_key: string | null; total: string };
+export type PayStart = { sale_id: string; client_secret: string; customer: string; customer_session: string; publishable_key: string | null; total: string };
 export type BookingDetails = { service_id: string; staff_id: string; date: string; time: string; name: string; phone: string; email?: string };
 
 /** The shop in a booking link or its QR code (https://…/book.html?shop=bow-river-barbers; older links …/book.html#bow-river-barbers), or a bare slug. */
@@ -64,7 +67,9 @@ export function customerApi(base: string, token: () => Promise<string | null>) {
     slots: (slug: string, service: string, date: string, staff?: string) => call<Slot[]>(`/public/${slug}/slots?service=${service}&date=${date}${staff ? `&staff=${staff}` : ''}`),
     book: (slug: string, b: BookingDetails) => call<Booked>(`/public/${slug}/appointments`, b),
     visits: () => call<Visit[]>('/customer/appointments'),
-    cancel: (id: string) => call(`/customer/appointments/${id}/cancel`, {}),
+    cancel: (id: string) => call<{ cancelled: true; refunded: boolean }>(`/customer/appointments/${id}/cancel`, {}),
+    prepay: (id: string) => call<PayStart>(`/customer/appointments/${id}/prepay`, {}),
+    tip: (id: string, tip: string) => call<PayStart>(`/customer/appointments/${id}/tip`, { tip }),
     move: (id: string, b: { date: string; time: string; staff_id?: string }) => call<Booked>(`/customer/appointments/${id}/move`, b),
     sales: () => call<SaleRow[]>('/customer/sales'),
     receipt: (id: string) => call<Receipt>(`/customer/sales/${id}`),

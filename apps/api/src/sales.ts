@@ -12,7 +12,7 @@ type Trx = Transaction<DB>;
 const price = z.string().regex(/^\d{1,15}(\.\d{1,4})?$/);
 const IdParams = z.object({ id });
 
-const SaleBody = z.object({
+export const SaleBody = z.object({
   staff_id: id.optional(), // barbers always sell as themselves
   customer: z.string().trim().max(100).optional(),
   items: z
@@ -72,7 +72,7 @@ async function addStock(trx: Trx, m: { productId: string; qty: number; unitCost:
 }
 
 /** Prices the items from the catalog and records an open sale. */
-async function createSale(trx: Trx, b: z.infer<typeof SaleBody>, s: Session) {
+export async function createSale(trx: Trx, b: z.infer<typeof SaleBody>, s: Pick<Session, 'role' | 'staffId'>, kind: 'sale' | 'prepay' = 'sale') {
   const staffId = s.role === 'barber' ? s.staffId : b.staff_id;
   if (!staffId) throw httpError(400, s.role === 'barber' ? 'your sign-in is not linked to a barber' : 'choose a barber');
   const staff = await trx.selectFrom('staff').selectAll().where('id', '=', staffId).executeTakeFirst();
@@ -110,12 +110,14 @@ async function createSale(trx: Trx, b: z.infer<typeof SaleBody>, s: Session) {
       .where('status', '=', 'booked')
       .executeTakeFirst();
     if (!booked) throw httpError(400, `appointment ${b.appointment_id} isn't an open booking for this barber`);
+    const prepaid = await trx.selectFrom('sales').select('id').where('appointment_id', '=', booked.id).where('kind', '=', 'prepay').where('status', '=', 'paid').executeTakeFirst();
+    if (prepaid) throw httpError(400, 'this visit is already prepaid in the app; mark it done on the calendar');
     customerId = booked.customer_id; // the receipt shows up in the customer's account
   }
 
   const sale = await trx
     .insertInto('sales')
-    .values({ ...totals, date: await shopToday(trx), staff_id: staffId, customer: b.customer || null, method: b.method, appointment_id: b.appointment_id ?? null, customer_id: customerId })
+    .values({ ...totals, date: await shopToday(trx), staff_id: staffId, customer: b.customer || null, method: b.method, appointment_id: b.appointment_id ?? null, customer_id: customerId, kind })
     .returningAll()
     .executeTakeFirstOrThrow();
   await trx.insertInto('sale_lines').values(lines.map((l) => ({ ...l, sale_id: sale.id }))).execute();
@@ -154,7 +156,9 @@ export async function completeSale(trx: Trx, saleId: string) {
       .insertInto('stock_moves')
       .values(sold.map((l) => ({ product_id: l.product_id!, qty: -l.qty, unit_cost: l.unit_cost!, kind: 'sale', date: sale.date, sale_id: sale.id })))
       .execute();
-  if (sale.appointment_id)
+  // A prepay is paid before the cut, so the visit stays booked until the barber marks it done.
+  // shortcut: a prepay's income, GST and commission are booked the day it's paid, not the day of the cut; use deferred revenue if the accountant asks.
+  if (sale.appointment_id && sale.kind === 'sale')
     await trx.updateTable('appointments').set({ status: 'done', sale_id: sale.id }).where('id', '=', sale.appointment_id).where('status', '=', 'booked').execute();
   return trx.updateTable('sales').set({ status: 'paid', entry_id: entry.id }).where('id', '=', saleId).returningAll().executeTakeFirstOrThrow();
 }
@@ -205,6 +209,7 @@ export function salesRoutes(app: FastifyInstance) {
           .selectAll('sales')
           .select('staff.name as staff_name')
           .where('sales.date', '=', day)
+          .where('sales.status', '<>', 'void')
           .$if(s.role === 'barber', (qb) => qb.where('sales.staff_id', '=', s.staffId ?? '0'))
           .orderBy('sales.id', 'desc')
           .execute();

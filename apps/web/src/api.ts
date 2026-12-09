@@ -66,6 +66,7 @@ export type Appointment = {
   phone: string;
   email: string | null;
   sale_id: string | null;
+  prepaid: boolean; // paid in the app before the visit: mark it done instead of checking it out
   start: string; // shop-local 'HH:MM'
   end: string;
 };

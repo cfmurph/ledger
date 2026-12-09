@@ -7,6 +7,9 @@ import { bookSlot } from './book.js';
 import { db, withTenant } from './db.js';
 import { sendEmail } from './email.js';
 import { date, id } from './entries.js';
+import { createSale, refundSale, SaleBody, shopToday } from './sales.js';
+import { startOnlinePay, Tip } from './stripe.js';
+import { stripe } from './stripe-client.js';
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 const email = z.string().trim().toLowerCase().pipe(z.email());
@@ -33,12 +36,39 @@ const visits = (customerId: string) => sql<{
   status: string;
   upcoming: boolean;
   billed: boolean;
+  prepaid: boolean;
+  prepay_total: string | null;
+  tip_due: boolean;
 }>`
   select a.id, t.name as shop, t.slug, a.staff_id, s.name as barber, a.service_id, sv.name as service,
          to_char(a.starts_at at time zone t.timezone, 'YYYY-MM-DD') as date, to_char(a.starts_at at time zone t.timezone, 'HH24:MI') as time,
-         a.status, a.starts_at > now() as upcoming, exists (select 1 from sales where appointment_id = a.id) as billed
+         a.status, a.starts_at > now() as upcoming,
+         exists (select 1 from sales where appointment_id = a.id and kind = 'sale') as billed,
+         p.total is not null as prepaid, p.total as prepay_total,
+         -- A tip is offered for a week after a prepaid visit is done, until one is paid.
+         (a.status = 'done' and p.total is not null and a.starts_at > now() - interval '7 days'
+           and not exists (select 1 from sales where appointment_id = a.id and kind = 'tip' and status <> 'open')) as tip_due
   from appointments a join tenants t on t.id = a.tenant_id join staff s on s.id = a.staff_id join services sv on sv.id = a.service_id
+  left join sales p on p.appointment_id = a.id and p.kind = 'prepay' and p.status = 'paid'
   where a.customer_id = ${customerId}`;
+
+/** The customer's visit that they may still change: booked, not started, and not checked out by the shop. */
+const changeable = (customerId: string, apptId: string) =>
+  db
+    .selectFrom('appointments')
+    .select(['tenant_id', 'service_id', 'staff_id', 'customer_name', 'phone', 'email'])
+    .where('id', '=', apptId)
+    .where('customer_id', '=', customerId)
+    .where('status', '=', 'booked')
+    .where('starts_at', '>', sql<Date>`now()`)
+    .where(({ not, exists, selectFrom }) =>
+      not(exists(selectFrom('sales').select('id').whereRef('sales.appointment_id', '=', 'appointments.id').where('sales.kind', '=', 'sale'))),
+    ) // checked out: the bill stands; the shop can change it
+    .executeTakeFirst();
+
+/** The visit's prepayment, paid or under way. */
+const prepayOf = (apptId: string) =>
+  db.selectFrom('sales').select(['id', 'status', 'stripe_pi']).where('appointment_id', '=', apptId).where('kind', '=', 'prepay').where('status', 'in', ['open', 'paid']).executeTakeFirst();
 
 export function customerRoutes(app: FastifyInstance) {
   // Emails a 6-digit sign-in code. Answers the same whether or not the email has an account.
@@ -181,8 +211,9 @@ export function customerRoutes(app: FastifyInstance) {
       .selectFrom('sales')
       .innerJoin('tenants', 'tenants.id', 'sales.tenant_id')
       .innerJoin('staff', 'staff.id', 'sales.staff_id')
-      .select(['sales.id', 'sales.date', 'sales.subtotal', 'sales.tax', 'sales.total', 'sales.status', 'tenants.name as shop', 'staff.name as barber'])
+      .select(['sales.id', 'sales.date', 'sales.subtotal', 'sales.tax', 'sales.total', 'sales.status', 'sales.kind', 'tenants.name as shop', 'staff.name as barber'])
       .where('sales.customer_id', '=', c)
+      .where('sales.status', '<>', 'void')
       .orderBy('sales.id', 'desc')
       .execute();
   });
@@ -194,7 +225,7 @@ export function customerRoutes(app: FastifyInstance) {
       .selectFrom('sales')
       .innerJoin('tenants', 'tenants.id', 'sales.tenant_id')
       .innerJoin('staff', 'staff.id', 'sales.staff_id')
-      .select(['sales.id', 'sales.date', 'sales.subtotal', 'sales.tax', 'sales.tip', 'sales.total', 'sales.status', 'sales.method', 'tenants.name as shop', 'tenants.gst_number', 'staff.name as barber'])
+      .select(['sales.id', 'sales.date', 'sales.subtotal', 'sales.tax', 'sales.tip', 'sales.total', 'sales.status', 'sales.kind', 'sales.method', 'tenants.name as shop', 'tenants.gst_number', 'staff.name as barber'])
       .where('sales.id', '=', saleId)
       .where('sales.customer_id', '=', c)
       .executeTakeFirst();
@@ -203,42 +234,81 @@ export function customerRoutes(app: FastifyInstance) {
     return { ...sale, lines };
   });
 
+  // Cancelling a prepaid visit refunds it in full; an unfinished prepayment is called off at Stripe first.
   app.post('/customer/appointments/:id/cancel', async (req) => {
     const c = await signedIn(req);
     const { id: apptId } = z.object({ id }).parse(req.params);
-    const row = await db
-      .updateTable('appointments')
-      .set({ status: 'cancelled' })
-      .where('id', '=', apptId)
-      .where('customer_id', '=', c)
-      .where('status', '=', 'booked')
-      .where('starts_at', '>', sql<Date>`now()`)
-      .where(({ not, exists, selectFrom }) => not(exists(selectFrom('sales').select('id').whereRef('sales.appointment_id', '=', 'appointments.id')))) // checked out: the bill stands; the shop can change it
-      .returning('id')
-      .executeTakeFirst();
-    if (!row) throw httpError(404, 'visit not found, cancelled, started or already checked out');
-    return { cancelled: true };
+    const appt = await changeable(c, apptId);
+    if (!appt) throw httpError(404, 'visit not found, cancelled, started or already checked out');
+    const prepay = await prepayOf(apptId);
+    if (prepay?.status === 'paid') {
+      await stripe().refunds.create({ payment_intent: prepay.stripe_pi! }, { idempotencyKey: `refund:${appt.tenant_id}:${prepay.id}` });
+      await withTenant(appt.tenant_id, 'customer', (trx) => refundSale(trx, prepay.id));
+    } else if (prepay) {
+      if (prepay.stripe_pi)
+        await stripe()
+          .paymentIntents.cancel(prepay.stripe_pi)
+          .catch(() => {
+            throw httpError(409, 'your payment is still going through; try again in a minute');
+          });
+      await withTenant(appt.tenant_id, 'customer', (trx) => trx.updateTable('sales').set({ status: 'void' }).where('id', '=', prepay.id).where('status', '=', 'open').execute());
+    }
+    await db.updateTable('appointments').set({ status: 'cancelled' }).where('id', '=', apptId).where('status', '=', 'booked').execute();
+    return { cancelled: true, refunded: prepay?.status === 'paid' };
   });
 
   // Moves a visit to another time (and optionally barber): the old time is freed and the new one booked together, or neither.
+  // A prepaid visit keeps its barber (the payment is booked to them) and carries its prepayment to the new time.
   app.post('/customer/appointments/:id/move', async (req) => {
     const c = await signedIn(req);
     const { id: apptId } = z.object({ id }).parse(req.params);
     const b = z.object({ date, time, staff_id: id.optional() }).parse(req.body);
-    const old = await db
-      .selectFrom('appointments')
-      .select(['tenant_id', 'service_id', 'staff_id', 'customer_name', 'phone', 'email'])
-      .where('id', '=', apptId)
-      .where('customer_id', '=', c)
-      .where('status', '=', 'booked')
-      .where('starts_at', '>', sql<Date>`now()`)
-      .where(({ not, exists, selectFrom }) => not(exists(selectFrom('sales').select('id').whereRef('sales.appointment_id', '=', 'appointments.id'))))
-      .executeTakeFirst();
+    const old = await changeable(c, apptId);
     if (!old) throw httpError(404, 'visit not found, cancelled, started or already checked out');
+    const prepay = await prepayOf(apptId);
+    if (prepay && b.staff_id && b.staff_id !== old.staff_id) throw httpError(400, 'a prepaid visit stays with its barber; cancel it for a refund and book again');
     return withTenant(old.tenant_id, 'public', async (trx) => {
       await trx.updateTable('appointments').set({ status: 'cancelled' }).where('id', '=', apptId).execute();
       const slot = { ...b, staff_id: b.staff_id ?? old.staff_id, service_id: old.service_id, name: old.customer_name, phone: old.phone, email: old.email ?? '' };
-      return bookSlot(trx, slot, c);
+      const moved = await bookSlot(trx, slot, c);
+      if (prepay) await trx.updateTable('sales').set({ appointment_id: moved.id }).where('id', '=', prepay.id).execute();
+      return moved;
     });
+  });
+
+  // Pays for an upcoming visit now (service and GST); the tip comes after the cut.
+  app.post('/customer/appointments/:id/prepay', async (req) => {
+    const c = await signedIn(req);
+    const { id: apptId } = z.object({ id }).parse(req.params);
+    const appt = await changeable(c, apptId);
+    if (!appt) throw httpError(404, 'visit not found, cancelled, started or already checked out');
+    const saleId = await withTenant(appt.tenant_id, 'customer', async (trx) => {
+      await trx.selectFrom('appointments').select('id').where('id', '=', apptId).forUpdate().execute(); // one prepayment per visit
+      const prior = await trx.selectFrom('sales').select(['id', 'status']).where('appointment_id', '=', apptId).where('kind', '=', 'prepay').where('status', 'in', ['open', 'paid']).executeTakeFirst();
+      if (prior?.status === 'paid') throw httpError(400, 'this visit is already paid');
+      if (prior) return prior.id; // an earlier try they didn't finish
+      const body = SaleBody.parse({ staff_id: appt.staff_id, items: [{ service_id: appt.service_id }], method: 'card', appointment_id: apptId });
+      return (await createSale(trx, body, { role: 'owner', staffId: null }, 'prepay')).id;
+    });
+    return startOnlinePay(c, saleId, '0');
+  });
+
+  // A tip after a prepaid visit, charged on its own.
+  app.post('/customer/appointments/:id/tip', async (req) => {
+    const c = await signedIn(req);
+    const { id: apptId } = z.object({ id }).parse(req.params);
+    const { tip } = Tip.parse(req.body);
+    if (Number(tip) <= 0) throw httpError(400, 'enter a tip');
+    const { rows } = await sql<{ tip_due: boolean; staff_id: string }>`${visits(c)} and a.id = ${apptId}`.execute(db);
+    if (!rows[0]?.tip_due) throw httpError(404, 'no tip to add for this visit');
+    const { tenant_id } = await db.selectFrom('appointments').select('tenant_id').where('id', '=', apptId).executeTakeFirstOrThrow();
+    const saleId = await withTenant(tenant_id, 'customer', async (trx) => {
+      await trx.selectFrom('appointments').select('id').where('id', '=', apptId).forUpdate().execute(); // one tip per visit
+      const open = await trx.selectFrom('sales').select('id').where('appointment_id', '=', apptId).where('kind', '=', 'tip').where('status', '=', 'open').executeTakeFirst();
+      if (open) return open.id;
+      const sale = { subtotal: '0', tax: '0', tip, total: tip, date: await shopToday(trx), staff_id: rows[0].staff_id, method: 'card', appointment_id: apptId, customer_id: c, kind: 'tip' };
+      return (await trx.insertInto('sales').values(sale).returning('id').executeTakeFirstOrThrow()).id;
+    });
+    return startOnlinePay(c, saleId, tip);
   });
 }

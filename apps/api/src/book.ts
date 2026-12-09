@@ -5,6 +5,7 @@ import { customerOf, httpError, run } from './auth.js';
 import { db, withTenant } from './db.js';
 import type { DB } from './db-types.js';
 import { date, id } from './entries.js';
+import { notifyTip } from './notify.js';
 import { fromMinutes, slots, toMinutes } from './shop/slots.js';
 
 type Trx = Transaction<DB>;
@@ -167,6 +168,7 @@ export function bookingRoutes(app: FastifyInstance) {
         const day = q.date ?? (await shopNow(trx)).today;
         const { rows } = await sql`
           select a.id, a.staff_id, a.service_id, a.status, a.customer_name, a.phone, a.email, a.sale_id,
+                 exists (select 1 from sales where appointment_id = a.id and kind = 'prepay' and status = 'paid') as prepaid,
                  sv.name as service, to_char(a.starts_at at time zone t.timezone, 'HH24:MI') as start,
                  to_char(a.ends_at at time zone t.timezone, 'HH24:MI') as end
           from appointments a join services sv on sv.id = a.service_id cross join tenants t
@@ -181,25 +183,31 @@ export function bookingRoutes(app: FastifyInstance) {
     );
   });
 
+  // Staff mark no-shows (and undo them), cancel, or mark a visit prepaid in the app done; other visits are done by checking them out.
   app.post('/appointments/:id/status', async (req) => {
     const { id: apptId } = z.object({ id }).parse(req.params);
-    const { status } = z.object({ status: z.enum(['no_show', 'cancelled', 'booked']) }).parse(req.body);
+    const { status } = z.object({ status: z.enum(['no_show', 'cancelled', 'booked', 'done']) }).parse(req.body);
     const s = req.session!;
-    return run(
+    const row = await run(
       req,
       async (trx) => {
+        const prepay = await trx.selectFrom('sales').select('id').where('appointment_id', '=', apptId).where('kind', '=', 'prepay').where('status', '=', 'paid').executeTakeFirst();
+        if (status === 'done' && !prepay) throw httpError(400, 'check this visit out to finish it');
+        if (status === 'cancelled' && prepay) throw httpError(400, 'this visit is prepaid; refund the sale first, or the customer can cancel it in the app for a refund');
         const row = await trx
           .updateTable('appointments')
-          .set({ status })
+          .set({ status, ...(status === 'done' && { sale_id: prepay!.id }) })
           .where('id', '=', apptId)
           .where('status', '<>', 'done')
           .$if(s.role === 'barber', (qb) => qb.where('staff_id', '=', s.staffId ?? '0'))
-          .returning(['id', 'status'])
+          .returning(['id', 'status', 'customer_id'])
           .executeTakeFirst();
         if (!row) throw httpError(404, `appointment ${apptId} not found or already checked out`);
         return row;
       },
       ['owner', 'barber'],
     );
+    if (row.status === 'done' && row.customer_id) notifyTip(req.log, row.customer_id, apptId).catch((err) => req.log.error(err));
+    return { id: row.id, status: row.status };
   });
 }

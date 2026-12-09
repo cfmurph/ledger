@@ -30,10 +30,10 @@ export function Calendar({ me, company, date }: { me: Me; company: Company; date
   const panel = useRef<HTMLDialogElement>(null);
   const [booking, setBooking] = useState(0); // a new form each time the panel opens
 
-  async function setStatus(a: Appointment, status: 'no_show' | 'booked') {
+  async function setStatus(a: Appointment, status: 'no_show' | 'booked' | 'done') {
     try {
       await api(`/appointments/${a.id}/status`, { status });
-      toast(status === 'no_show' ? `${a.customer_name} marked as a no-show.` : `${a.customer_name} is booked again.`);
+      toast({ no_show: `${a.customer_name} marked as a no-show.`, booked: `${a.customer_name} is booked again.`, done: `${a.customer_name} is done; they can add a tip in the app.` }[status]);
       load();
     } catch (err) {
       setError((err as Error).message);
@@ -113,7 +113,18 @@ export function Calendar({ me, company, date }: { me: Me; company: Company; date
                           {a.service} · {a.phone}
                         </span>
                         <span className="appt-actions">
-                          {a.status === 'booked' && (
+                          {a.status === 'booked' && a.prepaid && (
+                            <>
+                              <span className="pill posted">Prepaid</span>
+                              <button className="link" onClick={() => setStatus(a, 'done')}>
+                                Mark done
+                              </button>
+                              <button className="link" onClick={() => setStatus(a, 'no_show')}>
+                                No-show
+                              </button>
+                            </>
+                          )}
+                          {a.status === 'booked' && !a.prepaid && (
                             <>
                               <a href={`#/checkout?${checkout}`}>Check out</a>
                               <button className="link" onClick={() => setStatus(a, 'no_show')}>
