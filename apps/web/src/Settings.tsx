@@ -13,7 +13,7 @@ export function Settings({ company, me, onSaved }: { company: Company; me: Me; o
     const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
     try {
       // A setting, not money: float percent → 5-place fraction is exact enough (8.25 → 0.08250).
-      await api('/settings', { name: f.name, timezone: f.timezone, salesTaxRate: (Number(f.tax) / 100).toFixed(5), gstNumber: f.gstNumber, gstPeriod: f.gstPeriod }, 'PUT');
+      await api('/settings', { name: f.name, timezone: f.timezone, salesTaxRate: (Number(f.tax) / 100).toFixed(5), gstNumber: f.gstNumber, gstPeriod: f.gstPeriod, payPeriodStart: f.payPeriodStart }, 'PUT');
       setError('');
       toast('Settings saved.');
       onSaved();
@@ -56,6 +56,11 @@ export function Settings({ company, me, onSaved }: { company: Company; me: Me; o
             </select>
           </label>
           <p className="muted">Once registered for GST, booth rent is charged with GST. Register once taxable sales pass $30,000 in four quarters in a row.</p>
+          <label className="field">
+            Pay barbers every 2 weeks, starting
+            <input name="payPeriodStart" type="date" defaultValue={company.pay_period_start ?? ''} />
+          </label>
+          <p className="muted">The first day of any pay period; payday is the day after each period ends. Leave it empty to pay whenever you choose.</p>
           {error && <p role="alert">{error}</p>}
           <div>
             <button className="button primary">Save</button>

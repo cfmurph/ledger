@@ -30,7 +30,7 @@ const { Team } = await import('./Team');
 const { Book } = await import('./book/Book');
 const { Import } = await import('./import/Import');
 
-const company: Company = { id: '1', name: 'Bow River Barbers', slug: 'bow-river', timezone: 'America/Edmonton', sales_tax_rate: '0.05000', gst_number: null, gst_period: 'quarterly', locked_through: null };
+const company: Company = { id: '1', name: 'Bow River Barbers', slug: 'bow-river', timezone: 'America/Edmonton', sales_tax_rate: '0.05000', gst_number: null, gst_period: 'quarterly', locked_through: null, pay_period_start: null };
 const owner: Me = { userId: '1', tenantId: '1', role: 'owner', staffId: null };
 const barber: Me = { userId: '2', tenantId: '1', role: 'barber', staffId: '7' };
 

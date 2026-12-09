@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, type Me, type PayType } from './api';
-import { period } from './dates';
+import { fmtDate, period } from './dates';
 import { fmt, fromUnits, timesRate, toUnits } from './money';
 import { Empty, Menu, PageHeader, toast } from './ui';
 
@@ -14,11 +14,21 @@ type Row = {
   paid: string;
   owed: string;
   rent_due: string;
+  commission_cap: string | null;
+  shop_cut_month: string; // the shop's share of their services so far in the month of `to`
+  by_method: { cash: string; etransfer: string; card: string };
+  paid_for_period: boolean;
 };
+type PayPeriod = { from: string; to: string; payday: string };
 
 /** What each barber earned (tips, commission or booth-renter sales), was paid, and is owed; booth rent. */
 export function BarberPay({ me }: { me: Me }) {
   const [{ from, to }, setRange] = useState(period('this-month'));
+  const [offset, setOffset] = useState(0); // pay periods back (-) or forward (+) from the latest that has ended
+  const [pp, setPp] = useState<PayPeriod | null>(); // null: the shop has no pay schedule; pick dates instead
+  useEffect(() => {
+    api<PayPeriod | null>(`/barbers/pay-period?offset=${offset}`).then((p) => (setPp(p), p && setRange(p)), (e: Error) => setError(e.message));
+  }, [offset]);
   const [rows, setRows] = useState<Row[]>();
   const [error, setError] = useState('');
   const owner = me.role !== 'barber'; // the owner or an admin
@@ -33,7 +43,8 @@ export function BarberPay({ me }: { me: Me }) {
     api<Row[]>(`/barbers/statement?from=${from}&to=${to}`).then(setRows, (e: Error) => setError(e.message));
     if (owner) api<typeof remit>('/payroll/remittance').then(setRemit);
   };
-  useEffect(() => void load(), [from, to]);
+  useEffect(() => void (pp !== undefined && load()), [from, to, pp]);
+  const through = pp ? { through: pp.to } : {}; // paying a period pays what was earned by its last day, once
 
   async function act(path: string, body: object, done: string) {
     try {
@@ -53,15 +64,36 @@ export function BarberPay({ me }: { me: Me }) {
   return (
     <>
       <PageHeader title="Barber pay">
-        <label className="field inline">
-          From
-          <input type="date" value={from} onChange={(e) => setRange({ from: e.target.value, to })} />
-        </label>
-        <label className="field inline">
-          To
-          <input type="date" value={to} onChange={(e) => setRange({ from, to: e.target.value })} />
-        </label>
+        {pp ? (
+          <>
+            <button className="button" onClick={() => setOffset((n) => n - 1)} aria-label="Previous pay period">
+              ←
+            </button>
+            <span>
+              {fmtDate(pp.from)} – {fmtDate(pp.to)}
+            </span>
+            <button className="button" onClick={() => setOffset((n) => n + 1)} aria-label="Next pay period">
+              →
+            </button>
+          </>
+        ) : (
+          <>
+            <label className="field inline">
+              From
+              <input type="date" value={from} onChange={(e) => setRange({ from: e.target.value, to })} />
+            </label>
+            <label className="field inline">
+              To
+              <input type="date" value={to} onChange={(e) => setRange({ from, to: e.target.value })} />
+            </label>
+          </>
+        )}
       </PageHeader>
+      {pp && rows && (
+        <p>
+          <strong>Payday {fmtDate(pp.payday)}</strong> · {rows.filter((r) => r.paid_for_period).length} of {rows.length} paid for this period
+        </p>
+      )}
       {error && <p role="alert">{error}</p>}
       <section className="card flush">
         {rows && !rows.length ? (
@@ -71,6 +103,7 @@ export function BarberPay({ me }: { me: Me }) {
             <thead>
               <tr>
                 <th>Barber</th>
+                <th>Took in</th>
                 <th className="num">Tips</th>
                 <th className="num">Commission / sales</th>
                 <th className="num">Paid or settled</th>
@@ -82,7 +115,17 @@ export function BarberPay({ me }: { me: Me }) {
             <tbody>
               {rows?.map((r) => (
                 <tr key={r.id}>
-                  <td>{r.name}</td>
+                  <td>
+                    {r.name} {pp && r.paid_for_period && <span className="pill posted">Paid</span>}
+                    {r.commission_cap !== null && (
+                      <div className="muted">
+                        Shop {fmt(r.shop_cut_month)} of {fmt(r.commission_cap)} cap this month
+                      </div>
+                    )}
+                  </td>
+                  <td className="muted">
+                    Cash {fmt(r.by_method.cash)} · E-transfer {fmt(r.by_method.etransfer)} · Debit/credit {fmt(r.by_method.card)}
+                  </td>
                   <td className="num">{fmt(r.tips)}</td>
                   <td className="num">{fmt(r.earnings)}</td>
                   <td className="num">{fmt(r.paid)}</td>
@@ -95,15 +138,15 @@ export function BarberPay({ me }: { me: Me }) {
                       <Menu label={`Actions for ${r.name}`}>
                         {r.pay_type !== 'booth_rent' && (
                           <button className="link" onClick={() => setPaying(r)}>
-                            Run payroll…
+                            {pp ? 'Run payroll for this period…' : 'Run payroll…'}
                           </button>
                         )}
                         {r.pay_type === 'booth_rent' && positive(r.owed) && (
                           <>
-                            <button className="link" onClick={() => act(`/barbers/${r.id}/pay`, { paid_from: 'cash' }, `Paid ${r.name} ${fmt(r.owed)} from the cash drawer.`)}>
+                            <button className="link" onClick={() => act(`/barbers/${r.id}/pay`, { paid_from: 'cash', ...through }, `Paid ${r.name} ${fmt(r.owed)} from the cash drawer.`)}>
                               Pay {fmt(r.owed)} in cash
                             </button>
-                            <button className="link" onClick={() => act(`/barbers/${r.id}/pay`, { paid_from: 'checking' }, `Paid ${r.name} ${fmt(r.owed)} from checking.`)}>
+                            <button className="link" onClick={() => act(`/barbers/${r.id}/pay`, { paid_from: 'checking', ...through }, `Paid ${r.name} ${fmt(r.owed)} from checking.`)}>
                               Pay {fmt(r.owed)} by bank transfer
                             </button>
                           </>
@@ -140,7 +183,10 @@ export function BarberPay({ me }: { me: Me }) {
           </table>
         )}
       </section>
-      <p className="muted">Tips and commission build up as Owed when sales are paid. Paying a barber clears what they're owed as of today.</p>
+      <p className="muted">
+        Tips and commission build up as Owed when sales are paid.{' '}
+        {pp ? 'Paying for a period pays what was earned by its last day, once; later earnings wait for the next payday.' : "Paying a barber clears what they're owed as of today. Set a pay schedule in Settings to pay every 2 weeks."}
+      </p>
       {owner && remit && (
         <section className="card">
           <div className="card-head">
@@ -157,7 +203,7 @@ export function BarberPay({ me }: { me: Me }) {
           )}
         </section>
       )}
-      {paying && <Payroll row={paying} onClose={() => setPaying(undefined)} act={act} />}
+      {paying && <Payroll row={paying} through={pp?.to} onClose={() => setPaying(undefined)} act={act} />}
     </>
   );
 }
@@ -165,7 +211,7 @@ export function BarberPay({ me }: { me: Me }) {
 const PDOC = 'https://www.canada.ca/en/revenue-agency/services/e-services/digital-services-businesses/payroll-deductions-online-calculator.html';
 
 /** Pays an employee what they're owed (plus hours × rate), less the deductions from CRA's calculator. */
-function Payroll({ row, onClose, act }: { row: Row; onClose: () => void; act: (path: string, body: object, done: string) => Promise<boolean> }) {
+function Payroll({ row, through, onClose, act }: { row: Row; through?: string; onClose: () => void; act: (path: string, body: object, done: string) => Promise<boolean> }) {
   const panel = useRef<HTMLDialogElement>(null);
   const [f, setF] = useState({ hours: '', cpp: '', cpp2: '', ei: '', tax: '' });
   const [key] = useState(() => crypto.randomUUID()); // one pay, however many clicks
@@ -192,6 +238,7 @@ function Payroll({ row, onClose, act }: { row: Row; onClose: () => void; act: (p
       {
         paid_from,
         key,
+        through,
         ...Object.fromEntries(Object.entries(f).map(([k, v]) => [k, v || '0'])),
       },
       `Paid ${row.name} ${fmt(fromUnits(net))} net.`,
@@ -204,6 +251,7 @@ function Payroll({ row, onClose, act }: { row: Row; onClose: () => void; act: (p
     <dialog ref={panel} className="side-panel" aria-labelledby="payroll-title" onClose={onClose}>
       <form onSubmit={submit}>
         <h2 id="payroll-title">Payroll: {row.name}</h2>
+        {through && <p className="muted">For the pay period ending {fmtDate(through)}</p>}
         <p className="muted">Owed from commission and tips: {fmt(fromUnits(owed))}</p>
         {row.pay_type === 'hourly' && field('hours', `Hours worked (at ${fmt(row.hourly_rate)}/hour)`)}
         <p>

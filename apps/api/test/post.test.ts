@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fromUnits, priceSale, saleEntry, toUnits, type PricedLine } from '../src/shop/post.js';
+import { commissionFor, fromUnits, priceSale, saleEntry, toUnits, type PricedLine } from '../src/shop/post.js';
 
 const cut: PricedLine = { kind: 'service', amount: '40.0000', taxable: false, qty: 1 };
 const pomade: PricedLine = { kind: 'product', amount: '44.0000', taxable: true, qty: 2, unitCost: '9.5000' };
@@ -58,5 +58,25 @@ describe('saleEntry', () => {
     const lines = saleEntry(priceSale([odd], '0', '0'), [odd], { pay_type: 'commission', commission_pct: '33.33', name: 'D' }, 'cash');
     expect(lines.find((l) => l.account === 'commission')?.amount).toBe('11.1100'); // 11.108889 → 11.11
     expect(balance(lines)).toBe('0.0000');
+  });
+});
+
+describe('commissionFor (shop cut capped each month)', () => {
+  const $ = (s: string) => toUnits(s);
+  const c = (services: string, cap: string | null, soFar: string) => fromUnits(commissionFor($(services), '40', cap === null ? null : $(cap), $(soFar)));
+  it('pays the plain percent with no cap, or while the shop is under it', () => {
+    expect(c('100', null, '0')).toBe('40.0000');
+    expect(c('100', '500', '0')).toBe('40.0000'); // the shop keeps 60
+  });
+  it('splits the sale that crosses the cap, then the barber keeps everything until the 1st', () => {
+    expect(c('100', '500', '470')).toBe('70.0000'); // the shop keeps only the 30 left under its cap
+    expect(c('100', '500', '500')).toBe('100.0000');
+    expect(c('100', '500', '520')).toBe('100.0000'); // already over (a refund earlier in the month)
+    expect(c('100', '0', '0')).toBe('100.0000'); // a $0 cap: the shop takes nothing
+  });
+  it('posts e-transfer sales to the bank, and labels a capped commission', () => {
+    const lines = saleEntry(priceSale([cut], '0', '0'), [cut], { pay_type: 'commission', commission_pct: '40', name: 'Ana' }, 'etransfer', $('30'));
+    expect(lines.find((l) => l.account === 'checking')?.amount).toBe('40.0000');
+    expect(lines.find((l) => l.account === 'commission')).toMatchObject({ amount: '30.0000', description: "40% commission for Ana (past the shop's monthly cap)" });
   });
 });

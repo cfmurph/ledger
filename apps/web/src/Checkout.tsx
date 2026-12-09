@@ -76,7 +76,7 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
   const tipValid = (toUnits(tip) ?? -1n) >= 0n;
   const total = sum([subtotal, tax, tipValid ? tip : '0']);
 
-  async function pay(method: 'cash' | 'card' | 'phone') {
+  async function pay(method: 'cash' | 'etransfer' | 'card' | 'phone') {
     setBusy(true);
     try {
       const sale = await api<Sale>('/sales', {
@@ -84,7 +84,7 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
         customer: customer || undefined,
         items: cart.map((i) => ({ service_id: i.service_id, product_id: i.product_id, qty: i.qty })),
         tip: method === 'phone' ? '0' : fromUnits(toUnits(tip) ?? 0n), // on their phone, the customer picks the tip
-        method: method === 'cash' ? 'cash' : 'card',
+        method: method === 'phone' ? 'card' : method,
         appointment_id: prefill?.appointment,
       });
       if (method === 'phone') {
@@ -98,7 +98,7 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
         setWaiting(sale);
         return;
       }
-      toast(`Sale #${sale.id}: ${fmt(sale.total)} paid in cash.`);
+      toast(`Sale #${sale.id}: ${fmt(sale.total)} paid ${method === 'cash' ? 'in cash' : 'by e-transfer'}.`);
       done();
     } catch (err) {
       setError((err as Error).message);
@@ -245,12 +245,20 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
                 Cash
               </button>
               <button
+                className="button grow"
+                disabled={busy || !cart.length || !tipValid || (owner && !barber)}
+                onClick={() => pay('etransfer')}
+                title="Once the e-transfer has arrived"
+              >
+                E-transfer
+              </button>
+              <button
                 className="button primary grow"
                 disabled={busy || !cart.length || !tipValid || (owner && !barber) || !card?.reader}
                 title={card?.reader ? undefined : 'Connect a card reader in Settings'}
                 onClick={() => pay('card')}
               >
-                Card
+                Debit/credit
               </button>
               {prefill?.appointment && card?.configured && (
                 <button className="button grow" disabled={busy || !cart.length || (owner && !barber)} onClick={() => pay('phone')} title="For customers who booked signed in">
@@ -287,7 +295,7 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
                   <td>{s.staff_name}</td>
                   <td className="muted">{s.lines.map((l) => (l.qty > 1 ? `${l.qty} × ${l.name}` : l.name)).join(', ')}</td>
                   <td>
-                    <span className={`pill ${s.status === 'paid' ? 'posted' : 'draft'}`}>{s.status === 'paid' ? s.method : s.status}</span>
+                    <span className={`pill ${s.status === 'paid' ? 'posted' : 'draft'}`}>{s.status === 'paid' ? { cash: 'Cash', etransfer: 'E-transfer', card: 'Debit/credit' }[s.method] : s.status}</span>
                   </td>
                   <td className="num">{fmt(s.total)}</td>
                   <td>

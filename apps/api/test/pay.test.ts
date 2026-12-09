@@ -109,6 +109,49 @@ describe('barber pay', () => {
   });
 });
 
+describe('bi-weekly pay and the monthly cap', () => {
+  const shift = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+
+  it("caps the shop's cut of a commission barber's sales each month, whatever the payment type", async () => {
+    const s = await setup();
+    await s.call('PUT', `/staff/${s.ana}`, { name: 'Ana', pay_type: 'commission', commission_pct: '45', commission_cap: '50' });
+    const sell = (method: string) => s.call('POST', '/sales', { staff_id: s.ana, items: [{ service_id: s.cut }], method });
+    // $40 cuts at 45%: the shop keeps 22, 22, then only the 6 left under its $50 cap, then nothing.
+    const commissions = [];
+    for (const method of ['cash', 'etransfer', 'cash', 'etransfer']) commissions.push((await sell(method)).body.commission);
+    expect(commissions).toEqual(['18.0000', '18.0000', '34.0000', '40.0000']);
+    const [ana] = (await s.call('GET', `/barbers/statement?from=${s.today}&to=${s.today}`)).body.filter((r: { name: string }) => r.name === 'Ana');
+    expect(ana).toMatchObject({ earnings: '110.0000', commission_cap: '50.0000', shop_cut_month: '50.0000', by_method: { cash: '80.0000', etransfer: '80.0000', card: '0.0000' } });
+    expect((await s.tb())['1000']).toBe('80.00'); // e-transfers land in the bank, not the drawer
+  });
+
+  it('pays a period once, only for what was earned by its last day', async () => {
+    const s = await setup();
+    expect((await s.call('GET', '/barbers/pay-period')).body).toBeNull(); // no schedule yet
+    await s.call('PUT', '/settings', { name: 'test', timezone: 'America/Chicago', salesTaxRate: '0', payPeriodStart: shift(s.today, -20) });
+    expect((await s.call('GET', '/barbers/pay-period')).body).toEqual({ from: shift(s.today, -20), to: shift(s.today, -7), payday: shift(s.today, -6) });
+    expect((await s.call('GET', '/barbers/pay-period?offset=1')).body.to).toBe(shift(s.today, 7)); // the period running now
+
+    await s.sell(s.bo, '0'); // a booth renter's $40 sale today
+    const pay = (through: string) => s.call('POST', `/barbers/${s.bo}/pay`, { paid_from: 'checking', through });
+    expect((await pay(shift(s.today, -7))).body.error).toBe('nothing owed to Bo'); // earned after that period: waits for its own
+    expect((await pay(s.today)).status).toBe(201);
+    expect((await pay(s.today)).body.error).toBe(`Bo is already paid for the period ending ${s.today}`);
+    await s.sell(s.bo, '0');
+    expect((await pay(shift(s.today, 14))).status).toBe(201); // the next period pays only the new sale
+    expect((await s.call('GET', `/barbers/statement?from=${s.today}&to=${s.today}`)).body.find((r: { name: string }) => r.name === 'Bo')).toMatchObject({
+      paid: '80.0000',
+      owed: '0.0000',
+      paid_for_period: true,
+    });
+
+    await s.sell(s.ana, '5');
+    const payroll = () => s.call('POST', `/barbers/${s.ana}/payroll`, { key: crypto.randomUUID(), paid_from: 'cash', through: s.today });
+    expect((await payroll()).body).toMatchObject({ earnings: '23.0000' });
+    expect((await payroll()).body.error).toBe(`Ana is already paid for the period ending ${s.today}`);
+  });
+});
+
 describe('daily close', () => {
   it('books the counted cash against what the drawer should hold, once a day', async () => {
     const s = await setup();

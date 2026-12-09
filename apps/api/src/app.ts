@@ -106,6 +106,7 @@ export function buildApp(opts: { logger?: boolean; web?: string; trustProxy?: bo
             .or(z.literal(''))
             .optional(),
           gstPeriod: z.enum(['monthly', 'quarterly', 'annual']).optional(),
+          payPeriodStart: z.iso.date().or(z.literal('')).optional(), // bi-weekly barber pay from this day; '' turns it off
         })
         .parse(req.body);
       if (!validZone(b.timezone)) throw httpError(400, 'unknown timezone');
@@ -118,6 +119,7 @@ export function buildApp(opts: { logger?: boolean; web?: string; trustProxy?: bo
             sales_tax_rate: b.salesTaxRate,
             ...(b.gstNumber !== undefined && { gst_number: b.gstNumber || null }),
             ...(b.gstPeriod && { gst_period: b.gstPeriod }),
+            ...(b.payPeriodStart !== undefined && { pay_period_start: b.payPeriodStart || null }),
           })
           .returningAll()
           .executeTakeFirstOrThrow(),

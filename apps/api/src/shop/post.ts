@@ -26,6 +26,19 @@ export function mulToCents(amount: bigint, rate: string, divisor = 1n) {
 
 export type PricedLine = { kind: 'service' | 'product'; amount: string; taxable: boolean; qty: number; unitCost?: string };
 export type Pay = { pay_type: 'commission' | 'booth_rent' | 'hourly'; commission_pct: string; name: string };
+export type Method = 'cash' | 'card' | 'etransfer';
+
+/**
+ * A commission barber's cut of `services`. The shop keeps the rest, but at most `cap` a month:
+ * once its cut so far this month (`shopCutSoFar`) reaches the cap, the barber keeps 100%.
+ */
+export function commissionFor(services: bigint, pct: string, cap: bigint | null, shopCutSoFar: bigint) {
+  const full = mulToCents(services, pct, 100n);
+  if (cap === null) return full;
+  const room = cap > shopCutSoFar ? cap - shopCutSoFar : 0n;
+  const shopCut = services - full;
+  return services - (shopCut < room ? shopCut : room);
+}
 
 /** Subtotal, tax (rounded half-up once per sale, to the cent) and total. Tips are never taxed. */
 export function priceSale(lines: Pick<PricedLine, 'amount' | 'taxable'>[], taxRate: string, tip: string) {
@@ -47,24 +60,26 @@ export function saleEntry(
   sale: { subtotal: string; tax: string; tip: string; total: string },
   lines: PricedLine[],
   staff: Pay,
-  method: 'cash' | 'card',
+  method: Method,
+  commissionAmount?: bigint, // from commissionFor when the barber has a monthly cap; otherwise their percent
 ): DraftLine[] {
   const sum = (ls: PricedLine[]) => ls.reduce((s, l) => s + toUnits(l.amount), 0n);
   const services = sum(lines.filter((l) => l.kind === 'service'));
   const products = sum(lines.filter((l) => l.kind === 'product'));
   const cost = lines.reduce((s, l) => s + (l.unitCost ? toUnits(l.unitCost) * BigInt(l.qty) : 0n), 0n);
-  const commission = staff.pay_type === 'commission' ? mulToCents(services, staff.commission_pct, 100n) : 0n;
+  const percent = staff.pay_type === 'commission' ? mulToCents(services, staff.commission_pct, 100n) : 0n;
+  const commission = staff.pay_type === 'commission' ? (commissionAmount ?? percent) : 0n;
   const booth = staff.pay_type === 'booth_rent';
 
   const out: [ShopAccount, bigint, string, boolean?][] = [
-    [method === 'cash' ? 'cash' : 'stripe', toUnits(sale.total), `Sale (${method})`],
+    [{ cash: 'cash', card: 'stripe', etransfer: 'checking' }[method] as ShopAccount, toUnits(sale.total), `Sale (${method === 'etransfer' ? 'e-transfer' : method})`],
     [booth ? 'dueToBarbers' : 'services', -services, booth ? `Services by ${staff.name} (booth rent)` : 'Services', booth],
     ['products', -products, 'Products'],
     ['salesTax', -toUnits(sale.tax), 'Sales tax'],
     ['tips', -toUnits(sale.tip), `Tip for ${staff.name}`, true],
     ['cogs', cost, 'Cost of products sold'],
     ['inventory', -cost, 'Products sold'],
-    ['commission', commission, `${Number(staff.commission_pct)}% commission for ${staff.name}`],
+    ['commission', commission, `${Number(staff.commission_pct)}% commission for ${staff.name}${commission !== percent ? " (past the shop's monthly cap)" : ''}`],
     ['dueToBarbers', -commission, `Commission for ${staff.name}`, true],
   ];
   return out.filter(([, u]) => u !== 0n).map(([account, u, description, s]) => ({ account, amount: fromUnits(u), description, staff: s }));

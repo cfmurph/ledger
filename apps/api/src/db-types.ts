@@ -196,6 +196,7 @@ export interface SaleLines {
 
 export interface Sales {
   appointment_id: Int8 | null;
+  commission: Generated<Numeric>;
   created_at: Generated<Timestamp>;
   customer: string | null;
   customer_id: Int8 | null;
@@ -237,6 +238,7 @@ export interface Sessions {
 
 export interface Staff {
   active: Generated<boolean>;
+  commission_cap: Numeric | null;
   commission_pct: Generated<Numeric>;
   hourly_rate: Generated<Numeric>;
   id: Generated<Int8>;
@@ -271,6 +273,7 @@ export interface Tenants {
   gst_period: Generated<string>;
   id: Generated<Int8>;
   name: string;
+  pay_period_start: string | null;
   sales_tax_rate: Generated<Numeric>;
   slug: string | null;
   stripe_location_id: string | null;

@@ -8,7 +8,7 @@ const payLabel: Record<PayType, string> = { commission: 'Commission', booth_rent
 const hm = (t: string) => t.slice(0, 5);
 
 function payText(s: Staff) {
-  if (s.pay_type === 'commission') return `${Number(s.commission_pct)}% commission`;
+  if (s.pay_type === 'commission') return `${Number(s.commission_pct)}% commission${s.commission_cap !== null ? `, shop capped at ${fmt(s.commission_cap)}/month` : ''}`;
   if (s.pay_type === 'booth_rent') return `${fmt(s.rent_amount)}/month booth rent`;
   return `${fmt(s.hourly_rate)}/hour`;
 }
@@ -33,7 +33,7 @@ export function Team() {
     const hours = days.flatMap((_, weekday) =>
       f.has(`on${weekday}`) ? [{ weekday, start_time: get(`start${weekday}`), end_time: get(`end${weekday}`) }] : [],
     );
-    const body = { name: get('name'), pay_type: pay, commission_pct: get('commission_pct') || '0', rent_amount: get('rent_amount') || '0', hourly_rate: get('hourly_rate') || '0', active: f.has('active'), hours };
+    const body = { name: get('name'), pay_type: pay, commission_pct: get('commission_pct') || '0', commission_cap: get('commission_cap') || null, rent_amount: get('rent_amount') || '0', hourly_rate: get('hourly_rate') || '0', active: f.has('active'), hours };
     try {
       await api(editing ? `/staff/${editing.id}` : '/staff', body, editing ? 'PUT' : 'POST');
       panel.current?.close();
@@ -122,6 +122,22 @@ export function Team() {
             <label className="field">
               Commission (% of service sales)
               <input name="commission_pct" required inputMode="decimal" pattern="\d{1,3}(\.\d{1,2})?" defaultValue={editing ? Number(editing.commission_pct) : ''} />
+            </label>
+          )}
+          {pay === 'commission' && (
+            <label className="field">
+              Shop's monthly cap (optional)
+              <input
+                name="commission_cap"
+                inputMode="decimal"
+                pattern="\d+(\.\d{1,4})?"
+                placeholder="No cap"
+                defaultValue={editing?.commission_cap != null ? Number(editing.commission_cap) : ''}
+                aria-describedby="cap-help"
+              />
+              <span id="cap-help" className="muted">
+                Once the shop's share of their sales reaches this in a month, they keep 100% until the 1st.
+              </span>
             </label>
           )}
           {pay === 'booth_rent' && (

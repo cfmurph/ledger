@@ -5,7 +5,7 @@ import { httpError, run, type Session } from './auth.js';
 import type { DB } from './db-types.js';
 import { createEntry, date, id } from './entries.js';
 import { SHOP_ACCOUNTS, type ShopAccount } from './shop/accounts.js';
-import { fromUnits, nonZero, priceSale, saleEntry, toUnits, type Pay } from './shop/post.js';
+import { commissionFor, fromUnits, nonZero, priceSale, saleEntry, toUnits, type Method, type Pay } from './shop/post.js';
 import { stripe } from './stripe-client.js';
 
 type Trx = Transaction<DB>;
@@ -21,7 +21,7 @@ export const SaleBody = z.object({
     .max(50)
     .refine((items) => items.every((i) => !!i.service_id !== !!i.product_id), 'each item is a service or a product'),
   tip: price.default('0'),
-  method: z.enum(['cash', 'card']),
+  method: z.enum(['cash', 'card', 'etransfer']), // cash and e-transfer are paid on the spot; card waits for Stripe
   appointment_id: id.optional(), // checking out a booking marks it done
 });
 
@@ -130,14 +130,28 @@ export async function completeSale(trx: Trx, saleId: string) {
   if (!sale) throw httpError(404, `sale ${saleId} not found`);
   if (sale.status !== 'open') return sale;
   const lines = await trx.selectFrom('sale_lines').selectAll().where('sale_id', '=', saleId).orderBy('id').execute();
-  const staff = await trx.selectFrom('staff').selectAll().where('id', '=', sale.staff_id).executeTakeFirstOrThrow();
+  // Locking the barber: two of their sales paid at once can't both use the room left under the shop's cap.
+  const staff = await trx.selectFrom('staff').selectAll().where('id', '=', sale.staff_id).forUpdate().executeTakeFirstOrThrow();
   const acct = await shopAccounts(trx);
+  const services = lines.filter((l) => l.service_id).reduce((t, l) => t + toUnits(l.amount), 0n);
+  let commission: bigint | undefined;
+  if (staff.pay_type === 'commission' && staff.commission_cap !== null) {
+    // The shop's cut so far in the sale's month: services sold less commission, on this barber's paid sales.
+    // shortcut: a refund lowers later months' totals only; commission already paid this month isn't recalculated.
+    const { rows } = await sql<{ cut: string }>`
+      select coalesce(sum(l.amount) filter (where l.service_id is not null), 0) - coalesce((select sum(commission) from sales
+               where staff_id = ${staff.id} and status = 'paid' and date_trunc('month', date) = date_trunc('month', ${sale.date}::date)), 0) as cut
+      from sale_lines l join sales s on s.id = l.sale_id
+      where s.staff_id = ${staff.id} and s.status = 'paid' and date_trunc('month', s.date) = date_trunc('month', ${sale.date}::date)`.execute(trx);
+    commission = commissionFor(services, staff.commission_pct, toUnits(staff.commission_cap), toUnits(String(rows[0].cut)));
+  }
 
   const draft = saleEntry(
     sale,
     lines.map((l) => ({ kind: l.service_id ? 'service' : 'product', amount: l.amount, taxable: l.taxable, qty: l.qty, unitCost: l.unit_cost ?? undefined })),
     staff as Pay,
-    sale.method as 'cash' | 'card',
+    sale.method as Method,
+    commission,
   );
   const entry = await createEntry(
     trx,
@@ -160,7 +174,8 @@ export async function completeSale(trx: Trx, saleId: string) {
   // shortcut: a prepay's income, GST and commission are booked the day it's paid, not the day of the cut; use deferred revenue if the accountant asks.
   if (sale.appointment_id && sale.kind === 'sale')
     await trx.updateTable('appointments').set({ status: 'done', sale_id: sale.id }).where('id', '=', sale.appointment_id).where('status', '=', 'booked').execute();
-  return trx.updateTable('sales').set({ status: 'paid', entry_id: entry.id }).where('id', '=', saleId).returningAll().executeTakeFirstOrThrow();
+  const paidCommission = draft.find((l) => l.account === 'commission')?.amount ?? '0';
+  return trx.updateTable('sales').set({ status: 'paid', entry_id: entry.id, commission: paidCommission }).where('id', '=', saleId).returningAll().executeTakeFirstOrThrow();
 }
 
 /** Reverses a paid sale's entry and puts its products back in stock. */
@@ -189,7 +204,7 @@ export function salesRoutes(app: FastifyInstance) {
       req,
       async (trx) => {
         const s = await createSale(trx, b, req.session!);
-        return saleWithLines(trx, b.method === 'cash' ? await completeSale(trx, s.id) : s);
+        return saleWithLines(trx, b.method !== 'card' ? await completeSale(trx, s.id) : s);
       },
       ['owner', 'barber'],
     );

@@ -13,6 +13,7 @@ const StaffBody = z.object({
   name: z.string().trim().min(1).max(100),
   pay_type: z.enum(['commission', 'booth_rent', 'hourly']),
   commission_pct: z.string().regex(/^\d{1,3}(\.\d{1,2})?$/).default('0'),
+  commission_cap: price.nullable().default(null), // the shop's most per month from a commission barber; null: no cap
   rent_amount: price.default('0'),
   hourly_rate: price.default('0'),
   active: z.boolean().default(true),
