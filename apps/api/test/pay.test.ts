@@ -1,6 +1,8 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
-import { db } from '../src/db.js';
+import { db, withTenant } from '../src/db.js';
+import { createEntry } from '../src/entries.js';
+import { shopAccounts } from '../src/sales.js';
 import { caller, signup } from './helpers.js';
 
 const app = buildApp();
@@ -149,6 +151,21 @@ describe('bi-weekly pay and the monthly cap', () => {
     const payroll = () => s.call('POST', `/barbers/${s.ana}/payroll`, { key: crypto.randomUUID(), paid_from: 'cash', through: s.today });
     expect((await payroll()).body).toMatchObject({ earnings: '23.0000' });
     expect((await payroll()).body.error).toBe(`Ana is already paid for the period ending ${s.today}`);
+  });
+});
+
+describe('paying a period late', () => {
+  it("doesn't pay the same earnings again in the next period", async () => {
+    const s = await setup();
+    const day = (n: number) => new Date(Date.parse(`${s.today}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+    // $40 Bo earned 10 days ago (booked straight to the ledger: sales are always dated today).
+    await withTenant(s.tenantId, 'test', async (trx) => {
+      const acct = await shopAccounts(trx);
+      await createEntry(trx, { date: day(-10), memo: 'old sale', externalId: `test:${s.bo}`, source: 'shop', lines: [{ accountId: acct.cash, amount: '40' }, { accountId: acct.dueToBarbers, amount: '-40', staffId: s.bo }] }, true);
+    });
+    const pay = (through: string) => s.call('POST', `/barbers/${s.bo}/pay`, { paid_from: 'cash', through });
+    expect((await pay(day(-8))).status).toBe(201); // the period ending 8 days ago, paid today
+    expect((await pay(day(-1))).body.error).toBe('nothing owed to Bo'); // the next period ended before that payout was made
   });
 });
 
