@@ -45,9 +45,10 @@ const pgStatus: Record<string, number> = { P0002: 404, '23505': 409, '42501': 40
 /**
  * `web`: in production, also serve the built web app (apps/web/dist) on the same domain: /api/* is the API, as Vite's dev
  * proxy has it, and every other path a file. One domain keeps cookies, booking links and the app-link files simple.
- * `trustProxy`: behind a proxy (Fly), so rate limits see each client's address, not the proxy's.
+ * `trustProxy`: behind a proxy, so rate limits see each client's address, not the proxy's. Best given as the
+ * proxy's addresses (10.0.0.0/23): `true` also believes an address the client made up, when the proxy passes it along (Amazon's does).
  */
-export function buildApp(opts: { logger?: boolean; web?: string; trustProxy?: boolean } = {}) {
+export function buildApp(opts: { logger?: boolean; web?: string; trustProxy?: boolean | string } = {}) {
   const { web, ...fastifyOpts } = opts;
   const app = Fastify({
     ...fastifyOpts,
