@@ -13,6 +13,9 @@ export async function api<T>(path: string, body?: unknown, method = body ? 'POST
   return data;
 }
 
+/** A one-time key (UUID) for something that must be recorded once. crypto.randomUUID is missing on plain http, as on a phone testing over Wi-Fi. */
+export const newKey = () => '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, (c) => (+c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (+c / 4)))).toString(16));
+
 export type AccountType = 'asset' | 'liability' | 'equity' | 'income' | 'expense';
 export type Suggested = { key: string; name: string; type: AccountType; hint: string; usual: boolean; ask: boolean; account_id: string | null };
 export type Account = { id: string; code: string; name: string; type: AccountType };
@@ -23,6 +26,7 @@ export type Entry = {
   memo: string | null;
   status: 'draft' | 'posted';
   reverses_entry_id: string | null;
+  reversed: boolean;
   lines: Line[];
 };
 export type TrialRow = { account_id: string; code: string; name: string; type: AccountType; debit: string; credit: string };

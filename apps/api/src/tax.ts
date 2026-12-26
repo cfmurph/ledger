@@ -3,7 +3,7 @@ import { sql, type Transaction } from 'kysely';
 import { z } from 'zod';
 import { httpError, run } from './auth.js';
 import type { DB } from './db-types.js';
-import { createEntry, date, id } from './entries.js';
+import { createEntry, date, id, inForce, onceId } from './entries.js';
 import { purchases, saveSupplierGst, SupplierGst } from './receipts.js';
 import { renterT4s } from './renter-ei.js';
 import { balances, shopAccounts, shopToday } from './sales.js';
@@ -19,7 +19,7 @@ const gstFilings = async (trx: Trx) =>
   (
     await sql<{ id: string; date: string; external_id: string }>`
       select e.id, e.date, e.external_id from journal_entries e
-      where e.external_id like 'gst:%' and not exists (select 1 from journal_entries v where v.reverses_entry_id = e.id) order by e.external_id`.execute(trx)
+      where e.external_id like 'gst:%' and ${inForce('e')} order by e.external_id`.execute(trx)
   ).rows.map((e) => {
     const [, from, to] = e.external_id.split(':');
     return { id: e.id, date: e.date, from, to };
@@ -135,7 +135,7 @@ async function taxPack(trx: Trx, year: number) {
            coalesce(sum(l.amount) filter (where a.code in ('2200', '2300') and e.external_id like 'barberpay:%'), 0) as paid_out
     from staff s
     left join journal_lines l on l.staff_id = s.id
-    left join journal_entries e on e.id = l.entry_id and e.status = 'posted' and e.date between ${from} and ${to}
+    left join journal_entries e on e.id = l.entry_id and e.status = 'posted' and e.date between ${from} and ${to} and ${inForce('e')}
     left join accounts a on a.id = l.account_id and e.id is not null
     where s.pay_type = 'booth_rent' group by s.id, s.name order by s.name`.execute(trx);
 
@@ -216,9 +216,6 @@ export function taxRoutes(app: FastifyInstance) {
       const r = await gstReturn(trx, p.from, p.to);
       const clash = (await gstFilings(trx)).find((f) => f.from <= p.to && f.to >= p.from);
       if (clash) throw httpError(409, `this overlaps the GST return already recorded for ${clash.from} to ${clash.to}`);
-      // A reversed return keeps its id, so recording the period again numbers the new one; two clicks still get the same number, and one fails.
-      const key = `gst:${p.from}:${p.to}`;
-      const before = await trx.selectFrom('journal_entries').select('id').where('external_id', 'like', `${key}%`).execute();
       if (toUnits(r.line105) === 0n && toUnits(r.line108) === 0n) throw httpError(400, 'no GST in this period');
       const acct = await shopAccounts(trx);
       const lines = nonZero([
@@ -227,7 +224,7 @@ export function taxRoutes(app: FastifyInstance) {
         // shortcut: a refund lands in checking the day it's recorded, not when CRA pays; use a CRA receivable if the gap matters.
         { accountId: acct.checking, amount: fromUnits(-toUnits(r.line109)), description: 'Net tax (line 109)' },
       ]);
-      return createEntry(trx, { date: await shopToday(trx), memo: `GST return ${p.from} to ${p.to}`, externalId: before.length ? `${key}:${before.length + 1}` : key, source: 'shop', lines }, true);
+      return createEntry(trx, { date: await shopToday(trx), memo: `GST return ${p.from} to ${p.to}`, externalId: (await onceId(trx, `gst:${p.from}:${p.to}`))!, source: 'shop', lines }, true);
     });
     return reply.code(201).send(entry);
   });

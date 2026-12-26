@@ -68,10 +68,10 @@ describe('sign-in', () => {
 
   it('lets the owner change shop settings', async () => {
     const { cookie } = await signup(app);
-    const res = await call(cookie, 'PUT', '/settings', { name: 'Fade Co', timezone: 'America/Denver', salesTaxRate: '0.0825' });
+    const res = await call(cookie, 'PUT', '/settings', { name: 'Fade Co', timezone: 'America/Denver', salesTaxRate: '0.0825', gstNumber: '123456789RT0001' });
     expect(res.body).toMatchObject({ name: 'Fade Co', timezone: 'America/Denver', sales_tax_rate: '0.08250' });
     expect(res.body.shop_type).toBe('barber'); // the default
-    const salon = { name: 'Fade Co', timezone: 'America/Denver', salesTaxRate: '0.0825', shopType: 'hair_salon' };
+    const salon = { name: 'Fade Co', timezone: 'America/Denver', salesTaxRate: '0.0825', gstNumber: '123456789RT0001', shopType: 'hair_salon' };
     expect((await call(cookie, 'PUT', '/settings', salon)).body.shop_type).toBe('hair_salon');
     expect((await call(cookie, 'PUT', '/settings', { ...salon, shopType: undefined })).body.shop_type).toBe('hair_salon'); // left out: unchanged
     expect((await call(cookie, 'PUT', '/settings', { ...salon, shopType: 'bakery' })).status).toBe(400);
@@ -174,6 +174,20 @@ describe('ledger', () => {
       ],
     });
     expect(described.body.lines.map((l: { description: string | null }) => l.description)).toEqual(['March rent', null]);
+  });
+
+  it('searches every entry, not just the newest 100, and marks reversed ones', async () => {
+    const { tenant, acct } = await newTenant();
+    const old = await call(tenant, 'POST', '/entries', { date: '2026-01-02', memo: 'Chair 100% deposit', lines: [{ accountId: acct.rent, amount: '1250.5', description: 'Oak chair' }, { accountId: acct.cash, amount: '-1250.5' }] });
+    await call(tenant, 'POST', `/entries/${old.body.id}/post`);
+    const entries = Array.from({ length: 100 }, (_, i) => ({ date: '2026-02-01', memo: `Sale ${i}`, lines: [{ accountId: acct.cash, amount: '3' }, { accountId: acct.revenue, amount: '-3' }] }));
+    await call(tenant, 'POST', '/import/entries', { source: 'csv', entries });
+    const ids = async (query: string) => (await call(tenant, 'GET', `/entries?${new URLSearchParams(query)}`)).body.map((e: { id: string }) => e.id);
+    expect(await ids('')).not.toContain(old.body.id);
+    for (const q of ['offset=100', 'q=chair 100%', 'q=OAK', 'q=$1,250.50', `account=${acct.rent}`]) expect(await ids(q)).toEqual([old.body.id]);
+    expect(await ids('status=draft')).toEqual([]);
+    await call(tenant, 'POST', `/entries/${old.body.id}/reverse`, { date: '2026-01-03' });
+    expect((await call(tenant, 'GET', `/entries?account=${acct.rent}`)).body.map((e: { reversed: boolean }) => e.reversed)).toEqual([false, true]);
   });
 
   it("returns only the caller's company", async () => {

@@ -25,7 +25,7 @@ async function send(type: string, object: object, secret = 'whsec_test_secret') 
 async function cardSale(pi: string) {
   const s = await signup(app);
   const call = caller(app, s.cookie);
-  await call('PUT', '/settings', { name: 'test', timezone: 'America/Chicago', salesTaxRate: '0.0825' });
+  await call('PUT', '/settings', { name: 'test', timezone: 'America/Chicago', salesTaxRate: '0.0825', gstNumber: '123456789RT0001' });
   const ana = (await call('POST', '/staff', { name: 'Ana', pay_type: 'hourly' })).body.id;
   const pomade = (await call('POST', '/products', { name: 'Pomade', price: '44' })).body.id;
   const cut = (await call('POST', '/services', { name: 'Cut', minutes: 30, price: '40', taxable: false })).body.id;

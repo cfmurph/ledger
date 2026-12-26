@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, type CardStatus, type Company, type Me, type Product, type Sale, type Service, type Staff } from './api';
+import { api, newKey, type CardStatus, type Company, type Me, type Product, type Sale, type Service, type Staff } from './api';
 import { money, fromUnits, sum, timesRate, toUnits } from './money';
 import { Empty, PageHeader, toast } from './ui';
 import { useWords } from './words';
@@ -28,6 +28,7 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
   const [refunding, setRefunding] = useState<Sale>(); // a debit refund waiting for the card on the reader
   const owner = me.role !== 'barber'; // the owner or an admin
   const ticket = useRef<HTMLElement>(null);
+  const attempt = useRef({ sale: '', key: '' }); // pressing pay again for the same sale reuses its key, so it's recorded once
 
   const loadSales = () => api<Sale[]>(`/sales${day && `?date=${day}`}`).then(setSales, (e: Error) => setError(e.message));
   useEffect(() => {
@@ -71,6 +72,7 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
   }, [refunding]);
 
   function done() {
+    attempt.current.sale = '';
     setCart([]);
     setCustomer('');
     setError('');
@@ -87,7 +89,7 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
   // A preview with the API's rounding; the API prices the sale itself from the catalog.
   const amounts = cart.map((i) => ({ ...i, amount: fromUnits((toUnits(i.price) ?? 0n) * BigInt(i.qty)) }));
   const subtotal = sum(amounts.map((a) => a.amount));
-  const tax = timesRate(sum(amounts.filter((a) => a.taxable).map((a) => a.amount)), company.sales_tax_rate);
+  const tax = timesRate(sum(amounts.filter((a) => a.taxable).map((a) => a.amount)), company.gst_number ? company.sales_tax_rate : '0');
   const tip = tipPct === 'custom' ? customTip.trim() || '0' : timesRate(subtotal, String(Number(tipPct) / 100));
   const tipValid = (toUnits(tip) ?? -1n) >= 0n;
   const total = sum([subtotal, tax, tipValid ? tip : '0']);
@@ -95,14 +97,17 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
   async function pay(method: 'cash' | 'etransfer' | 'card' | 'phone') {
     setBusy(true);
     try {
-      const sale = await api<Sale>('/sales', {
+      const body = {
         staff_id: owner ? barber : undefined,
         customer: customer || undefined,
         items: cart.map((i) => ({ service_id: i.service_id, product_id: i.product_id, qty: i.qty })),
         tip: method === 'phone' ? '0' : fromUnits(toUnits(tip) ?? 0n), // on their phone, the customer picks the tip
         method: method === 'phone' ? 'card' : method,
         appointment_id: prefill?.appointment,
-      });
+      };
+      const same = method + JSON.stringify(body);
+      if (attempt.current.sale !== same) attempt.current = { sale: same, key: newKey() };
+      const sale = await api<Sale>('/sales', { ...body, key: attempt.current.key });
       if (method === 'phone') {
         await api(`/sales/${sale.id}/send-to-phone`, {});
         setOnPhone(true);
@@ -120,6 +125,19 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
       setError((err as Error).message);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function cancel(s: Sale) {
+    try {
+      await api(`/sales/${s.id}/void`, {});
+      attempt.current.sale = '';
+      setWaiting(undefined);
+      setOnPhone(false);
+      setError('');
+      loadSales();
+    } catch (err) {
+      setError((err as Error).message);
     }
   }
 
@@ -264,6 +282,9 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
                   ))}
                 </div>
               )}
+              <button className="button" onClick={() => cancel(waiting)}>
+                Cancel this payment
+              </button>
             </div>
           ) : (
             <div className="row pay-buttons">
@@ -355,6 +376,11 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
                     {owner && s.status === 'paid' && (
                       <button className="link" onClick={() => refund(s)}>
                         Refund
+                      </button>
+                    )}
+                    {s.status === 'open' && s.id !== waiting?.id && (
+                      <button className="link" onClick={() => cancel(s)}>
+                        Cancel
                       </button>
                     )}
                   </td>

@@ -14,6 +14,6 @@ RUN pnpm --filter web build
 # Amazon's certificates, to check the database is really theirs (scripts/start-aws.mjs).
 ADD https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem /app/rds-ca.pem
 
-ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000 TRUST_PROXY=true WEB_DIST=/app/apps/web/dist
+ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000 WEB_DIST=/app/apps/web/dist
 EXPOSE 3000
 CMD ["pnpm", "--filter", "api", "start"]

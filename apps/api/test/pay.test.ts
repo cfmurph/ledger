@@ -154,6 +154,36 @@ describe('bi-weekly pay and the monthly cap', () => {
   });
 });
 
+describe('after a mistake is reversed', () => {
+  it('pays the period, or charges the rent, again', async () => {
+    const s = await setup();
+    const undo = async (r: { body: { id: string; entry_id?: string } }) => expect((await s.call('POST', `/entries/${r.body.entry_id ?? r.body.id}/reverse`, { date: s.today })).status).toBe(201);
+    const row = async (name: string, to = s.today) => (await s.call('GET', `/barbers/statement?from=${to}&to=${to}`)).body.find((r: { name: string }) => r.name === name);
+    await s.sell(s.bo, '0');
+    const pay = () => s.call('POST', `/barbers/${s.bo}/pay`, { paid_from: 'cash', through: s.today });
+    await undo(await pay());
+    expect(await row('Bo')).toMatchObject({ paid: '0.0000', owed: '40.0000', paid_for_period: false });
+    expect((await pay()).status).toBe(201);
+    expect((await pay()).status).toBe(409);
+    expect(await row('Bo')).toMatchObject({ paid: '40.0000', owed: '0.0000', paid_for_period: true });
+
+    await s.sell(s.ana, '5');
+    const payroll = () => s.call('POST', `/barbers/${s.ana}/payroll`, { key: crypto.randomUUID(), paid_from: 'cash', through: s.today });
+    const first = await payroll();
+    await undo(first);
+    expect((await payroll()).body.earnings).toBe(first.body.earnings);
+    expect((await payroll()).status).toBe(409);
+
+    const rent = () => s.call('POST', `/barbers/${s.bo}/rent/charge`, { month: s.today.slice(0, 7) });
+    const charged = await rent();
+    await undo(charged);
+    expect((await rent()).status).toBe(201);
+    expect((await rent()).status).toBe(409);
+    const once = (charged.body.lines as { amount: string }[])[0].amount;
+    expect((await s.call('GET', `/reports/tax-pack?year=${s.today.slice(0, 4)}`)).body.renters).toEqual([{ name: 'Bo', rent_charged: once, paid_out: '40.0000' }]);
+  });
+});
+
 describe('paying a period late', () => {
   it("doesn't pay the same earnings again in the next period", async () => {
     const s = await setup();

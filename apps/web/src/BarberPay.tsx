@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { api, type Me, type PayType } from './api';
+import { api, newKey, type Me, type PayType } from './api';
 import { fmtDate, fmtDay, period } from './dates';
 import { money, fromUnits, timesRate, toUnits } from './money';
 import { RenterEi } from './RenterEi';
@@ -237,7 +237,7 @@ const PDOC = 'https://www.canada.ca/en/revenue-agency/services/e-services/digita
 function Payroll({ row, through, onClose, act }: { row: Row; through?: string; onClose: () => void; act: (path: string, body: object, done: string) => Promise<boolean> }) {
   const panel = useRef<HTMLDialogElement>(null);
   const [f, setF] = useState({ hours: '', cpp: '', cpp2: '', ei: '', tax: '' });
-  const [key] = useState(() => crypto.randomUUID()); // one pay, however many clicks
+  const [key] = useState(newKey); // one pay, however many clicks
   const [busy, setBusy] = useState(false);
   useEffect(() => panel.current?.showModal(), []);
   const u = (v: string) => toUnits(v || '0') ?? 0n;

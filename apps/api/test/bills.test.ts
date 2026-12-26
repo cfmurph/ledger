@@ -15,7 +15,7 @@ const day = (n: number) => new Date(Date.now() + n * 86400000).toISOString().sli
 async function shop() {
   const s = await signup(app);
   const call = caller(app, s.cookie);
-  await call('PUT', '/settings', { name: 'test', timezone: 'UTC', salesTaxRate: '0.05' });
+  await call('PUT', '/settings', { name: 'test', timezone: 'UTC', salesTaxRate: '0.05', gstNumber: '123456789RT0001' });
   const accounts = (await call('GET', '/accounts')).body as { id: string; code: string }[];
   const acct = (code: string) => accounts.find((a) => a.code === code)!.id;
   const bill = (over: object = {}) => call('POST', '/bills', { vendor: 'Hydro Co', account_id: acct('6500'), amount: '200', gst: '10', bill_date: day(0), due_date: day(14), key: randomUUID(), ...over });

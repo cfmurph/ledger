@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { api, type Bill, type Books as Summary, type Company } from './api';
+import { api, newKey, type Bill, type Books as Summary, type Company } from './api';
 import { CostSelect, costAccount } from './Costs';
 import { fmtDate, today } from './dates';
 import { money, timesRate, toUnits } from './money';
@@ -167,7 +167,7 @@ function Figure({ label, value }: { label: string; value: string }) {
 export function BillForm({ company }: { company: Company }) {
   const [amount, setAmount] = useState('');
   const [gst, setGst] = useState<string>(); // undefined = work it out from the amount
-  const [key] = useState(() => crypto.randomUUID()); // one bill, however many clicks
+  const [key] = useState(newKey); // one bill, however many clicks
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const autoGst = company.gst_number && toUnits(amount) ? timesRate(amount, company.sales_tax_rate).replace(/(\.\d\d)00$/, '$1') : '';

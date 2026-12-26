@@ -63,7 +63,7 @@ export function Settings({ company, me, onSaved }: { company: Company; me: Me; o
               <option value="annual">Annual</option>
             </select>
           </label>
-          <p className="muted">Once registered for GST, booth rent is charged with GST. Register once taxable sales pass $30,000 in four quarters in a row.</p>
+          <p className="muted">GST is charged on sales and booth rent only once your registration number is here. Register once taxable sales pass $30,000 in four quarters in a row.</p>
           <label className="field">
             Pay {workers} every 2 weeks, starting
             <input name="payPeriodStart" type="date" defaultValue={company.pay_period_start ?? ''} />

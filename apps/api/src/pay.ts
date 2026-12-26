@@ -4,7 +4,7 @@ import { sql, type Transaction } from 'kysely';
 import { z } from 'zod';
 import { httpError, run } from './auth.js';
 import type { DB } from './db-types.js';
-import { createEntry, date, id } from './entries.js';
+import { createEntry, date, id, inForce, onceId } from './entries.js';
 import { balances, shopAccounts, shopToday } from './sales.js';
 import { SHOP_ACCOUNTS } from './shop/accounts.js';
 import { fromUnits, mulToCents, nonZero, toUnits } from './shop/post.js';
@@ -14,8 +14,8 @@ const IdParams = z.object({ id });
 const price = z.string().regex(/^\d{1,15}(\.\d{1,4})?$/);
 const { tips, dueToBarbers, rentReceivable, cash } = SHOP_ACCOUNTS;
 
-// Entries that settle what a barber is owed: payouts, and rent kept back from their earnings.
-const settled = sql`coalesce(e.external_id, '') similar to '(barberpay|rentpaid|payroll):%'`;
+// Entries that settle what a barber is owed: payouts, rent kept back from their earnings, and reversals of either.
+const settled = sql`exists (select 1 from journal_entries p where p.id in (e.id, e.reverses_entry_id) and p.external_id similar to '(barberpay|rentpaid|payroll):%')`;
 
 const DAY = 86400000;
 const ms = (d: string) => Date.parse(`${d}T00:00:00Z`);
@@ -70,9 +70,10 @@ async function statement(trx: Trx, from: string, to: string, staffId?: string) {
     select s.staff_id, sum(coalesce((select sum(amount) from sale_lines where sale_id = s.id and service_id is not null), 0) - s.commission) as cut
     from sales s where s.status = 'paid' and date_trunc('month', s.date) = date_trunc('month', ${to}::date) group by s.staff_id`.execute(trx);
   const paidFor = await trx
-    .selectFrom('journal_entries')
+    .selectFrom('journal_entries as e')
     .select('external_id')
-    .where('external_id', 'in', staff.flatMap((s) => [`barberpay:${s.id}:period:${to}`, `payroll:${s.id}:period:${to}`]).concat(['-']))
+    .where(sql<boolean>`external_id similar to ${`(barberpay|payroll):[0-9]+:period:${to}(:[0-9]+)?`}`)
+    .where(inForce('e'))
     .execute();
   const taken = (sid: string, method: string) => fromUnits(toUnits(String(takings.find((t) => t.staff_id === sid && t.method === method)?.total ?? '0')));
   const pick = (sid: string, code: string, k: 'earned' | 'paid' | 'balance') => toUnits(String(rows.find((r) => r.staff_id === sid && r.code === code)?.[k] ?? '0'));
@@ -152,9 +153,8 @@ export function payRoutes(app: FastifyInstance) {
       if (!staff) throw httpError(404, `barber ${staffId} not found`);
       // Employees are paid through payroll, so CPP, EI and income tax are withheld.
       if (staff.pay_type !== 'booth_rent') throw httpError(400, `${staff.name} is an employee; run payroll instead`);
-      const externalId = through ? `barberpay:${staffId}:period:${through}` : `barberpay:${staffId}:${randomUUID()}`;
-      if (through && (await trx.selectFrom('journal_entries').select('id').where('external_id', '=', externalId).executeTakeFirst()))
-        throw httpError(409, `${staff.name} is already paid for the period ending ${through}`);
+      const externalId = await onceId(trx, `barberpay:${staffId}:${through ? `period:${through}` : randomUUID()}`);
+      if (!externalId) throw httpError(409, `${staff.name} is already paid for the period ending ${through}`);
       const acct = await shopAccounts(trx);
       const cleared = await clearOwed(trx, staffId, staff.name, acct, through);
       const owed = cleared.reduce((t, l) => t + toUnits(l.amount), 0n);
@@ -173,8 +173,8 @@ export function payRoutes(app: FastifyInstance) {
       const staff = await trx.selectFrom('staff').selectAll().where('id', '=', staffId).executeTakeFirst();
       if (!staff) throw httpError(404, `barber ${staffId} not found`);
       if (staff.pay_type !== 'booth_rent' || toUnits(staff.rent_amount) <= 0n) throw httpError(400, `${staff.name} doesn't pay booth rent`);
-      const externalId = `rent:${staffId}:${month}`;
-      if (await trx.selectFrom('journal_entries').select('id').where('external_id', '=', externalId).executeTakeFirst()) throw httpError(409, `${staff.name}'s rent for ${month} is already charged`);
+      const externalId = await onceId(trx, `rent:${staffId}:${month}`);
+      if (!externalId) throw httpError(409, `${staff.name}'s rent for ${month} is already charged`);
       const acct = await shopAccounts(trx);
       // A GST-registered shop charges GST on booth rent.
       const t = await trx.selectFrom('tenants').select(['gst_number', 'sales_tax_rate']).executeTakeFirstOrThrow();
@@ -236,12 +236,11 @@ export function payRoutes(app: FastifyInstance) {
       })
       .parse(req.body);
     // The caller sends one key per pay (required), so a retry or double click pays once; a pay period is paid once whatever the key.
-    const externalId = b.through ? `payroll:${staffId}:period:${b.through}` : `payroll:${staffId}:${b.key}`;
     const result = await run(req, async (trx) => {
       const staff = await trx.selectFrom('staff').selectAll().where('id', '=', staffId).forUpdate().executeTakeFirst();
       if (!staff) throw httpError(404, `barber ${staffId} not found`);
-      if (await trx.selectFrom('journal_entries').select('id').where('external_id', '=', externalId).executeTakeFirst())
-        throw httpError(409, b.through ? `${staff.name} is already paid for the period ending ${b.through}` : `${staff.name} was already paid`);
+      const externalId = await onceId(trx, `payroll:${staffId}:${b.through ? `period:${b.through}` : b.key}`);
+      if (!externalId) throw httpError(409, b.through ? `${staff.name} is already paid for the period ending ${b.through}` : `${staff.name} was already paid`);
       if (staff.pay_type === 'booth_rent') throw httpError(400, `${staff.name} rents a booth; they aren't on payroll`);
       const acct = await shopAccounts(trx);
       const cleared = await clearOwed(trx, staffId, staff.name, acct, b.through);

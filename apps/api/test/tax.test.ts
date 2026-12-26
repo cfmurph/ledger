@@ -53,6 +53,7 @@ describe('entries reversed in the journal', () => {
   it("leaves a reversed pay run off the T4, and a reversed GST return out of the next one's numbers", async () => {
     const s = await signup(app);
     const call = caller(app, s.cookie);
+    await call('PUT', '/settings', { name: 'test', timezone: 'America/Edmonton', salesTaxRate: '0.05', gstNumber: '123456789RT0001' });
     const sam = (await call('POST', '/staff', { name: 'Sam', pay_type: 'hourly', hourly_rate: '20' })).body.id;
     const cut = (await call('POST', '/services', { name: 'Cut', minutes: 30, price: '40' })).body.id;
     await call('POST', '/sales', { staff_id: sam, items: [{ service_id: cut }], method: 'cash' }); // GST 2.00

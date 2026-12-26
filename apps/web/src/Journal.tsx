@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState, type FormEvent } from 'react';
+import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, type Account, type Entry } from './api';
 import { fmtDate, today } from './dates';
 import { fmt, fromUnits, lineAmount, sum, toUnits } from './money';
@@ -188,28 +188,27 @@ export function JournalList({ account, q }: { account: string | null; q: string 
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'date', desc: true });
   const fail = (e: unknown) => setError((e as Error).message);
   const accounts = useAccounts(fail) ?? [];
-  const load = () => api<Entry[]>('/entries').then(setEntries, fail);
-  useEffect(() => void load(), []);
+  const [more, setMore] = useState(false);
+  const latest = useRef(0); // a slow answer to an older search is dropped
+  const load = (offset = 0) => {
+    const n = ++latest.current;
+    const params = new URLSearchParams({ ...(account && { account }), ...(q.trim() && { q }), ...(tab !== 'all' && { status: tab }), offset: String(offset) });
+    return api<Entry[]>(`/entries?${params}`).then((page) => {
+      if (n !== latest.current) return;
+      setEntries((old) => (offset ? [...(old ?? []), ...page] : page));
+      setMore(page.length === 100);
+    }, fail);
+  };
+  useEffect(() => void load(), [account, q, tab]);
 
   const act = (path: string, done: string, body = {}) =>
     api(path, body)
       .then(() => (setError(''), toast(done)), fail)
-      .then(load);
+      .then(() => load());
   const name = Object.fromEntries(accounts.map((a) => [a.id, a.name]));
-  const reversed = new Set(entries?.map((e) => e.reverses_entry_id));
-  const statusOf = (e: Entry) => (reversed.has(e.id) ? 'reversed' : e.status);
+  const statusOf = (e: Entry) => (e.reversed ? 'reversed' : e.status);
 
-  // Search matches memo, descriptions, account names, or an exact amount ("1250.5", "$1,250.50").
-  const needle = q.trim().toLowerCase();
-  const qUnits = toUnits(needle.replace(/[$,]/g, ''));
-  const matches = (e: Entry) =>
-    !needle ||
-    [e.memo, ...e.lines.flatMap((l) => [l.description, name[l.account_id]])].some((s) => s?.toLowerCase().includes(needle)) ||
-    (qUnits !== null && e.lines.some((l) => { const u = toUnits(l.amount); return u === qUnits || u === -qUnits; }));
-
-  const shown = (entries ?? [])
-    .filter((e) => (!account || e.lines.some((l) => l.account_id === account)) && matches(e))
-    .filter((e) => tab === 'all' || e.status === tab)
+  const shown = [...(entries ?? [])]
     .sort((a, b) => {
       const [x, y] = [sortValue[sort.key](a), sortValue[sort.key](b)];
       return (x < y ? -1 : x > y ? 1 : 0) * (sort.desc ? -1 : 1);
@@ -252,8 +251,8 @@ export function JournalList({ account, q }: { account: string | null; q: string 
         </div>
 
         {entries && !shown.length ? (
-          <Empty title={entries.length ? 'No matching entries' : 'No journal entries yet'}>
-            {!entries.length && (
+          <Empty title={account || q || tab !== 'all' ? 'No matching entries' : 'No journal entries yet'}>
+            {!account && !q && tab === 'all' && (
               <a className="button primary" href="#/journal/new">
                 Record your first entry
               </a>
@@ -326,6 +325,11 @@ export function JournalList({ account, q }: { account: string | null; q: string 
               })}
             </tbody>
           </table>
+        )}
+        {more && (
+          <button className="button" onClick={() => load(entries!.length)}>
+            Show older entries
+          </button>
         )}
       </section>
     </>
