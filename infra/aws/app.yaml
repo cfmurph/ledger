@@ -1,0 +1,256 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Ledger - one whole environment (network, database, app, web address). Create it twice, as the stacks "ledger-qa" and "ledger-prod".
+
+Parameters:
+  Env:
+    Type: String
+    AllowedValues: [qa, prod]
+  Domain:
+    Type: String
+    Description: The web address, such as qa.example.com or app.example.com
+  HostedZoneId:
+    Type: AWS::Route53::HostedZone::Id
+    Description: The Route 53 zone that holds the domain
+  DbClass:
+    Type: String
+    Default: db.t4g.micro
+  BackupDays:
+    Type: Number
+    Default: 35
+    MinValue: 1
+    MaxValue: 35
+    Description: How far back the database can be restored, to any minute. 7 is plenty for QA.
+
+Conditions:
+  Prod: !Equals [!Ref Env, prod]
+
+Resources:
+  # Network. The app has a public address but only accepts the load balancer; that avoids paying for a NAT gateway.
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.0.0.0/16
+      EnableDnsHostnames: true
+      Tags: [{ Key: Name, Value: !Sub 'ledger-${Env}' }]
+  Internet:
+    Type: AWS::EC2::InternetGateway
+  InternetAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties: { VpcId: !Ref Vpc, InternetGatewayId: !Ref Internet }
+  PublicA:
+    Type: AWS::EC2::Subnet
+    Properties: { VpcId: !Ref Vpc, CidrBlock: 10.0.0.0/24, AvailabilityZone: !Select [0, !GetAZs ''] }
+  PublicB:
+    Type: AWS::EC2::Subnet
+    Properties: { VpcId: !Ref Vpc, CidrBlock: 10.0.1.0/24, AvailabilityZone: !Select [1, !GetAZs ''] }
+  PrivateA:
+    Type: AWS::EC2::Subnet
+    Properties: { VpcId: !Ref Vpc, CidrBlock: 10.0.10.0/24, AvailabilityZone: !Select [0, !GetAZs ''] }
+  PrivateB:
+    Type: AWS::EC2::Subnet
+    Properties: { VpcId: !Ref Vpc, CidrBlock: 10.0.11.0/24, AvailabilityZone: !Select [1, !GetAZs ''] }
+  PublicRoutes:
+    Type: AWS::EC2::RouteTable
+    Properties: { VpcId: !Ref Vpc }
+  PublicRoute:
+    Type: AWS::EC2::Route
+    DependsOn: InternetAttachment
+    Properties: { RouteTableId: !Ref PublicRoutes, DestinationCidrBlock: 0.0.0.0/0, GatewayId: !Ref Internet }
+  PublicRoutesA:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { RouteTableId: !Ref PublicRoutes, SubnetId: !Ref PublicA }
+  PublicRoutesB:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { RouteTableId: !Ref PublicRoutes, SubnetId: !Ref PublicB }
+
+  BalancerAccess:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Web traffic from anywhere
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0 }
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0 }
+  AppAccess:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Only the load balancer reaches the app
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 3000, ToPort: 3000, SourceSecurityGroupId: !Ref BalancerAccess }
+  DbAccess:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Only the app reaches the database
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 5432, ToPort: 5432, SourceSecurityGroupId: !Ref AppAccess }
+
+  # Database
+  DbPassword:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: !Sub Ledger ${Env} database password. Don't edit - the database wouldn't follow.
+      # Changing this block makes a new password.
+      GenerateSecretString: { PasswordLength: 40, ExcludePunctuation: true, SecretStringTemplate: '{}', GenerateStringKey: password }
+  DbSubnets:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties: { DBSubnetGroupDescription: Private, SubnetIds: [!Ref PrivateA, !Ref PrivateB] }
+  Db:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      Engine: postgres
+      EngineVersion: '17'
+      EngineLifecycleSupport: open-source-rds-extended-support-disabled
+      DBInstanceClass: !Ref DbClass
+      DBName: ledger
+      MasterUsername: ledger
+      MasterUserPassword: !Sub '{{resolve:secretsmanager:${DbPassword}:SecretString:password}}'
+      AllocatedStorage: '20'
+      MaxAllocatedStorage: 100
+      StorageType: gp3
+      StorageEncrypted: true
+      BackupRetentionPeriod: !Ref BackupDays
+      CopyTagsToSnapshot: true
+      DeletionProtection: !If [Prod, true, false]
+      PubliclyAccessible: false
+      DBSubnetGroupName: !Ref DbSubnets
+      VPCSecurityGroups: [!Ref DbAccess]
+
+  # Settings. Add the rest here by hand (Secrets Manager, ledger-<env>-settings); the next release picks them up.
+  Settings:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Sub ledger-${Env}-settings
+      Description: Ledger's keys. Never change SECRET_KEY - it unlocks saved sign-in and QuickBooks secrets.
+      # Changing this block wipes what was added by hand.
+      GenerateSecretString: { PasswordLength: 48, ExcludePunctuation: true, SecretStringTemplate: '{}', GenerateStringKey: SECRET_KEY }
+
+  # App
+  Logs:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties: { LogGroupName: !Sub 'ledger-${Env}', RetentionInDays: 90 }
+  StartRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{ Effect: Allow, Principal: { Service: ecs-tasks.amazonaws.com }, Action: 'sts:AssumeRole' }]
+      ManagedPolicyArns: [!Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy']
+      Policies:
+        - PolicyName: settings
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement: [{ Effect: Allow, Action: 'secretsmanager:GetSecretValue', Resource: [!Ref DbPassword, !Ref Settings] }]
+  Cluster:
+    Type: AWS::ECS::Cluster
+    Properties: { ClusterName: !Sub 'ledger-${Env}' }
+  Task:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub ledger-${Env}
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: '256'
+      Memory: '512'
+      ExecutionRoleArn: !GetAtt StartRole.Arn
+      ContainerDefinitions:
+        - Name: app
+          # GitHub moves this tag to the version being released (scripts/release.sh).
+          Image: !Sub ${AWS::AccountId}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}/ledger:${Env}
+          Command: [node, scripts/start-aws.mjs]
+          LinuxParameters: { InitProcessEnabled: true }
+          PortMappings: [{ ContainerPort: 3000 }]
+          Environment:
+            - { Name: LEDGER_ENV, Value: !Ref Env }
+            - { Name: APP_URL, Value: !Sub 'https://${Domain}' }
+            - { Name: TRUST_PROXY, Value: '1' } # just the load balancer, so nobody can fake their address
+            - { Name: DB_HOST, Value: !GetAtt Db.Endpoint.Address }
+            - { Name: DB_NAME, Value: ledger }
+            - { Name: DB_USER, Value: ledger }
+          Secrets:
+            - { Name: DB_PASSWORD, ValueFrom: !Sub '${DbPassword}:password::' }
+            - { Name: APP_SECRETS, ValueFrom: !Ref Settings }
+          LogConfiguration:
+            LogDriver: awslogs
+            Options: { awslogs-group: !Ref Logs, awslogs-region: !Ref AWS::Region, awslogs-stream-prefix: app }
+  Service:
+    Type: AWS::ECS::Service
+    DependsOn: [Https, PublicRoute, PublicRoutesA, PublicRoutesB]
+    Properties:
+      ServiceName: !Sub ledger-${Env}
+      Cluster: !Ref Cluster
+      TaskDefinition: !Ref Task
+      LaunchType: FARGATE
+      # shortcut: one copy: rate limits count per process; add a shared store before running more.
+      DesiredCount: 1
+      # A new version starts next to the old one and takes over once healthy; if it never is, the old one stays.
+      DeploymentConfiguration:
+        MinimumHealthyPercent: 100
+        MaximumPercent: 200
+        DeploymentCircuitBreaker: { Enable: true, Rollback: true }
+      HealthCheckGracePeriodSeconds: 180
+      NetworkConfiguration:
+        AwsvpcConfiguration: { AssignPublicIp: ENABLED, Subnets: [!Ref PublicA, !Ref PublicB], SecurityGroups: [!Ref AppAccess] }
+      LoadBalancers: [{ ContainerName: app, ContainerPort: 3000, TargetGroupArn: !Ref Target }]
+
+  # Web address
+  Certificate:
+    Type: AWS::CertificateManager::Certificate
+    Properties:
+      DomainName: !Ref Domain
+      ValidationMethod: DNS
+      DomainValidationOptions: [{ DomainName: !Ref Domain, HostedZoneId: !Ref HostedZoneId }]
+  Balancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    DependsOn: InternetAttachment
+    Properties:
+      Name: !Sub ledger-${Env}
+      Subnets: [!Ref PublicA, !Ref PublicB]
+      SecurityGroups: [!Ref BalancerAccess]
+  Target:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      VpcId: !Ref Vpc
+      TargetType: ip
+      Protocol: HTTP
+      Port: 3000
+      HealthCheckPath: /api/
+      HealthCheckIntervalSeconds: 15
+      HealthyThresholdCount: 2
+      TargetGroupAttributes: [{ Key: deregistration_delay.timeout_seconds, Value: '30' }]
+  Https:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref Balancer
+      Protocol: HTTPS
+      Port: 443
+      SslPolicy: ELBSecurityPolicy-TLS13-1-2-2021-06
+      Certificates: [{ CertificateArn: !Ref Certificate }]
+      DefaultActions: [{ Type: forward, TargetGroupArn: !Ref Target }]
+  Http:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref Balancer
+      Protocol: HTTP
+      Port: 80
+      DefaultActions: [{ Type: redirect, RedirectConfig: { Protocol: HTTPS, Port: '443', StatusCode: HTTP_301 } }]
+  Address:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Ref Domain
+      Type: A
+      AliasTarget: { DNSName: !GetAtt Balancer.DNSName, HostedZoneId: !GetAtt Balancer.CanonicalHostedZoneID }
+
+Outputs:
+  Url:
+    Value: !Sub https://${Domain}

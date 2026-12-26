@@ -17,9 +17,32 @@ Production needs a real Postgres 17+: set `DATABASE_URL` (and leave `DB_POOL_MAX
 
 ### Local deployment (for testing)
 
-`docker compose up --build -d` runs the production image with a real Postgres 17 at http://localhost:8090: migrations first (as Fly's release step does), then the app. `SECRET_KEY` and any Stripe or Resend keys come from `apps/api/.env`. Without `RESEND_API_KEY`, emails (sign-in codes too) go to `docker compose logs app`.
+`docker compose up --build -d` runs the production image with a real Postgres 17 at http://localhost:8090: started the way AWS starts it: migrations first, then the app. Any Stripe or Resend keys come from `apps/api/.env`. Without `RESEND_API_KEY`, emails (sign-in codes too) go to `docker compose logs app`.
 
 `node scripts/smoke.mts` then checks it end to end: a new shop sets up, a customer signs in with the emailed code, books, moves and cancels, the barber checks out a visit and the receipt reaches the customer, and another customer can't see any of it. `docker compose down` stops it; add `-v` to wipe its database.
+
+### Going live on AWS
+
+Two separate copies, QA and prod, each with its own network, database and keys. Dev is `pnpm dev` on your computer.
+
+- **QA** updates by itself when `main` changes and its checks pass.
+- **Prod** updates only when you run the "Release to prod" workflow. It takes the exact image QA is running.
+- New migrations run as each version starts. If a version doesn't start, the old one keeps running. The old one is still serving while they run, so a migration mustn't remove something it uses.
+
+Setting it up, in the AWS console (region Canada Central, `ca-central-1`, unless you set the variable `AWS_REGION`):
+
+1. Turn on two-step sign-in for the AWS account's root user, and make yourself an admin user for everything else.
+2. Route 53: register a domain, or add a hosted zone for one you have and point its name servers there.
+3. CloudFormation → Create stack → upload `infra/aws/shared.yaml`, named `ledger-shared`.
+4. GitHub → Settings → Environments: make `qa` and `prod`, and let only the `main` branch use each. Then Secrets and variables → Actions → Variables: add `AWS_ACCOUNT_ID`.
+5. GitHub → Actions → Release to QA → Run workflow. This first run only uploads the image.
+6. CloudFormation → upload `infra/aws/app.yaml`, named `ledger-qa`, with `Env` = `qa`. The database takes a while.
+7. Secrets Manager → `ledger-qa-settings`: add the keys you want, named as in the rest of this README (`STRIPE_SECRET_KEY`, `RESEND_API_KEY`, `EMAIL_FROM`…), then run Release to QA again. Leave `SECRET_KEY` alone. Without `RESEND_API_KEY`, emails, sign-in codes too, go to the `ledger-qa` log in CloudWatch.
+8. For prod: run Release to prod, create the stack `ledger-prod` with `Env` = `prod`, add its keys to `ledger-prod-settings`, and release again.
+
+QA refuses live Stripe keys and QuickBooks production. Never copy real customers into it. The Stripe webhooks are as in steps 6 and 7 below, once for each environment.
+
+Backups: prod can be restored to any minute of the last 35 days (RDS → Restore to point in time, which makes a new database). Try it once before the first real shop. To go back to an older version of the app, run Release to prod with that commit's ID; that doesn't undo migrations.
 
 ### Going live on Fly.io
 

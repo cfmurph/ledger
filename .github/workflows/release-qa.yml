@@ -1,0 +1,43 @@
+name: Release to QA
+
+# Every change to main, once its checks pass. Off until the repository variable AWS_ACCOUNT_ID is set (README → Going live on AWS).
+on:
+  workflow_run:
+    workflows: [Checks]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency: release-qa
+
+jobs:
+  qa:
+    if: >-
+      vars.AWS_ACCOUNT_ID && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    environment: qa
+    permissions: { id-token: write, contents: read }
+    env:
+      VERSION: ${{ github.event.workflow_run.head_sha || github.sha }}
+      REGISTRY: ${{ vars.AWS_ACCOUNT_ID }}.dkr.ecr.${{ vars.AWS_REGION || 'ca-central-1' }}.amazonaws.com
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.VERSION }}
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/ledger-release-qa
+          aws-region: ${{ vars.AWS_REGION || 'ca-central-1' }}
+      - run: aws ecr get-login-password | docker login --username AWS --password-stdin "$REGISTRY"
+      # The phone app's details, for the privacy page and app links; blank until set as repository variables.
+      - run: |
+          docker build -t "$REGISTRY/ledger:$VERSION" \
+            --build-arg VITE_SUPPORT_EMAIL="${{ vars.VITE_SUPPORT_EMAIL }}" \
+            --build-arg APPLE_TEAM_ID="${{ vars.APPLE_TEAM_ID }}" \
+            --build-arg ANDROID_CERT_SHA256="${{ vars.ANDROID_CERT_SHA256 }}" \
+            --build-arg VITE_APP_STORE_URL="${{ vars.VITE_APP_STORE_URL }}" \
+            --build-arg VITE_PLAY_STORE_URL="${{ vars.VITE_PLAY_STORE_URL }}" .
+          docker push "$REGISTRY/ledger:$VERSION"
+      - run: scripts/release.sh qa "$VERSION"

@@ -11,6 +11,9 @@ RUN pnpm install --frozen-lockfile --filter '!mobile'
 ARG VITE_SUPPORT_EMAIL APPLE_TEAM_ID ANDROID_CERT_SHA256 VITE_APP_STORE_URL VITE_PLAY_STORE_URL
 RUN pnpm --filter web build
 
+# Amazon's certificates, to check the database is really theirs (scripts/start-aws.mjs).
+ADD https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem /app/rds-ca.pem
+
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000 TRUST_PROXY=true WEB_DIST=/app/apps/web/dist
 EXPOSE 3000
 CMD ["pnpm", "--filter", "api", "start"]
