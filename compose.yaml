@@ -13,7 +13,8 @@ services:
     command: node scripts/start-aws.mjs # migrations, then the app
     ports: ['8090:3000']
     env_file: [{ path: apps/api/.env, required: false }]
-    environment: { DB_HOST: db, DB_USER: ledger, DB_PASSWORD: ledger, DB_NAME: ledger, DB_SSL: sslmode=disable, APP_URL: 'http://localhost:8090', SECRET_KEY: '${SECRET_KEY:-local-testing-only}' }
+    # NODE_ENV: plain http, so phones and other computers on your Wi-Fi can sign in (production cookies are https-only)
+    environment: { NODE_ENV: development, DB_HOST: db, DB_USER: ledger, DB_PASSWORD: ledger, DB_NAME: ledger, DB_SSL: sslmode=disable, APP_URL: 'http://localhost:8090', SECRET_KEY: '${SECRET_KEY:-local-testing-only}' }
     depends_on: { db: { condition: service_healthy } }
 
 volumes:
