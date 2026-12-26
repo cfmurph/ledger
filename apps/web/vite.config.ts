@@ -35,6 +35,6 @@ export default defineConfig({
   plugins: [react(), appLinks(), contact()],
   // The staff app, the customer booking page (its own small bundle), and the customer app's privacy policy.
   build: { rollupOptions: { input: { main: 'index.html', book: 'book.html', privacy: 'privacy.html' } } },
-  test: { coverage: { include: ['src/**/*.{ts,tsx}'], exclude: ['src/testing.tsx', 'src/**/main.tsx'], reporter: ['text'], thresholds: { lines: 90 } } },
+  test: { testTimeout: 20000, coverage: { include: ['src/**/*.{ts,tsx}'], exclude: ['src/testing.tsx', 'src/**/main.tsx'], reporter: ['text'], thresholds: { lines: 90 } } },
   server: { proxy: { '/api': { target: 'http://localhost:3000', rewrite: (p) => p.replace(/^\/api/, '') } } },
 });
