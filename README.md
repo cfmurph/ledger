@@ -70,7 +70,7 @@ Sign up (`POST /signup` creates the shop, its owner login and a barber-shop char
   - Free times come from each barber's weekly hours minus their bookings, on a 15-minute grid, in the shop's time zone.
   - Booking locks the barber's row, so two customers can't take the same time.
   - Public routes (no sign-in): `GET /public/:slug` and `GET /public/:slug/slots?service=&staff=&date=`. Booking, `POST /public/:slug/appointments`, needs a signed-in customer.
-  - **Booking link and QR code** (Settings): `book.html?shop=<slug>`. It opens the app on that shop when the app is installed; otherwise a page with the shop's name and the store links (`VITE_APP_STORE_URL`, `VITE_PLAY_STORE_URL`; "coming soon" until set).
+  - **Booking link and QR code** (Settings): `book.html?shop=<slug>`. It opens the app on that shop when the app is installed; otherwise customers book on that page. They sign in once with an emailed code (an HttpOnly `cid` cookie), and can move or cancel visits, pay bills and see receipts. `&visits=1` opens My visits. Store links show once `VITE_APP_STORE_URL` and `VITE_PLAY_STORE_URL` are set.
 - **Customers** use only the phone app. They sign in with their email and a 6-digit code (no password), and the app sends the session as `Authorization: Bearer`.
   - My visits lists their visits at every shop. Upcoming ones can be moved or cancelled until the shop checks them out.
   - Bookings made earlier with the same email (staff can add it) are linked to the account.
@@ -128,7 +128,7 @@ Sign up (`POST /signup` creates the shop, its owner login and a barber-shop char
 
 ## Customer app (`apps/mobile`)
 
-One Expo (React Native) app for iPhone and Android, for every shop's customers. Customers sign in with an emailed code, add shops by scanning a QR code or pasting a booking link, book, move and cancel visits, see receipts, and add a tip and pay bills their barber sends to their phone. It's the only way customers use Ledger. It talks to the `/customer/*` and `/public/*` API through the typed client in `packages/customer-api`.
+One Expo (React Native) app for iPhone and Android, for every shop's customers. Customers sign in with an emailed code, add shops by scanning a QR code or pasting a booking link, book, move and cancel visits, see receipts, and add a tip and pay bills their barber sends to their phone. Customers without the app do the same on the booking page (`book.html?shop=<slug>`), except paying ahead for a visit. It talks to the `/customer/*` and `/public/*` API through the typed client in `packages/customer-api`.
 
 ```sh
 pnpm dev                                   # the API, on :3000

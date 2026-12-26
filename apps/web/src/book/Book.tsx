@@ -1,56 +1,338 @@
-import { useEffect, useState } from 'react';
+import type { Booked, Customer, ShopInfo, Slot, Visit } from '@ledger/customer-api';
+import { useEffect, useState, type FormEvent } from 'react';
 import { api } from '../api';
+import { fmtDate } from '../dates';
+import { fmt } from '../money';
 import { Icon } from '../ui';
+import { Visits } from './Visits';
 
 // A shop's booking link and QR code: book.html?shop=<slug> (older links: book.html#<slug>). With the app installed the
-// link opens the app on that shop; this page is what everyone else sees. Customers book, pay and see visits in the app only.
-const slug = new URLSearchParams(location.search).get('shop') ?? location.hash.slice(1).split('/')[0];
+// link opens the app on that shop; everyone else books here. Adding &visits=1 opens My visits (from emails).
+const params = new URLSearchParams(location.search ?? '');
+const slug = params.get('shop') ?? location.hash.slice(1).split('/')[0];
 const stores = [
   { name: 'App Store', url: import.meta.env.VITE_APP_STORE_URL as string | undefined },
   { name: 'Google Play', url: import.meta.env.VITE_PLAY_STORE_URL as string | undefined },
 ].filter((s) => s.url);
 
+const localDay = (offset: number) => new Date(Date.now() + offset * 86400000).toLocaleDateString('en-CA');
+const days = Array.from({ length: 14 }, (_, i) => localDay(i));
+const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'short' });
+const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+/** '14:30' → '2:30 p.m.', in the customer's own format. */
+export const fmtTime = (hhmm: string) => clock.format(new Date(2000, 0, 1, Number(hhmm.slice(0, 2)), Number(hhmm.slice(3, 5))));
+
+type Details = { name: string; phone: string };
+
+/** Customer booking: service → who → time → details → an emailed code the first time → booked. */
 export function Book() {
-  const [shop, setShop] = useState<string>();
+  const [info, setInfo] = useState<ShopInfo>();
+  const [me, setMe] = useState<Customer | null>(); // null when signed out
+  const [view, setView] = useState<'book' | 'visits'>(params.has('visits') || !slug ? 'visits' : 'book');
+  const [service, setService] = useState<ShopInfo['services'][number]>();
+  const [who, setWho] = useState<string>(); // '' = anyone
+  const [day, setDay] = useState(days[0]);
+  const [slots, setSlots] = useState<Slot[]>();
+  const [slot, setSlot] = useState<Slot>();
+  const [details, setDetails] = useState<Details>(); // typed, and waiting for the emailed code
+  const [booked, setBooked] = useState<Booked>();
+  const [moving, setMoving] = useState<Visit>(); // picking a time moves this visit instead of booking
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  const loadMe = () => api<Customer>('/customer/me').then(setMe, () => setMe(null));
   useEffect(() => {
-    if (slug)
-      api<{ shop: { name: string } }>(`/public/${slug}`).then(
-        (r) => setShop(r.shop.name),
-        () => setError("We couldn't find that shop. Check the link."),
-      );
+    void loadMe();
+    if (slug) api<ShopInfo>(`/public/${slug}`).then((i) => (setInfo(i), (document.title = `Book · ${i.shop.name}`)), () => setError("We couldn't find that shop. Check the link."));
   }, []);
+  useEffect(() => {
+    if (!service || who === undefined) return;
+    let live = true; // a slow answer for a day they've moved past is dropped
+    setSlots(undefined);
+    api<Slot[]>(`/public/${slug}/slots?service=${service.id}&date=${day}${who ? `&staff=${who}` : ''}`).then((r) => live && setSlots(r), (e: Error) => live && (setSlots([]), setError(e.message)));
+    return () => void (live = false);
+  }, [service, who, day, slot === undefined]); // back on the times: they may have changed
+
+  /** Runs one step with the buttons off. If the time was taken, they go back to pick another. */
+  async function step(fn: () => Promise<void>) {
+    setBusy(true);
+    setError('');
+    try {
+      await fn();
+    } catch (err) {
+      setError((err as Error).message);
+      if ((err as { status?: number }).status === 409) (setSlot(undefined), setDetails(undefined));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const book = (d: Details) =>
+    step(async () => {
+      setBooked(await api<Booked>(`/public/${slug}/appointments`, { ...d, service_id: service!.id, staff_id: slot!.staff_id, date: day, time: slot!.time }));
+      setDetails(undefined);
+      void loadMe(); // the booking filled in their name and phone
+    });
+  const pick = (s: Slot) =>
+    moving
+      ? step(async () => {
+          setBooked(await api<Booked>(`/customer/appointments/${moving.id}/move`, { date: day, time: s.time, staff_id: s.staff_id }));
+          setMoving(undefined);
+        })
+      : setSlot(s);
+
+  function startOver() {
+    setBooked(undefined);
+    setService(undefined);
+    setWho(undefined);
+    setSlot(undefined);
+    setDetails(undefined);
+    setMoving(undefined);
+    setError('');
+    setView('book');
+  }
+  function move(v: Visit) {
+    const same = info?.services.find((x) => x.id === v.service_id);
+    if (!same) return setError(`${v.service} can't be booked online any more; call the shop to move this visit.`);
+    startOver();
+    setMoving(v);
+    setService(same);
+    setWho(v.staff_id);
+    setDay(v.date);
+  }
+
+  const name = (id: string) => info?.staff.find((s) => s.id === id)?.name;
+  const back = (fn: () => void, label = 'Back') => (
+    <button className="link back" onClick={() => (fn(), setError(''))}>
+      ← {label}
+    </button>
+  );
+  const summary = service && slot && (
+    <p>
+      {service.name} with {name(slot.staff_id)}
+      <br />
+      <strong>
+        {fmtDate(day)} at {fmtTime(slot.time)}
+      </strong>
+    </p>
+  );
 
   return (
     <main className="book">
       <header className="book-head">
         <Icon.Scissors />
-        <h1>{shop ?? 'Book a visit'}</h1>
+        <h1>{info?.shop.name ?? 'Book a visit'}</h1>
+        <nav className="book-account" aria-label="Your account">
+          {view === 'visits' && slug && (
+            <button className="link" onClick={startOver}>
+              Book
+            </button>
+          )}
+          {view === 'book' && (
+            <button className="link" onClick={() => (setView('visits'), setError(''))}>
+              My visits
+            </button>
+          )}
+          {me && (
+            <button className="link" onClick={() => api('/customer/logout', {}).then(() => setMe(null))}>
+              Sign out
+            </button>
+          )}
+        </nav>
       </header>
-      <section className="card book-card">
-        {error ? (
-          <p role="alert">{error}</p>
+      {error && <p role="alert">{error}</p>}
+
+      {view === 'visits' ? (
+        me ? (
+          <Visits slug={slug} onMove={move} />
         ) : (
-          <>
-            <h2>Book in the Ledger app</h2>
-            <p className="muted">
-              Book{shop ? ` with ${shop}` : ''}, move or cancel visits, see your receipts and pay from your phone. Get the app, then open this link again or scan the shop's QR
-              code.
-            </p>
-            {stores.length ? (
-              <div className="store-links">
-                {stores.map((s) => (
-                  <a key={s.name} className="button primary" href={s.url}>
-                    Get it on {s.name}
-                  </a>
-                ))}
-              </div>
-            ) : (
-              <p>The app is coming soon to the App Store and Google Play. Until then, call the shop to book.</p>
-            )}
-          </>
-        )}
-      </section>
+          me === null && (
+            <section className="card book-card">
+              <h2>My visits</h2>
+              <EmailCode why="See, move or cancel your visits, and pay your bill." onDone={loadMe} />
+            </section>
+          )
+        )
+      ) : booked ? (
+        <section className="card book-card">
+          <h2>You're booked</h2>
+          <p>
+            {booked.service} with {booked.staff}
+            <br />
+            <strong>
+              {fmtDate(booked.date)} at {fmtTime(booked.time)}
+            </strong>
+          </p>
+          <p className="muted">We'll email you a reminder the day before. Need to change it? Open My visits.</p>
+          <button className="button" onClick={() => setView('visits')}>
+            See my visits
+          </button>
+        </section>
+      ) : !info ? (
+        !error && <p className="muted">Loading…</p>
+      ) : !service ? (
+        <section className="card book-card">
+          <h2>Choose a service</h2>
+          <div className="choices">
+            {info.services.map((s) => (
+              <button key={s.id} className="tile" onClick={() => setService(s)}>
+                <span>{s.name}</span>
+                <span className="muted">
+                  {s.minutes} min · {fmt(s.price)}
+                </span>
+              </button>
+            ))}
+          </div>
+          {!info.services.length && <p className="muted">No services are open for booking yet. Call the shop to book.</p>}
+        </section>
+      ) : who === undefined ? (
+        <section className="card book-card">
+          {back(() => setService(undefined))}
+          <h2>Who with?</h2>
+          <div className="choices">
+            <button className="tile" onClick={() => setWho('')}>
+              <span>Anyone</span>
+              <span className="muted">First available</span>
+            </button>
+            {info.staff.map((s) => (
+              <button key={s.id} className="tile" onClick={() => setWho(s.id)}>
+                <span>{s.name}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+      ) : !slot ? (
+        <section className="card book-card">
+          {moving ? back(() => (setMoving(undefined), setView('visits')), 'Keep my current time') : back(() => setWho(undefined))}
+          <h2>
+            {moving && 'Move: '}
+            {service.name}
+            {who && ` with ${name(who) ?? moving?.barber}`}
+          </h2>
+          <div className="days" role="group" aria-label="Day">
+            {days.map((d) => (
+              <button key={d} aria-pressed={d === day} aria-label={fmtDate(d)} onClick={() => setDay(d)}>
+                <span>{weekday.format(new Date(`${d}T12:00`))}</span>
+                <strong>{Number(d.slice(8))}</strong>
+              </button>
+            ))}
+          </div>
+          <label className="field">
+            Or pick a later day
+            <input type="date" value={day} min={days[0]} max={localDay(60)} onChange={(e) => e.target.value && setDay(e.target.value)} />
+          </label>
+          {!slots ? (
+            <p className="muted">Finding times…</p>
+          ) : slots.length ? (
+            <div className="slots">
+              {slots.map((s) => (
+                <button key={s.time} className="button" disabled={busy} onClick={() => pick(s)}>
+                  {fmtTime(s.time)}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <p className="muted">No times left on {fmtDate(day)}. Try another day.</p>
+          )}
+        </section>
+      ) : details ? (
+        <section className="card book-card">
+          {back(() => setDetails(undefined))}
+          <h2>Confirm it's you</h2>
+          {summary}
+          <EmailCode why="No password needed. We'll email you a code, and your booking is made once you enter it." onDone={() => loadMe().then(() => book(details))} />
+        </section>
+      ) : (
+        <section className="card book-card">
+          {back(() => setSlot(undefined))}
+          <h2>Your details</h2>
+          {summary}
+          <form
+            className="book-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const d = Object.fromEntries(new FormData(e.currentTarget)) as Details;
+              me ? book(d) : (setDetails(d), setError(''));
+            }}
+          >
+            <label className="field">
+              Name
+              <input name="name" required maxLength={100} autoComplete="name" defaultValue={me?.name ?? ''} />
+            </label>
+            <label className="field">
+              Phone
+              <input name="phone" type="tel" required minLength={7} autoComplete="tel" defaultValue={me?.phone ?? ''} />
+            </label>
+            {me && <p className="muted">Booking as {me.email}</p>}
+            <button className="button primary" disabled={busy || me === undefined}>
+              {me === null ? 'Continue' : 'Book it'}
+            </button>
+          </form>
+        </section>
+      )}
+
+      {stores.length > 0 && (
+        <p className="muted store-links">
+          Or get the app:{' '}
+          {stores.map((s) => (
+            <a key={s.name} href={s.url}>
+              {s.name}
+            </a>
+          ))}
+        </p>
+      )}
     </main>
+  );
+}
+
+/** Signs the customer in with a code sent to their email: no password. */
+function EmailCode({ why, onDone }: { why: string; onDone: () => unknown }) {
+  const [email, setEmail] = useState('');
+  const [sent, setSent] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
+    setBusy(true);
+    setError('');
+    try {
+      if (sent) {
+        await api('/customer/verify', { email, code: f.code, web: true });
+        await onDone();
+      } else {
+        await api('/customer/code', { email: f.email });
+        setEmail(f.email);
+        setSent(true);
+      }
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <form className="book-form" onSubmit={submit} key={String(sent)}>
+      <p className="muted">{sent ? `We sent a 6-digit code to ${email}. It works for 10 minutes. Check your spam folder if it isn't there.` : why}</p>
+      {sent ? (
+        <label className="field">
+          Code
+          <input name="code" required inputMode="numeric" pattern="\d{6}" maxLength={6} autoComplete="one-time-code" autoFocus />
+        </label>
+      ) : (
+        <label className="field">
+          Email
+          <input name="email" type="email" required autoComplete="email" />
+        </label>
+      )}
+      {error && <p role="alert">{error}</p>}
+      <button className="button primary" disabled={busy}>
+        {sent ? 'Confirm' : 'Email me a code'}
+      </button>
+      {sent && (
+        <button type="button" className="link" onClick={() => (setSent(false), setError(''))}>
+          Use a different email, or send a new code
+        </button>
+      )}
+    </form>
   );
 }

@@ -9,7 +9,7 @@ export async function api<T>(path: string, body?: unknown, method = body ? 'POST
   });
   const data = await res.json();
   if (res.status === 401 && path !== '/login') dispatchEvent(new Event('signed-out')); // session expired: App shows sign-in
-  if (!res.ok) throw Object.assign(new Error(data.error ?? res.statusText), { data }); // data: the full reply, e.g. { twoStep: true }
+  if (!res.ok) throw Object.assign(new Error(data.error ?? res.statusText), { data, status: res.status }); // data: the full reply, e.g. { twoStep: true }
   return data;
 }
 

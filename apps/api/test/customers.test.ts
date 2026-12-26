@@ -65,7 +65,25 @@ describe('customer sign-in', () => {
     const me = await send('GET', '/customer/me', undefined, { authorization: `Bearer ${ok.body.token}` });
     expect(me.body).toMatchObject({ email, name: null });
     expect((await send('GET', '/customer/me')).status).toBe(401);
-    expect((await send('GET', '/customer/me', undefined, { cookie: `cid=${ok.body.token}` })).status).toBe(401); // the old web cookie no longer signs in
+  });
+
+  it('signs in on the booking page with a cookie scripts cannot read, books and signs out', async () => {
+    const s = await shop();
+    const email = `web${Date.now()}@test.dev`;
+    const res = await app.inject({ method: 'POST', url: '/customer/verify', payload: { email, code: await codeFor(email), web: true }, remoteAddress: '10.9.0.1' });
+    expect(res.json()).toEqual({ ok: true }); // the token stays out of the page's reach
+    expect(res.headers['set-cookie']).toMatch(/^cid=[\w-]{40,}; HttpOnly; SameSite=Lax; Path=\/; Max-Age=\d+; Secure$/);
+    const cookie = String(res.headers['set-cookie']).split(';')[0];
+
+    const visit = { service_id: s.cut, staff_id: s.ana, date: s.day, time: '10:00', name: 'Web Jo', phone: '403 555 0199' };
+    expect((await send('POST', `/public/${s.slug}/appointments`, visit)).status).toBe(401);
+    expect((await send('POST', `/public/${s.slug}/appointments`, visit, { cookie })).status).toBe(201);
+    expect((await send('GET', '/customer/appointments', undefined, { cookie })).body).toEqual([expect.objectContaining({ service: 'Cut', upcoming: true })]);
+    expect((await send('GET', '/staff', undefined, { cookie })).status).toBe(401); // a customer isn't staff
+
+    const out = await app.inject({ method: 'POST', url: '/customer/logout', headers: { cookie } });
+    expect(out.headers['set-cookie']).toMatch(/^cid=; .*Max-Age=0/);
+    expect((await send('GET', '/customer/me', undefined, { cookie })).status).toBe(401);
   });
 
   it('stops after 5 wrong tries, even with the right code', async () => {
