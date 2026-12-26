@@ -10,6 +10,9 @@ export function stripe() {
   return (client ??= new Stripe(key));
 }
 
+/** Request options that make a Stripe call in a shop's own account; null is the platform's (payments from before shops had theirs). */
+export const on = (account: string | null) => (account ? { stripeAccount: account } : {});
+
 export const testMode = () => !!process.env.STRIPE_SECRET_KEY?.startsWith('sk_test_');
 
 /** '95.6300' → 9563 cents. Stripe takes whole cents only. */

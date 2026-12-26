@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { api } from './api';
+import { ShopTypeSelect } from './ShopTypeSelect';
 import { Icon } from './ui';
 
 type Mode = 'login' | 'signup' | 'forgot' | 'reset';
@@ -53,6 +54,12 @@ export function Login({ onDone }: { onDone: () => void }) {
           <label className="field">
             Shop name
             <input name="shop" required autoComplete="organization" />
+          </label>
+        )}
+        {mode === 'signup' && (
+          <label className="field">
+            Kind of shop
+            <ShopTypeSelect />
           </label>
         )}
         {mode !== 'reset' && (

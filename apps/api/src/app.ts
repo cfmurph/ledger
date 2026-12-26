@@ -4,8 +4,9 @@ import Fastify from 'fastify';
 import type { IncomingMessage } from 'node:http';
 import { sql } from 'kysely';
 import { z, ZodError } from 'zod';
-import { authRoutes, httpError, run, sessionOf, validZone } from './auth.js';
+import { authRoutes, httpError, run, sessionOf, ShopType, validZone } from './auth.js';
 import { createEntry, date, EntryBody, id } from './entries.js';
+import { billRoutes } from './bills.js';
 import { bookingRoutes } from './book.js';
 import { customerRoutes } from './customers.js';
 import { payRoutes } from './pay.js';
@@ -89,6 +90,7 @@ export function buildApp(opts: { logger?: boolean; web?: string; trustProxy?: bo
     stripeRoutes(app);
     payRoutes(app);
     taxRoutes(app);
+    billRoutes(app);
 
     app.get('/me', (req) => ({ ...req.session }));
 
@@ -107,6 +109,7 @@ export function buildApp(opts: { logger?: boolean; web?: string; trustProxy?: bo
             .optional(),
           gstPeriod: z.enum(['monthly', 'quarterly', 'annual']).optional(),
           payPeriodStart: z.iso.date().or(z.literal('')).optional(), // bi-weekly barber pay from this day; '' turns it off
+          shopType: ShopType.optional(),
         })
         .parse(req.body);
       if (!validZone(b.timezone)) throw httpError(400, 'unknown timezone');
@@ -120,6 +123,7 @@ export function buildApp(opts: { logger?: boolean; web?: string; trustProxy?: bo
             ...(b.gstNumber !== undefined && { gst_number: b.gstNumber || null }),
             ...(b.gstPeriod && { gst_period: b.gstPeriod }),
             ...(b.payPeriodStart !== undefined && { pay_period_start: b.payPeriodStart || null }),
+            ...(b.shopType && { shop_type: b.shopType }),
           })
           .returningAll()
           .executeTakeFirstOrThrow(),

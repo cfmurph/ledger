@@ -68,6 +68,27 @@ export interface AuditLog {
   tenant_id: Int8;
 }
 
+export interface Bills {
+  account_id: Int8;
+  amount: Numeric;
+  bill_date: string;
+  created_at: Generated<Timestamp>;
+  due_date: string;
+  entry_id: Int8;
+  gst: Generated<Numeric>;
+  id: Generated<Int8>;
+  memo: string | null;
+  paid_entry_id: Int8 | null;
+  tenant_id: Generated<Int8>;
+  vendor: string;
+}
+
+export interface BillStatus {
+  bill_id: Int8 | null;
+  paid_on: string | null;
+  status: string | null;
+}
+
 export interface CustomerCodes {
   attempts: Generated<number>;
   code_hash: string;
@@ -94,6 +115,12 @@ export interface CustomerShops {
   added_at: Generated<Timestamp>;
   customer_id: Int8;
   tenant_id: Int8;
+}
+
+export interface CustomerStripe {
+  customer_id: Int8;
+  stripe_account_id: string;
+  stripe_customer_id: string;
 }
 
 export interface JournalEntries {
@@ -208,6 +235,7 @@ export interface Sales {
   refund_entry_id: Int8 | null;
   staff_id: Int8;
   status: Generated<string>;
+  stripe_account_id: string | null;
   stripe_pi: string | null;
   subtotal: Numeric;
   tax: Numeric;
@@ -275,9 +303,12 @@ export interface Tenants {
   name: string;
   pay_period_start: string | null;
   sales_tax_rate: Generated<Numeric>;
+  shop_type: Generated<string>;
   slug: string | null;
+  stripe_account_id: string | null;
   stripe_location_id: string | null;
   stripe_reader_id: string | null;
+  stripe_ready: Generated<boolean>;
   timezone: Generated<string>;
 }
 
@@ -307,9 +338,12 @@ export interface DB {
   accounts: Accounts;
   appointments: Appointments;
   audit_log: AuditLog;
+  bill_status: BillStatus;
+  bills: Bills;
   customer_codes: CustomerCodes;
   customer_sessions: CustomerSessions;
   customer_shops: CustomerShops;
+  customer_stripe: CustomerStripe;
   customers: Customers;
   journal_entries: JournalEntries;
   journal_lines: JournalLines;

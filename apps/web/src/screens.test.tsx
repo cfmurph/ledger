@@ -14,6 +14,7 @@ vi.hoisted(() => {
 
 const { Accounts } = await import('./Accounts');
 const { BarberPay } = await import('./BarberPay');
+const { BillForm, Books } = await import('./Books');
 const { Calendar } = await import('./Calendar');
 const { Products, Services } = await import('./Catalog');
 const { Checkout } = await import('./Checkout');
@@ -29,8 +30,9 @@ const { Expense, Gst, TaxPack } = await import('./Tax');
 const { Team } = await import('./Team');
 const { Book } = await import('./book/Book');
 const { Import } = await import('./import/Import');
+const { ShopTypeContext } = await import('./words');
 
-const company: Company = { id: '1', name: 'Bow River Barbers', slug: 'bow-river', timezone: 'America/Edmonton', sales_tax_rate: '0.05000', gst_number: null, gst_period: 'quarterly', locked_through: null, pay_period_start: null };
+const company: Company = { id: '1', name: 'Bow River Barbers', slug: 'bow-river', shop_type: 'barber', timezone: 'America/Edmonton', sales_tax_rate: '0.05000', gst_number: null, gst_period: 'quarterly', locked_through: null, pay_period_start: null };
 const owner: Me = { userId: '1', tenantId: '1', role: 'owner', staffId: null };
 const barber: Me = { userId: '2', tenantId: '1', role: 'barber', staffId: '7' };
 
@@ -39,6 +41,8 @@ const screens: Record<string, ReactElement> = {
   accounts: <Accounts />,
   'barber pay (owner)': <BarberPay me={owner} />,
   'barber pay (barber)': <BarberPay me={barber} />,
+  books: <Books />,
+  'new bill': <BillForm company={company} />,
   calendar: <Calendar me={owner} company={company} date="2026-12-08" />,
   services: <Services />,
   'services (read only)': <Services readOnly />,
@@ -64,6 +68,15 @@ const screens: Record<string, ReactElement> = {
 
 describe('every screen draws', () => {
   for (const [name, el] of Object.entries(screens)) it(name, () => expect(() => renderToString(el)).not.toThrow());
+
+  it('says barber in a barber shop and stylist in a hair salon', () => {
+    for (const name of ['team', 'settings', 'checkout', 'barber pay (owner)', 'calendar']) {
+      expect(renderToString(screens[name]), name).toMatch(/barber/i);
+      const salon = renderToString(<ShopTypeContext value="hair_salon">{screens[name]}</ShopTypeContext>);
+      expect(salon, name).toMatch(/stylist/i);
+      expect(salon.replaceAll('Bow River Barbers', '').replace('Barber shop', '').replace('value="barber"', ''), name).not.toMatch(/barber/i); // the shop's name and the "Kind of shop" option aside
+    }
+  });
 
   it('shows the sign-in form, and the lock date in settings', () => {
     expect(renderToString(screens.login)).toContain('Forgot your password?');

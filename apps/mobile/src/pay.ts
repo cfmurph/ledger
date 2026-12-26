@@ -8,7 +8,7 @@ import { api } from './api';
  */
 export async function payWithSheet(p: PayStart, shop: string) {
   if (!p.publishable_key) throw new Error("this shop can't take payments online yet; pay at the shop");
-  await initStripe({ publishableKey: p.publishable_key, merchantIdentifier: 'merchant.com.ledger.customer', urlScheme: 'ledger' });
+  await initStripe({ publishableKey: p.publishable_key, stripeAccountId: p.stripe_account, merchantIdentifier: 'merchant.com.ledger.customer', urlScheme: 'ledger' });
   const init = await initPaymentSheet({
     merchantDisplayName: shop,
     customerId: p.customer,

@@ -31,7 +31,7 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Ledger uses the camera to scan your barber shop's QR code.",
+          "cameraPermission": "Ledger uses the camera to scan your shop's QR code.",
           "microphonePermission": false,
           "recordAudioAndroid": false
         }

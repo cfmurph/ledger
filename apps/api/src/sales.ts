@@ -6,7 +6,7 @@ import type { DB } from './db-types.js';
 import { createEntry, date, id } from './entries.js';
 import { SHOP_ACCOUNTS, type ShopAccount } from './shop/accounts.js';
 import { commissionFor, fromUnits, nonZero, priceSale, saleEntry, toUnits, type Method, type Pay } from './shop/post.js';
-import { stripe } from './stripe-client.js';
+import { on, stripe } from './stripe-client.js';
 
 type Trx = Transaction<DB>;
 const price = z.string().regex(/^\d{1,15}(\.\d{1,4})?$/);
@@ -237,9 +237,9 @@ export function salesRoutes(app: FastifyInstance) {
   // A card sale is refunded at Stripe first (once, by idempotency key), then in the books. Stripe's charge.refunded webhook is then a no-op.
   app.post('/sales/:id/refund', async (req) => {
     const { id: saleId } = IdParams.parse(req.params);
-    const sale = await run(req, (trx) => trx.selectFrom('sales').select(['tenant_id', 'status', 'stripe_pi']).where('id', '=', saleId).executeTakeFirst());
+    const sale = await run(req, (trx) => trx.selectFrom('sales').select(['tenant_id', 'status', 'stripe_pi', 'stripe_account_id']).where('id', '=', saleId).executeTakeFirst());
     if (sale?.status === 'paid' && sale.stripe_pi)
-      await stripe().refunds.create({ payment_intent: sale.stripe_pi }, { idempotencyKey: `refund:${sale.tenant_id}:${saleId}` });
+      await stripe().refunds.create({ payment_intent: sale.stripe_pi }, { idempotencyKey: `refund:${sale.tenant_id}:${saleId}`, ...on(sale.stripe_account_id) });
     return run(req, (trx) => refundSale(trx, saleId));
   });
 

@@ -25,7 +25,7 @@ export function Book() {
     <main className="book">
       <header className="book-head">
         <Icon.Scissors />
-        <h1>{shop ?? 'Book your barber'}</h1>
+        <h1>{shop ?? 'Book a visit'}</h1>
       </header>
       <section className="card book-card">
         {error ? (

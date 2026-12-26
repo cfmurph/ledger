@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Accounts } from './Accounts';
 import { api, type Company, type Me } from './api';
 import { BarberPay } from './BarberPay';
+import { BillForm, Books } from './Books';
 import { Calendar } from './Calendar';
 import { Products, Services } from './Catalog';
 import { Checkout } from './Checkout';
@@ -16,6 +17,7 @@ import { Security } from './Security';
 import { Expense, Gst, TaxPack } from './Tax';
 import { Settings } from './Settings';
 import { Team } from './Team';
+import { ShopTypeContext, shopTypes } from './words';
 import { closeMenu, Empty, Icon, Toasts } from './ui';
 
 // Barbers see only the shop screens; the books are the owner's.
@@ -23,11 +25,12 @@ const nav = [
   { href: '#/', label: 'Home', icon: Icon.Home },
   { href: '#/calendar', label: 'Calendar', icon: Icon.Calendar, barber: true },
   { href: '#/checkout', label: 'Checkout', icon: Icon.Register, barber: true },
-  { href: '#/pay', label: 'Barber pay', icon: Icon.Wallet, barber: true },
+  { href: '#/pay', label: 'Staff pay', icon: Icon.Wallet, barber: true },
   { href: '#/close', label: 'Close the day', icon: Icon.Register },
   { href: '#/team', label: 'Team', icon: Icon.Team },
   { href: '#/services', label: 'Services', icon: Icon.Scissors, barber: true },
   { href: '#/products', label: 'Products', icon: Icon.Box, barber: true },
+  { href: '#/books', label: 'Books', icon: Icon.Reports },
   { href: '#/journal', label: 'Journal', icon: Icon.Journal },
   { href: '#/reports', label: 'Reports', icon: Icon.Reports },
   { href: '#/accounts', label: 'Chart of accounts', icon: Icon.Accounts },
@@ -37,7 +40,7 @@ const nav = [
 // Items without a backend yet stay visible but disabled, so the menu keeps its full shape.
 const newMenu: { group: string; items: { label: string; href?: string }[] }[] = [
   { group: 'Customers', items: [{ label: 'Invoice' }, { label: 'Receive payment' }] },
-  { group: 'Vendors', items: [{ label: 'Bill' }, { label: 'Expense', href: '#/expense' }] },
+  { group: 'Vendors', items: [{ label: 'Bill', href: '#/bill' }, { label: 'Expense', href: '#/expense' }] },
   { group: 'Other', items: [{ label: 'Journal entry', href: '#/journal/new' }] },
 ];
 
@@ -95,6 +98,8 @@ export function App() {
         <JournalList account={params.get('account')} q={params.get('q') ?? ''} />
       ),
     reports: sub === 'gst' ? companyRow && <Gst company={companyRow} /> : sub === 'tax-pack' ? <TaxPack /> : sub ? <ReportView name={sub} company={company} /> : <ReportList />,
+    books: <Books />,
+    bill: companyRow && <BillForm company={companyRow} />,
     expense: companyRow && <Expense company={companyRow} />,
     import: <Import tenant={tenant} />,
     settings: companyRow && me && <Settings company={companyRow} me={me} onSaved={load} />,
@@ -106,6 +111,9 @@ export function App() {
     products: me?.role !== 'barber' ? <Inventory /> : <Products readOnly />,
     checkout: me && companyRow && <Checkout me={me} company={companyRow} prefill={Object.fromEntries(params)} />,
   };
+
+  const shopType = companyRow?.shop_type ?? 'barber';
+  const worker = shopTypes[shopType].worker;
 
   if (me === undefined) return null;
   if (me === null) return <Login onDone={load} />;
@@ -119,7 +127,7 @@ export function App() {
         <nav aria-label="Main">
           {nav.filter((n) => me.role !== 'barber' || n.barber).map(({ href, label, icon: I }) => (
             <a key={href} href={href} aria-current={`#/${section}` === href ? 'page' : undefined}>
-              <I /> {label}
+              <I /> {href === '#/pay' ? `${worker[0].toUpperCase()}${worker.slice(1)} pay` : label}
             </a>
           ))}
         </nav>
@@ -177,7 +185,9 @@ export function App() {
 
         <main>
           {section in screens ? (
-            <div key={tenant + hash}>{screens[section]}</div>
+            <div key={tenant + hash}>
+              <ShopTypeContext value={shopType}>{screens[section]}</ShopTypeContext>
+            </div>
           ) : (
             <Empty title="Page not found">
               <a href="#/">Go home</a>

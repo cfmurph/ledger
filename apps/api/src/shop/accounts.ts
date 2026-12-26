@@ -8,6 +8,7 @@ export const SHOP_ACCOUNTS = {
   inventory: { code: '1200', name: 'Inventory', type: 'asset' },
   rentReceivable: { code: '1300', name: 'Booth rent receivable', type: 'asset' },
   itc: { code: '1410', name: 'GST paid on purchases (ITC)', type: 'asset' },
+  payable: { code: '2050', name: 'Accounts payable', type: 'liability' },
   salesTax: { code: '2100', name: 'GST/sales tax payable', type: 'liability' },
   tips: { code: '2200', name: 'Tips payable', type: 'liability' },
   dueToBarbers: { code: '2300', name: 'Due to barbers', type: 'liability' },

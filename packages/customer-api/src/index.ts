@@ -28,7 +28,7 @@ export type Visit = {
 };
 export type SaleRow = { id: string; date: string; subtotal: string; tax: string; total: string; status: 'open' | 'paid' | 'refunded'; kind: 'sale' | 'prepay' | 'tip'; shop: string; barber: string };
 export type Receipt = SaleRow & { tip: string; method: string; gst_number: string | null; lines: { name: string; qty: number; amount: string }[] };
-export type PayStart = { sale_id: string; client_secret: string; customer: string; customer_session: string; publishable_key: string | null; total: string };
+export type PayStart = { sale_id: string; client_secret: string; customer: string; customer_session: string; publishable_key: string | null; stripe_account: string; total: string };
 export type BookingDetails = { service_id: string; staff_id: string; date: string; time: string; name: string; phone: string; email?: string };
 
 /** The shop in a booking link or its QR code (https://…/book.html?shop=bow-river-barbers; older links …/book.html#bow-river-barbers), or a bare slug. */

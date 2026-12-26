@@ -1,11 +1,14 @@
 import QRCode from 'qrcode';
 import { useEffect, useState, type FormEvent } from 'react';
-import { api, type Company, type Me } from './api';
+import { api, type CardStatus, type Company, type Me } from './api';
+import { ShopTypeSelect } from './ShopTypeSelect';
 import { PageHeader, toast } from './ui';
+import { useWords } from './words';
 
 const zones = Intl.supportedValuesOf('timeZone');
 
 export function Settings({ company, me, onSaved }: { company: Company; me: Me; onSaved: () => void }) {
+  const { workers } = useWords();
   const [error, setError] = useState('');
 
   async function save(e: FormEvent<HTMLFormElement>) {
@@ -13,7 +16,7 @@ export function Settings({ company, me, onSaved }: { company: Company; me: Me; o
     const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
     try {
       // A setting, not money: float percent → 5-place fraction is exact enough (8.25 → 0.08250).
-      await api('/settings', { name: f.name, timezone: f.timezone, salesTaxRate: (Number(f.tax) / 100).toFixed(5), gstNumber: f.gstNumber, gstPeriod: f.gstPeriod, payPeriodStart: f.payPeriodStart }, 'PUT');
+      await api('/settings', { name: f.name, timezone: f.timezone, salesTaxRate: (Number(f.tax) / 100).toFixed(5), gstNumber: f.gstNumber, gstPeriod: f.gstPeriod, payPeriodStart: f.payPeriodStart, shopType: f.shopType }, 'PUT');
       setError('');
       toast('Settings saved.');
       onSaved();
@@ -30,6 +33,10 @@ export function Settings({ company, me, onSaved }: { company: Company; me: Me; o
           <label className="field">
             Shop name
             <input name="name" defaultValue={company.name} required />
+          </label>
+          <label className="field">
+            Kind of shop
+            <ShopTypeSelect defaultValue={company.shop_type} />
           </label>
           <label className="field">
             Time zone
@@ -57,7 +64,7 @@ export function Settings({ company, me, onSaved }: { company: Company; me: Me; o
           </label>
           <p className="muted">Once registered for GST, booth rent is charged with GST. Register once taxable sales pass $30,000 in four quarters in a row.</p>
           <label className="field">
-            Pay barbers every 2 weeks, starting
+            Pay {workers} every 2 weeks, starting
             <input name="payPeriodStart" type="date" defaultValue={company.pay_period_start ?? ''} />
           </label>
           <p className="muted">The first day of any pay period; payday is the day after each period ends. Leave it empty to pay whenever you choose.</p>
@@ -69,7 +76,7 @@ export function Settings({ company, me, onSaved }: { company: Company; me: Me; o
       </section>
       <BookingPoster company={company} />
       <LockBooks company={company} onSaved={onSaved} />
-      <CardReader />
+      <CardPayments me={me} />
       <Logins me={me} />
     </>
   );
@@ -135,12 +142,20 @@ function LockBooks({ company, onSaved }: { company: Company; onSaved: () => void
   );
 }
 
-/** Stripe Terminal: shows whether card payments are set up, and connects the shop's reader. */
-function CardReader() {
-  const [status, setStatus] = useState<{ configured: boolean; testMode: boolean; reader: string | null }>();
+/** Card payments: the owner connects the shop's own Stripe account, then its card reader. */
+function CardPayments({ me }: { me: Me }) {
+  const [status, setStatus] = useState<CardStatus>();
   const [error, setError] = useState('');
-  const load = () => api<typeof status>('/stripe/status').then(setStatus, (e: Error) => setError(e.message));
+  const load = () => api<CardStatus>('/stripe/status').then(setStatus, (e: Error) => setError(e.message));
   useEffect(() => void load(), []);
+
+  async function openStripe() {
+    try {
+      location.href = (await api<{ url: string }>('/stripe/connect', {})).url;
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
 
   async function connect(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -163,6 +178,21 @@ function CardReader() {
       {error && <p role="alert">{error}</p>}
       {!status ? null : !status.configured ? (
         <p className="muted">Card payments use Stripe. Add STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET to the API's environment, then restart it.</p>
+      ) : status.account !== 'ready' ? (
+        <>
+          <p className="muted">
+            {status.account === 'none'
+              ? 'Connect Stripe to take cards. The money goes straight to your own Stripe account, then to your bank.'
+              : "Stripe needs a few more details, or is still checking them. Card payments start once it's done."}
+          </p>
+          {me.role === 'owner' ? (
+            <button className="button primary" onClick={openStripe}>
+              {status.account === 'none' ? 'Connect Stripe' : 'Continue on Stripe'}
+            </button>
+          ) : (
+            <p className="muted">Only the shop owner can do this.</p>
+          )}
+        </>
       ) : status.reader ? (
         <p>
           Reader connected <span className="muted">({status.reader})</span>. Checkout can take cards.
@@ -212,6 +242,7 @@ type Login = { id: string; email: string; role: Me['role']; staff_id: string | n
 
 /** Who can sign in: admins manage the shop like the owner; barbers see only their own calendar, sales and pay. */
 function Logins({ me }: { me: Me }) {
+  const { worker, Worker, Workers } = useWords();
   const [logins, setLogins] = useState<Login[]>([]);
   const [error, setError] = useState('');
   const load = () => api<Login[]>('/users').then(setLogins, (e: Error) => setError(e.message));
@@ -240,7 +271,7 @@ function Logins({ me }: { me: Me }) {
   return (
     <section className="card">
       <h2>Who can sign in</h2>
-      <p className="muted">Admins can do everything you can. Barbers see only their own calendar, sales and pay. Give a barber a sign-in from Team.</p>
+      <p className="muted">Admins can do everything you can. {Workers} see only their own calendar, sales and pay. Give a {worker} a sign-in from Team.</p>
       {error && <p role="alert">{error}</p>}
       <table className="list-table">
         <tbody>
@@ -257,10 +288,10 @@ function Logins({ me }: { me: Me }) {
                     aria-label={`Role for ${u.email}`}
                     value={u.role}
                     disabled={u.id === me.userId}
-                    onChange={(e) => act(api(`/users/${u.id}`, { role: e.target.value }, 'PUT'), `${u.email} is now ${e.target.value === 'admin' ? 'an admin' : 'a barber'}.`)}
+                    onChange={(e) => act(api(`/users/${u.id}`, { role: e.target.value }, 'PUT'), `${u.email} is now ${e.target.value === 'admin' ? 'an admin' : `a ${worker}`}.`)}
                   >
                     <option value="admin">Admin</option>
-                    {u.staff_id && <option value="barber">Barber (own data only)</option>}
+                    {u.staff_id && <option value="barber">{Worker} (own data only)</option>}
                   </select>
                 )}
               </td>

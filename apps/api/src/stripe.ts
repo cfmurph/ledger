@@ -8,27 +8,56 @@ import { createEntry, id } from './entries.js';
 import { notifyBill } from './notify.js';
 import { completeSale, refundSale, shopAccounts } from './sales.js';
 import { fromUnits, toUnits } from './shop/post.js';
-import { fromCents, stripe, testMode, toCents } from './stripe-client.js';
+import { fromCents, on, stripe, testMode, toCents } from './stripe-client.js';
 
 const IdParams = z.object({ id });
 
-/** Runs fn in the shop that owns the card sale behind a PaymentIntent. Payments that aren't ours are ignored. */
-async function withSaleOf<T>(pi: string, fn: (trx: Parameters<Parameters<typeof withTenant>[2]>[0], saleId: string) => Promise<T>) {
-  const sale = await db.selectFrom('sales').select(['id', 'tenant_id']).where('stripe_pi', '=', pi).executeTakeFirst();
+/**
+ * Runs fn in the shop that owns the card sale behind a PaymentIntent. The event must come from the Stripe account the
+ * payment was made in, so one shop's account can't change another's sales. Payments that aren't ours are ignored.
+ */
+async function withSaleOf<T>(pi: string, account: string | null, fn: (trx: Parameters<Parameters<typeof withTenant>[2]>[0], saleId: string) => Promise<T>) {
+  const sale = await db.selectFrom('sales').select(['id', 'tenant_id']).where('stripe_pi', '=', pi).where('stripe_account_id', 'is not distinct from', account).executeTakeFirst();
   return sale && withTenant(sale.tenant_id, 'stripe', (trx) => fn(trx, sale.id));
 }
 
 export type PayoutTxn = { pi: string; amount: number; fee: number };
 
+/** The shop's own Stripe account, once Stripe has approved it to charge cards. */
+async function shopAccount(tenantId: string) {
+  const t = await db.selectFrom('tenants').select(['stripe_account_id', 'stripe_ready']).where('id', '=', tenantId).executeTakeFirstOrThrow();
+  return t.stripe_ready ? t.stripe_account_id : null;
+}
+
+/** Records whether Stripe lets the account charge cards. Returns it. */
+async function saveReady(account: Pick<Stripe.Account, 'id' | 'charges_enabled'>) {
+  await db.updateTable('tenants').set({ stripe_ready: account.charges_enabled }).where('stripe_account_id', '=', account.id).execute();
+  return account.charges_enabled;
+}
+
+/** The customer in this shop's Stripe account, made on their first payment there. */
+async function stripeCustomerIn(account: string, customerId: string) {
+  const known = await db.selectFrom('customer_stripe').select('stripe_customer_id').where('customer_id', '=', customerId).where('stripe_account_id', '=', account).executeTakeFirst();
+  if (known) return known.stripe_customer_id;
+  const { email } = await db.selectFrom('customers').select('email').where('id', '=', customerId).executeTakeFirstOrThrow();
+  const made = await stripe().customers.create({ email }, { idempotencyKey: `customer:${account}:${customerId}`, ...on(account) });
+  await db
+    .insertInto('customer_stripe')
+    .values({ customer_id: customerId, stripe_account_id: account, stripe_customer_id: made.id })
+    .onConflict((oc) => oc.doNothing())
+    .execute();
+  return made.id;
+}
+
 /**
  * Books a Stripe payout into each shop whose card sales it pays out:
  * Dr Checking (net), Dr Card fees, Cr Stripe clearing (gross). Refunds count as negative gross.
- * shortcut: Stripe charges not tied to a sale (reader fees, disputes) aren't booked; book those by hand until Connect.
+ * shortcut: Stripe charges not tied to a sale (reader fees, disputes) aren't booked; book those by hand.
  */
-export async function postPayout(payoutId: string, arrivalUnix: number, txns: PayoutTxn[]) {
+export async function postPayout(payoutId: string, arrivalUnix: number, txns: PayoutTxn[], account: string | null = null) {
   const pis = [...new Set(txns.map((t) => t.pi))];
   if (!pis.length) return [];
-  const sales = await db.selectFrom('sales').select(['tenant_id', 'stripe_pi']).where('stripe_pi', 'in', pis).execute();
+  const sales = await db.selectFrom('sales').select(['tenant_id', 'stripe_pi']).where('stripe_pi', 'in', pis).where('stripe_account_id', 'is not distinct from', account).execute();
   const shopOf = new Map(sales.map((s) => [s.stripe_pi!, s.tenant_id]));
   const byShop = Map.groupBy(
     txns.filter((t) => shopOf.has(t.pi)),
@@ -55,9 +84,9 @@ export async function postPayout(payoutId: string, arrivalUnix: number, txns: Pa
 }
 
 /** The payout's balance transactions that came from card sales (charges and their refunds). */
-async function payoutTxns(payoutId: string) {
+async function payoutTxns(payoutId: string, account: string | null) {
   const out: PayoutTxn[] = [];
-  for await (const t of stripe().balanceTransactions.list({ payout: payoutId, limit: 100, expand: ['data.source'] })) {
+  for await (const t of stripe().balanceTransactions.list({ payout: payoutId, limit: 100, expand: ['data.source'] }, on(account))) {
     const source = t.source as Stripe.Charge | Stripe.Refund | string | null;
     const pi = source && typeof source === 'object' && 'payment_intent' in source ? source.payment_intent : null;
     if (pi) out.push({ pi: typeof pi === 'string' ? pi : pi.id, amount: t.amount, fee: t.fee });
@@ -76,7 +105,11 @@ export async function startOnlinePay(customerId: string, saleId: string, tip: st
   const sale = await db.selectFrom('sales').selectAll().where('id', '=', saleId).where('customer_id', '=', customerId).executeTakeFirst();
   if (!sale) throw httpError(404, 'bill not found');
   if (sale.status !== 'open' || sale.method !== 'card') throw httpError(400, 'this bill is already paid');
-  const existing = sale.stripe_pi ? await stripe().paymentIntents.retrieve(sale.stripe_pi) : undefined;
+  const account = await shopAccount(sale.tenant_id);
+  if (!account) throw httpError(400, "this shop can't take payments online yet; pay at the shop");
+  // Started in another account (the shop has since changed theirs): it can't be finished in this one.
+  if (sale.stripe_pi && sale.stripe_account_id !== account) throw httpError(400, "this bill can't be paid online any more; pay at the shop");
+  const existing = sale.stripe_pi ? await stripe().paymentIntents.retrieve(sale.stripe_pi, {}, on(account)) : undefined;
   if (existing?.payment_method_types.includes('card_present')) throw httpError(400, 'this bill is being paid on the card reader at the shop');
   if (sale.kind === 'prepay' && !(await db.selectFrom('appointments').select('id').where('id', '=', sale.appointment_id!).where('status', '=', 'booked').executeTakeFirst()))
     throw httpError(400, 'this visit has already happened or been cancelled');
@@ -87,13 +120,11 @@ export async function startOnlinePay(customerId: string, saleId: string, tip: st
   const updated = await db.updateTable('sales').set({ tip, total }).where('id', '=', saleId).where('status', '=', 'open').executeTakeFirst();
   if (!updated.numUpdatedRows) throw httpError(400, 'this bill is already paid');
 
-  const customer = await db.selectFrom('customers').select(['email', 'stripe_customer_id']).where('id', '=', customerId).executeTakeFirstOrThrow();
-  const stripeCustomer = customer.stripe_customer_id ?? (await stripe().customers.create({ email: customer.email }, { idempotencyKey: `customer:${customerId}` })).id;
-  if (!customer.stripe_customer_id) await db.updateTable('customers').set({ stripe_customer_id: stripeCustomer }).where('id', '=', customerId).execute();
+  const stripeCustomer = await stripeCustomerIn(account, customerId);
 
   const amount = toCents(total);
   const pi = existing
-    ? await stripe().paymentIntents.update(existing.id, { amount }) // the tip changed
+    ? await stripe().paymentIntents.update(existing.id, { amount }, on(account)) // the tip changed
     : await stripe().paymentIntents.create(
         {
           amount,
@@ -103,22 +134,26 @@ export async function startOnlinePay(customerId: string, saleId: string, tip: st
           setup_future_usage: 'off_session', // saves the card for next time
           metadata: { tenant_id: sale.tenant_id, sale_id: sale.id },
         },
-        { idempotencyKey: `online:${sale.tenant_id}:${sale.id}` },
+        { idempotencyKey: `online:${sale.tenant_id}:${sale.id}`, ...on(account) },
       );
-  if (!existing) await db.updateTable('sales').set({ stripe_pi: pi.id }).where('id', '=', saleId).execute();
+  if (!existing) await db.updateTable('sales').set({ stripe_pi: pi.id, stripe_account_id: account }).where('id', '=', saleId).execute();
   // The app's PaymentSheet shows (and can save) the customer's cards through a customer session.
-  const session = await stripe().customerSessions.create({
-    customer: stripeCustomer,
-    components: { mobile_payment_element: { enabled: true, features: { payment_method_save: 'enabled', payment_method_redisplay: 'enabled', payment_method_remove: 'enabled' } } },
-  });
-  return { sale_id: sale.id, client_secret: pi.client_secret, customer: stripeCustomer, customer_session: session.client_secret, publishable_key: process.env.STRIPE_PUBLISHABLE_KEY ?? null, total };
+  const session = await stripe().customerSessions.create(
+    {
+      customer: stripeCustomer,
+      components: { mobile_payment_element: { enabled: true, features: { payment_method_save: 'enabled', payment_method_redisplay: 'enabled', payment_method_remove: 'enabled' } } },
+    },
+    on(account),
+  );
+  return { sale_id: sale.id, client_secret: pi.client_secret, customer: stripeCustomer, customer_session: session.client_secret, publishable_key: process.env.STRIPE_PUBLISHABLE_KEY ?? null, stripe_account: account, total };
 }
 
 export async function handleEvent(event: Stripe.Event) {
+  const account = event.account ?? null; // the shop's Stripe account; none on the platform's own events
   switch (event.type) {
     case 'payment_intent.succeeded': {
       const pi = event.data.object;
-      return withSaleOf(pi.id, async (trx, saleId) => {
+      return withSaleOf(pi.id, account, async (trx, saleId) => {
         const sale = await trx.selectFrom('sales').select('total').where('id', '=', saleId).executeTakeFirstOrThrow();
         if (pi.amount_received !== toCents(sale.total)) throw new Error(`sale ${saleId}: Stripe received ${pi.amount_received} cents, expected ${sale.total}`);
         return completeSale(trx, saleId);
@@ -129,11 +164,19 @@ export async function handleEvent(event: Stripe.Event) {
       // shortcut: full refunds only; a partial refund is left for the owner to book by hand.
       if (!charge.payment_intent || charge.amount_refunded < charge.amount) return;
       const pi = typeof charge.payment_intent === 'string' ? charge.payment_intent : charge.payment_intent.id;
-      return withSaleOf(pi, (trx, saleId) => refundSale(trx, saleId));
+      return withSaleOf(pi, account, (trx, saleId) => refundSale(trx, saleId));
     }
     case 'payout.paid': {
       const payout = event.data.object;
-      return postPayout(payout.id, payout.arrival_date, await payoutTxns(payout.id));
+      return postPayout(payout.id, payout.arrival_date, await payoutTxns(payout.id, account), account);
+    }
+    case 'account.updated':
+      return saveReady(event.data.object);
+    // The shop disconnected us in its Stripe dashboard.
+    case 'account.application.deauthorized': {
+      if (!account) return;
+      const off = { stripe_account_id: null, stripe_ready: false, stripe_location_id: null, stripe_reader_id: null };
+      return db.updateTable('tenants').set(off).where('stripe_account_id', '=', account).execute();
     }
   }
 }
@@ -152,22 +195,58 @@ export function stripeRoutes(app: FastifyInstance) {
       } catch {
         return reply.code(400).send({ error: 'bad signature' });
       }
+      // A live endpoint for connected accounts is also sent their test events.
+      if (event.livemode === testMode()) return { received: true };
       await handleEvent(event); // throws → 500 → Stripe retries; every handler is safe to repeat
       return { received: true };
     });
   });
 
-  app.get('/stripe/status', (req) =>
-    run(
-      req,
-      async (trx) => ({
-        configured: !!process.env.STRIPE_SECRET_KEY,
-        testMode: testMode(),
-        reader: (await trx.selectFrom('tenants').select('stripe_reader_id').executeTakeFirstOrThrow()).stripe_reader_id,
-      }),
-      ['owner', 'barber'],
-    ),
-  );
+  app.get('/stripe/status', async (req) => {
+    const shop = await run(req, (trx) => trx.selectFrom('tenants').select(['stripe_account_id', 'stripe_ready', 'stripe_reader_id']).executeTakeFirstOrThrow(), ['owner', 'barber']);
+    // Back from Stripe's sign-up, the owner lands here, often before the account.updated webhook does.
+    let ready = shop.stripe_ready;
+    if (!ready && shop.stripe_account_id)
+      try {
+        ready = await saveReady(await stripe().accounts.retrieve(shop.stripe_account_id));
+      } catch (err) {
+        req.log.error(err); // still pending; the webhook will say when it's ready
+      }
+    return {
+      configured: !!process.env.STRIPE_SECRET_KEY,
+      testMode: testMode(),
+      account: ready ? 'ready' : shop.stripe_account_id ? 'pending' : 'none',
+      reader: shop.stripe_reader_id,
+    };
+  });
+
+  // Sends the owner to Stripe to set up (or finish setting up) the account their card money goes to.
+  // The owner only, not admins: this decides whose bank account the shop is paid into.
+  app.post('/stripe/connect', async (req) => {
+    const shop = await run(req, (trx) => trx.selectFrom('tenants').select(['id', 'name', 'stripe_account_id']).executeTakeFirstOrThrow());
+    if (req.session!.role !== 'owner') throw httpError(403, 'only the shop owner can connect Stripe');
+    let account = shop.stripe_account_id;
+    if (!account) {
+      const { email } = await db.selectFrom('users').select('email').where('id', '=', req.session!.userId).executeTakeFirstOrThrow();
+      const made = await stripe().accounts.create(
+        {
+          country: 'CA', // shortcut: Canadian shops only, like STRIPE_CURRENCY
+          email,
+          business_profile: { name: shop.name },
+          // The shop has the full Stripe dashboard and pays Stripe's fees; Stripe checks who they are and covers unpaid balances.
+          controller: { stripe_dashboard: { type: 'full' }, fees: { payer: 'account' }, losses: { payments: 'stripe' }, requirement_collection: 'stripe' },
+          capabilities: { card_payments: { requested: true }, transfers: { requested: true } },
+          metadata: { tenant_id: shop.id },
+        },
+        { idempotencyKey: `account:${shop.id}` },
+      );
+      account = made.id;
+      await run(req, (trx) => trx.updateTable('tenants').set({ stripe_account_id: made.id }).execute());
+    }
+    const settings = `${process.env.APP_URL ?? 'http://localhost:5173'}/#/settings`;
+    const link = await stripe().accountLinks.create({ account, type: 'account_onboarding', refresh_url: settings, return_url: settings });
+    return { url: link.url };
+  });
 
   // Registers a Terminal card reader for the shop (in test mode, code "simulated-wpe" makes a simulated one).
   app.post('/stripe/reader', async (req) => {
@@ -182,10 +261,11 @@ export function stripeRoutes(app: FastifyInstance) {
       })
       .parse(req.body);
     const shop = await run(req, (trx) => trx.selectFrom('tenants').select(['id', 'name', 'stripe_location_id']).executeTakeFirstOrThrow());
-    const location =
-      shop.stripe_location_id ??
-      (await stripe().terminal.locations.create({ display_name: shop.name, address: { line1: b.line1, city: b.city, state: b.state, postal_code: b.postal_code, country: b.country } })).id;
-    const reader = await stripe().terminal.readers.create({ registration_code: b.registration_code, label: shop.name, location });
+    const account = await shopAccount(shop.id);
+    if (!account) throw httpError(400, 'connect Stripe in Settings first');
+    const address = { line1: b.line1, city: b.city, state: b.state, postal_code: b.postal_code, country: b.country };
+    const location = shop.stripe_location_id ?? (await stripe().terminal.locations.create({ display_name: shop.name, address }, on(account))).id;
+    const reader = await stripe().terminal.readers.create({ registration_code: b.registration_code, label: shop.name, location }, on(account));
     await run(req, (trx) => trx.updateTable('tenants').set({ stripe_location_id: location, stripe_reader_id: reader.id }).execute());
     return { reader: reader.id, label: reader.label };
   });
@@ -208,8 +288,11 @@ export function stripeRoutes(app: FastifyInstance) {
     );
     if (!sale) throw httpError(404, `sale ${saleId} not found`);
     if (sale.status !== 'open' || sale.method !== 'card') throw httpError(400, `sale ${saleId} isn't an open card sale`);
+    const account = await shopAccount(shop.id);
+    if (!account) throw httpError(400, 'connect Stripe in Settings first');
     if (!shop.stripe_reader_id) throw httpError(400, 'connect a card reader in Settings first');
-    if (sale.stripe_pi && !(await stripe().paymentIntents.retrieve(sale.stripe_pi)).payment_method_types.includes('card_present'))
+    if (sale.stripe_pi && sale.stripe_account_id !== account) throw httpError(400, 'this payment was started in another Stripe account; ring the sale up again');
+    if (sale.stripe_pi && !(await stripe().paymentIntents.retrieve(sale.stripe_pi, {}, on(account))).payment_method_types.includes('card_present'))
       throw httpError(400, 'the customer is paying this on their phone');
     const pi =
       sale.stripe_pi ??
@@ -222,11 +305,11 @@ export function stripeRoutes(app: FastifyInstance) {
             capture_method: 'automatic',
             metadata: { tenant_id: shop.id, sale_id: sale.id },
           },
-          { idempotencyKey: `sale:${shop.id}:${sale.id}` },
+          { idempotencyKey: `sale:${shop.id}:${sale.id}`, ...on(account) },
         )
       ).id;
-    if (!sale.stripe_pi) await run(req, (trx) => trx.updateTable('sales').set({ stripe_pi: pi }).where('id', '=', saleId).execute(), ['owner', 'barber']);
-    await stripe().terminal.readers.processPaymentIntent(shop.stripe_reader_id, { payment_intent: pi });
+    if (!sale.stripe_pi) await run(req, (trx) => trx.updateTable('sales').set({ stripe_pi: pi, stripe_account_id: account }).where('id', '=', saleId).execute(), ['owner', 'barber']);
+    await stripe().terminal.readers.processPaymentIntent(shop.stripe_reader_id, { payment_intent: pi }, on(account));
     return { status: 'waiting', payment_intent: pi };
   });
 
@@ -262,9 +345,9 @@ export function stripeRoutes(app: FastifyInstance) {
   // Test mode only: taps a test card on the simulated reader.
   app.post('/stripe/simulate-tap', async (req) => {
     if (!testMode()) throw httpError(400, 'only in Stripe test mode');
-    const shop = await run(req, (trx) => trx.selectFrom('tenants').select('stripe_reader_id').executeTakeFirstOrThrow(), ['owner', 'barber']);
+    const shop = await run(req, (trx) => trx.selectFrom('tenants').select(['stripe_account_id', 'stripe_reader_id']).executeTakeFirstOrThrow(), ['owner', 'barber']);
     if (!shop.stripe_reader_id) throw httpError(400, 'no card reader connected');
-    await stripe().testHelpers.terminal.readers.presentPaymentMethod(shop.stripe_reader_id);
+    await stripe().testHelpers.terminal.readers.presentPaymentMethod(shop.stripe_reader_id, {}, on(shop.stripe_account_id));
     return { tapped: true };
   });
 
