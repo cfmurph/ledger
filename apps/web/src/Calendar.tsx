@@ -20,16 +20,19 @@ export function Calendar({ me, company, date }: { me: Me; company: Company; date
   const [appts, setAppts] = useState<Appointment[]>();
   const [error, setError] = useState('');
 
-  const load = (d = day) =>
+  const latest = useRef(0); // a slow answer for a day they've moved past is dropped
+  const load = (d = day) => {
+    const n = ++latest.current;
     api<{ date: string; appointments: Appointment[] }>(`/appointments${d ? `?date=${d}` : ''}`).then(
-      (r) => (setDay(r.date), setAppts(r.appointments)),
-      (e: Error) => setError(e.message),
+      (r) => n === latest.current && (setDay(r.date), setAppts(r.appointments)),
+      (e: Error) => n === latest.current && setError(e.message),
     );
+  };
   useEffect(() => {
     api<Staff[]>('/staff').then((s) => setStaff(s.filter((x) => x.active && (me.role !== 'barber' || x.id === me.staffId))), (e: Error) => setError(e.message));
     load();
   }, []);
-  const go = (d: string) => (setAppts(undefined), load(d));
+  const go = (d: string) => (d && setDay(d), setAppts(undefined), load(d)); // '' = today, which the server knows
   const panel = useRef<HTMLDialogElement>(null);
   const visit = useRef<HTMLDialogElement>(null);
   const [picked, setPicked] = useState<Appointment>();

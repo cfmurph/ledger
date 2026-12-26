@@ -257,6 +257,7 @@ it('pays a chair renter, takes their rent and runs payroll', async () => {
   await see(/Charged Bo's rent/);
   await press(/kept from their earnings/);
   await see(/Recorded \$40\.00 rent from Bo/);
+  await see('$485.00'); // what's left has loaded
   await press(/received by transfer/);
   await see(/Recorded \$485\.00 rent from Bo/);
   await call('POST', '/sales', { staff_id: s.bo, items: [{ service_id: s.cut }], method: 'etransfer' });

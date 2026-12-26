@@ -83,7 +83,8 @@ describe('barber pay', () => {
 
     expect((await s.call('POST', `/barbers/${s.bo}/rent/receive`, { amount: '46', from: 'earnings' })).status).toBe(400); // more than owed
     await s.call('POST', `/barbers/${s.bo}/rent/receive`, { amount: '45', from: 'earnings' }); // 40 from sales, 5 from tips
-    await s.call('POST', `/barbers/${s.bo}/rent/receive`, { amount: '855', from: 'checking' });
+    const twice = await Promise.all([1, 2].map(() => s.call('POST', `/barbers/${s.bo}/rent/receive`, { amount: '855', from: 'checking' }))); // a double click
+    expect(twice.map((r) => r.status).sort()).toEqual([201, 409]);
     expect((await s.statement()).Bo).toMatchObject({ paid: '45.0000', owed: '0.0000', rent_due: '0.0000' });
     const tb = await s.tb();
     expect(tb).toMatchObject({ '4200': '-900.00', '1000': '855.00', '1010': '45.00' });

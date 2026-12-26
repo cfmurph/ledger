@@ -195,14 +195,16 @@ export function payRoutes(app: FastifyInstance) {
     const b = z.object({ amount: price, from: z.enum(['cash', 'checking', 'earnings']) }).parse(req.body);
     if (toUnits(b.amount) <= 0n) throw httpError(400, 'enter an amount');
     const entry = await run(req, async (trx) => {
-      const staff = await trx.selectFrom('staff').select(['id', 'name']).where('id', '=', staffId).executeTakeFirst();
+      // Locked, as in Pay above: a double click or a retry sees the rent already paid.
+      const staff = await trx.selectFrom('staff').select(['id', 'name']).where('id', '=', staffId).forUpdate().executeTakeFirst();
       if (!staff) throw httpError(404, `barber ${staffId} not found`);
       const acct = await shopAccounts(trx);
       const amount = toUnits(b.amount);
+      const balance = await balances(trx, [rentReceivable.code, tips.code, dueToBarbers.code], { staffId });
+      if (amount > balance(rentReceivable.code)) throw httpError(409, `${staff.name} doesn't owe that much rent; check whether it's already recorded`);
       let debits: { accountId: string; amount: string; description?: string; staffId?: string }[] = [{ accountId: acct[b.from === 'earnings' ? 'cash' : b.from], amount: b.amount }];
       if (b.from === 'earnings') {
         // Kept back from what the shop owes them: from their sales/commission first, then their tips.
-        const balance = await balances(trx, [tips.code, dueToBarbers.code], { staffId });
         const owed = (code: string) => (balance(code) < 0n ? -balance(code) : 0n);
         if (amount > owed(dueToBarbers.code) + owed(tips.code)) throw httpError(400, `${staff.name} isn't owed that much`);
         const fromDue = amount < owed(dueToBarbers.code) ? amount : owed(dueToBarbers.code);

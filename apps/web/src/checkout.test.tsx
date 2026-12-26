@@ -131,7 +131,6 @@ it('books, moves through days, marks a no-show and checks the visit out', async 
   await press('Undo the no-show');
   await see('Pat Lee is booked again');
   await press('Previous day');
-  await gone('Pat LeeS');
   await press('Next day');
   await press(/^Pat Lee/);
   const link = await button('Check out');

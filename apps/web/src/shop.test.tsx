@@ -124,7 +124,7 @@ it('sets up the team: pay, hours, a sign-in and a calendar link', async () => {
 });
 
 it('keeps services and products, receives a delivery once and counts stock', async () => {
-  const s = await newShop();
+  await newShop();
   await visit('/services');
   await press('New service');
   await fill('Name', 'Beard trim');
@@ -144,16 +144,15 @@ it('keeps services and products, receives a delivery once and counts stock', asy
   await see('Comb saved.');
   await see('Reorder');
 
-  const row = () => call('GET', '/products').then((all) => all.find((p: { id: string }) => p.id === s.pomade));
-  await press('Receive stock'); // the first row
-  await see('Receive ');
-  const name = /Receive (Comb|Pomade)Quantity/.exec(page())![1];
+  await button('Actions for Comb'); // the list has it, above Pomade
+  const comb = async () => (await call('GET', '/products')).find((p: { name: string }) => p.name === 'Comb');
+  await press('Receive stock');
+  await see('Receive Comb');
   await fill('Quantity received', '10');
   await fill('Cost per item', '9');
   await fill('GST paid on the invoice', '4.50');
   stub(/receive$/, async (body: object) => {
-    const id = name === 'Pomade' ? s.pomade : (await call('GET', '/products')).find((p: { name: string }) => p.name === 'Comb').id;
-    return call('POST', `/products/${id}/receive`, body).then(() => refuse('network lost', 500)(), (e: Error) => refuse(e.message, 409)());
+    return call('POST', `/products/${(await comb()).id}/receive`, body).then(() => refuse('network lost', 500)(), (e: Error) => refuse(e.message, 409)());
   });
   await press('Save');
   await see('network lost');
@@ -162,11 +161,11 @@ it('keeps services and products, receives a delivery once and counts stock', asy
   await press('Cancel');
   await visit('/products');
   await press('Count stock');
-  await see('The books say');
+  await see('Count Comb');
   await fill('Counted on the shelf', '7');
   await press('Save');
-  await see(/: [+-]?\d+ booked/);
-  if (name === 'Pomade') expect((await row()).on_hand).toBe(7);
+  await see('Comb: -3 booked.');
+  expect((await comb()).on_hand).toBe(7);
 });
 
 it('closes the day, over or short', async () => {
