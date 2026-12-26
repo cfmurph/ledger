@@ -24,6 +24,7 @@ const { Home } = await import('./Home');
 const { Inventory } = await import('./Inventory');
 const { JournalForm, JournalList } = await import('./Journal');
 const { Login } = await import('./Login');
+const { RenterEi, eiPreview } = await import('./RenterEi');
 const { ReportList, ReportView } = await import('./Reports');
 const { Security } = await import('./Security');
 const { Settings } = await import('./Settings');
@@ -56,6 +57,7 @@ const screens: Record<string, ReactElement> = {
   'new journal entry': <JournalForm />,
   journal: <JournalList account={null} q="" />,
   login: <Login onDone={() => {}} />,
+  'EI for renters': <RenterEi onChange={() => {}} />,
   reports: <ReportList />,
   'profit and loss': <ReportView name="pnl" company="Bow River Barbers" />,
   security: <Security />,
@@ -78,6 +80,13 @@ describe('every screen draws', () => {
       expect(salon, name).toMatch(/stylist/i);
       expect(salon.replaceAll('Bow River Barbers', '').replace('Barber shop', '').replace('value="barber"', ''), name).not.toMatch(/barber/i); // the shop's name and the "Kind of shop" option aside
     }
+  });
+
+  it("shows the same renter EI the API records", () => {
+    const y = { rate: '1.63', max: '68900' };
+    expect(eiPreview({ days: [5, 3, 0, 7] }, y, '0')).toEqual({ insurable: '2296.0000', theirs: '37.4200', yours: '52.3900', total: '89.8100' });
+    expect(eiPreview({ net: '1000' }, y, '68400')).toMatchObject({ insurable: '500.0000', theirs: '8.1500', yours: '11.4100' });
+    expect(eiPreview({ net: '1000' }, y, '68900').total).toBe('0.0000');
   });
 
   it('groups days with the same hours', () => {

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { httpError, run } from './auth.js';
 import type { DB } from './db-types.js';
 import { createEntry, date, id } from './entries.js';
+import { renterT4s } from './renter-ei.js';
 import { balances, shopAccounts, shopToday } from './sales.js';
 import { SHOP_ACCOUNTS, T2125_LINES } from './shop/accounts.js';
 import { fromUnits, mulToCents, nonZero, toUnits } from './shop/post.js';
@@ -127,10 +128,13 @@ async function taxPack(trx: Trx, year: number) {
     left join accounts a on a.id = l.account_id and e.id is not null
     where s.pay_type = 'booth_rent' group by s.id, s.name order by s.name`.execute(trx);
 
+  const renterEi = await renterT4s(trx, year);
+
   const cents = (u: bigint) => fromUnits(u).replace(/(\.\d\d)00$/, '$1');
   const checks: string[] = [];
   const payrollOwing = -(balance('2410') + balance('2420') + balance('2430'));
   if (payrollOwing) checks.push(`$${cents(payrollOwing)} of payroll deductions was still owing to CRA at year end.`);
+  for (const m of renterEi.missing) checks.push(`${m.name} rents a chair, but their EI isn't recorded for ${m.months.join(', ')} (Pay → EI for chair renters).`);
   if (gstUnfiled) checks.push(gstUnfiled > 0n ? `$${cents(gstUnfiled)} of GST you owe isn't in a recorded GST return.` : `$${cents(-gstUnfiled)} of GST you can claim back isn't in a recorded GST return.`);
   const unmapped = accts.filter((a) => !a.tax_line && n(a.amount) !== 0n);
   for (const a of unmapped) checks.push(`${a.code} ${a.name} has no T2125 line, so it's counted as other ${a.type === 'income' ? 'income' : 'expenses'}.`);
@@ -145,6 +149,7 @@ async function taxPack(trx: Trx, year: number) {
     t2125: { income: fmtLines(t2125.income), cogs: fmtLines(t2125.cogs), expenses: fmtLines(t2125.expenses), net: t2125.net },
     partners: [...byPartner].map(([name, amount]) => ({ name, amount: fromUnits(amount) })),
     t4: t4.map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, k === 'name' ? v : fromUnits(n(v))]))),
+    renter_t4: renterEi.slips,
     gst,
     renters: renters.map((r) => ({ name: r.name, rent_charged: fromUnits(n(r.rent_charged)), paid_out: fromUnits(n(r.paid_out)) })),
     accounts: accts.map((a) => ({ id: a.id, code: a.code, name: a.name, type: a.type, tax_line: a.tax_line })),
