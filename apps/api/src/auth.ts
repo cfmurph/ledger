@@ -169,7 +169,7 @@ const Login = z.object({ email, password: z.string(), code: z.string().trim().ma
 const code = z.object({ code: z.string().trim().max(20) });
 
 const slugify = (s: string) =>
-  `${s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'shop'}-${randomBytes(2).toString('hex')}`;
+  `${s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'shop'}-${randomBytes(4).toString('hex')}`;
 
 // Password guessing and scrypt-heavy floods: a few tries a minute per IP.
 export const tight = { max: 10, timeWindow: '1 minute' };

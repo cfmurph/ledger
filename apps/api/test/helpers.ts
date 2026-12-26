@@ -5,7 +5,7 @@ type App = ReturnType<typeof buildApp>;
 
 let shops = 0;
 let ips = 0;
-export async function signup(app: App, email = `owner${Date.now()}-${shops++}@test.dev`) {
+export async function signup(app: App, email = `owner${Date.now()}-${shops++}-${Math.random()}@test.dev`) {
   // Each test shop signs up from its own address, so the sign-up rate limit (per IP) doesn't trip across tests.
   const remoteAddress = `10.0.${Math.floor(ips / 250)}.${(ips++ % 250) + 1}`;
   const res = await app.inject({ method: 'POST', url: '/signup', remoteAddress, payload: { shop: 'test', email, password: 'correct horse', timezone: 'America/Chicago' } });
