@@ -1,6 +1,7 @@
 import QRCode from 'qrcode';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, type CardStatus, type Company, type Me } from './api';
+import { BillingCard } from './Billing';
 import { ShopTypeSelect } from './ShopTypeSelect';
 import { PageHeader, toast } from './ui';
 import { useWords } from './words';
@@ -74,6 +75,7 @@ export function Settings({ company, me, onSaved }: { company: Company; me: Me; o
           </div>
         </form>
       </section>
+      <BillingCard me={me} />
       <BookingPoster company={company} />
       <LockBooks company={company} onSaved={onSaved} />
       <CardPayments me={me} />

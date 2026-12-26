@@ -6,6 +6,7 @@ import { sql } from 'kysely';
 import { z, ZodError } from 'zod';
 import { authRoutes, httpError, run, sessionOf, ShopType, validZone } from './auth.js';
 import { createEntry, date, EntryBody, id } from './entries.js';
+import { billingRoutes, checkNotReadOnly } from './billing.js';
 import { billRoutes } from './bills.js';
 import { bookingRoutes } from './book.js';
 import { customerRoutes } from './customers.js';
@@ -63,6 +64,7 @@ export function buildApp(opts: { logger?: boolean; web?: string; trustProxy?: bo
     if (open.test(req.url)) return;
     req.session = await sessionOf(req);
     if (!req.session) throw httpError(401, 'please sign in');
+    await checkNotReadOnly(req);
   });
 
   app.setErrorHandler((err, req, reply) => {
@@ -91,6 +93,7 @@ export function buildApp(opts: { logger?: boolean; web?: string; trustProxy?: bo
     payRoutes(app);
     taxRoutes(app);
     billRoutes(app);
+    billingRoutes(app);
 
     app.get('/me', (req) => ({ ...req.session }));
 

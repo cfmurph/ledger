@@ -3,6 +3,7 @@ import { Accounts } from './Accounts';
 import { api, type Company, type Me } from './api';
 import { BarberPay } from './BarberPay';
 import { BillForm, Books } from './Books';
+import { BillingBanner } from './Billing';
 import { Calendar } from './Calendar';
 import { Products, Services } from './Catalog';
 import { Checkout } from './Checkout';
@@ -184,6 +185,7 @@ export function App() {
         </header>
 
         <main>
+          {me.role !== 'barber' && <BillingBanner />}
           {section in screens ? (
             <div key={tenant + hash}>
               <ShopTypeContext value={shopType}>{screens[section]}</ShopTypeContext>

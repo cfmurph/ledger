@@ -297,6 +297,11 @@ export interface StockMoves {
 }
 
 export interface Tenants {
+  billing_customer_id: string | null;
+  billing_exempt: Generated<boolean>;
+  billing_plan: string | null;
+  billing_problem_since: Timestamp | null;
+  billing_status: string | null;
   gst_number: string | null;
   gst_period: Generated<string>;
   id: Generated<Int8>;
@@ -310,6 +315,7 @@ export interface Tenants {
   stripe_reader_id: string | null;
   stripe_ready: Generated<boolean>;
   timezone: Generated<string>;
+  trial_ends_at: Generated<Timestamp>;
 }
 
 export interface TrialBalance {

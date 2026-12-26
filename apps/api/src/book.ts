@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { sql, type Transaction } from 'kysely';
 import { z } from 'zod';
 import { customerOf, httpError, run } from './auth.js';
+import { isReadOnly } from './billing.js';
 import { db, withTenant } from './db.js';
 import type { DB } from './db-types.js';
 import { date, id } from './entries.js';
@@ -140,6 +141,8 @@ export function bookingRoutes(app: FastifyInstance) {
     const customerId = await customerOf(req);
     if (!customerId) throw httpError(401, 'please sign in to book');
     b.email ||= (await db.selectFrom('customers').select('email').where('id', '=', customerId).executeTakeFirstOrThrow()).email;
+    const shop = await db.selectFrom('tenants').select('id').where('slug', '=', slug).executeTakeFirst();
+    if (shop && (await isReadOnly(shop.id))) throw httpError(400, "this shop isn't taking bookings online right now; call them to book");
     const appt = await asShop(slug, (trx) => bookSlot(trx, b, customerId));
     await db
       .updateTable('customers')
