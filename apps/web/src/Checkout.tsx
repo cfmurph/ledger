@@ -17,7 +17,7 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
   const [barber, setBarber] = useState(prefill?.staff ?? '');
   const [customer, setCustomer] = useState(prefill?.customer ?? '');
   const [cart, setCart] = useState<Item[]>([]);
-  const [tipPct, setTipPct] = useState('20');
+  const [tipPct, setTipPct] = useState('0'); // nobody is charged a tip they didn't choose
   const [customTip, setCustomTip] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
