@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, type Me, type PayType } from './api';
-import { fmtDate, period } from './dates';
-import { fmt, fromUnits, timesRate, toUnits } from './money';
+import { fmtDate, fmtDay, period } from './dates';
+import { money, fromUnits, timesRate, toUnits } from './money';
 import { Empty, Menu, PageHeader, toast } from './ui';
 import { useWords } from './words';
 
@@ -20,6 +20,17 @@ type Row = {
   by_method: { cash: string; etransfer: string; card: string };
   paid_for_period: boolean;
 };
+const tookIn = (r: Row) =>
+  (
+    [
+      ['Cash', r.by_method.cash],
+      ['E-transfer', r.by_method.etransfer],
+      ['Card', r.by_method.card],
+    ] as const
+  )
+    .filter(([, v]) => toUnits(v))
+    .map(([l, v]) => `${l} ${money(v)}`)
+    .join(' · ') || 'Nothing yet';
 type PayPeriod = { from: string; to: string; payday: string };
 
 /** What each barber earned (tips, commission or booth-renter sales), was paid, and is owed; booth rent. */
@@ -69,13 +80,13 @@ export function BarberPay({ me }: { me: Me }) {
         {pp ? (
           <>
             <button className="button" onClick={() => setOffset((n) => n - 1)} aria-label="Previous pay period">
-              ←
+              <span aria-hidden>←</span>
             </button>
             <span>
-              {fmtDate(pp.from)} – {fmtDate(pp.to)}
+              {fmtDay(pp.from)} – {fmtDay(pp.to)}
             </span>
             <button className="button" onClick={() => setOffset((n) => n + 1)} aria-label="Next pay period">
-              →
+              <span aria-hidden>→</span>
             </button>
           </>
         ) : (
@@ -92,7 +103,7 @@ export function BarberPay({ me }: { me: Me }) {
         )}
       </PageHeader>
       {pp && rows && (
-        <p>
+        <p className="lead">
           <strong>Payday {fmtDate(pp.payday)}</strong> · {rows.filter((r) => r.paid_for_period).length} of {rows.length} paid for this period
         </p>
       )}
@@ -101,14 +112,14 @@ export function BarberPay({ me }: { me: Me }) {
         {rows && !rows.length ? (
           <Empty title={`No ${workers} yet`} />
         ) : (
-          <table className="list-table">
+          <table className="list-table stack">
             <thead>
               <tr>
                 <th>{Worker}</th>
                 <th>Took in</th>
                 <th className="num">Tips</th>
                 <th className="num">Commission / sales</th>
-                <th className="num">Paid or settled</th>
+                <th className="num">Paid</th>
                 <th className="num">Owed now</th>
                 <th className="num">Rent due</th>
                 <th className="c-del" />
@@ -117,25 +128,33 @@ export function BarberPay({ me }: { me: Me }) {
             <tbody>
               {rows?.map((r) => (
                 <tr key={r.id}>
-                  <td>
+                  <td className="main">
                     {r.name} {pp && r.paid_for_period && <span className="pill posted">Paid</span>}
                     {r.commission_cap !== null && (
                       <div className="muted">
-                        Shop {fmt(r.shop_cut_month)} of {fmt(r.commission_cap)} cap this month
+                        Shop {money(r.shop_cut_month)} of {money(r.commission_cap)} cap this month
                       </div>
                     )}
                   </td>
-                  <td className="muted">
-                    Cash {fmt(r.by_method.cash)} · E-transfer {fmt(r.by_method.etransfer)} · Debit/credit {fmt(r.by_method.card)}
+                  <td className="muted" data-label="Took in">
+                    {tookIn(r)}
                   </td>
-                  <td className="num">{fmt(r.tips)}</td>
-                  <td className="num">{fmt(r.earnings)}</td>
-                  <td className="num">{fmt(r.paid)}</td>
-                  <td className="num">
-                    <strong>{fmt(r.owed)}</strong>
+                  <td className="num" data-label="Tips">
+                    {money(r.tips)}
                   </td>
-                  <td className="num">{r.pay_type === 'booth_rent' ? fmt(r.rent_due) : <span className="muted">—</span>}</td>
-                  <td>
+                  <td className="num" data-label={r.pay_type === 'booth_rent' ? 'Sales' : 'Commission'}>
+                    {money(r.earnings)}
+                  </td>
+                  <td className="num" data-label="Paid">
+                    {money(r.paid)}
+                  </td>
+                  <td className="num" data-label="Owed now">
+                    <strong>{money(r.owed)}</strong>
+                  </td>
+                  <td className={`num${r.pay_type === 'booth_rent' ? '' : ' none'}`} data-label="Rent due">
+                    {r.pay_type === 'booth_rent' ? money(r.rent_due) : <span className="muted">—</span>}
+                  </td>
+                  <td className="act">
                     {owner && (
                       <Menu label={`Actions for ${r.name}`}>
                         {r.pay_type !== 'booth_rent' && (
@@ -145,11 +164,11 @@ export function BarberPay({ me }: { me: Me }) {
                         )}
                         {r.pay_type === 'booth_rent' && positive(r.owed) && (
                           <>
-                            <button className="link" onClick={() => act(`/barbers/${r.id}/pay`, { paid_from: 'cash', ...through }, `Paid ${r.name} ${fmt(r.owed)} from the cash drawer.`)}>
-                              Pay {fmt(r.owed)} in cash
+                            <button className="link" onClick={() => act(`/barbers/${r.id}/pay`, { paid_from: 'cash', ...through }, `Paid ${r.name} ${money(r.owed)} from the cash drawer.`)}>
+                              Pay {money(r.owed)} in cash
                             </button>
-                            <button className="link" onClick={() => act(`/barbers/${r.id}/pay`, { paid_from: 'checking', ...through }, `Paid ${r.name} ${fmt(r.owed)} from checking.`)}>
-                              Pay {fmt(r.owed)} by bank transfer
+                            <button className="link" onClick={() => act(`/barbers/${r.id}/pay`, { paid_from: 'checking', ...through }, `Paid ${r.name} ${money(r.owed)} from checking.`)}>
+                              Pay {money(r.owed)} by bank transfer
                             </button>
                           </>
                         )}
@@ -168,9 +187,9 @@ export function BarberPay({ me }: { me: Me }) {
                                   <button
                                     key={from}
                                     className="link"
-                                    onClick={() => act(`/barbers/${r.id}/rent/receive`, { amount, from }, `Recorded ${fmt(amount)} rent from ${r.name}.`)}
+                                    onClick={() => act(`/barbers/${r.id}/rent/receive`, { amount, from }, `Recorded ${money(amount)} rent from ${r.name}.`)}
                                   >
-                                    Rent {fmt(amount)} {from === 'cash' ? 'received in cash' : from === 'checking' ? 'received by transfer' : 'kept from their earnings'}
+                                    Rent {money(amount)} {from === 'cash' ? 'received in cash' : from === 'checking' ? 'received by transfer' : 'kept from their earnings'}
                                   </button>
                                 );
                               })}
@@ -193,13 +212,13 @@ export function BarberPay({ me }: { me: Me }) {
         <section className="card">
           <div className="card-head">
             <h2>Owing to CRA for payroll</h2>
-            <strong>{fmt(remit.total)}</strong>
+            <strong>{money(remit.total)}</strong>
           </div>
           <p className="muted">
-            CPP {fmt(remit.cpp)} · EI {fmt(remit.ei)} · Income tax {fmt(remit.tax)}. Includes the shop's share. Usually due by the 15th of the next month.
+            CPP {money(remit.cpp)} · EI {money(remit.ei)} · Income tax {money(remit.tax)}. Includes the shop's share. Usually due by the 15th of the next month.
           </p>
           {positive(remit.total) && (
-            <button className="button" onClick={() => act('/payroll/remittance', {}, `Recorded ${fmt(remit.total)} sent to CRA from checking.`)}>
+            <button className="button" onClick={() => act('/payroll/remittance', {}, `Recorded ${money(remit.total)} sent to CRA from checking.`)}>
               Record remittance from checking
             </button>
           )}
@@ -243,7 +262,7 @@ function Payroll({ row, through, onClose, act }: { row: Row; through?: string; o
         through,
         ...Object.fromEntries(Object.entries(f).map(([k, v]) => [k, v || '0'])),
       },
-      `Paid ${row.name} ${fmt(fromUnits(net))} net.`,
+      `Paid ${row.name} ${money(fromUnits(net))} net.`,
     );
     setBusy(false);
     if (ok) panel.current?.close();
@@ -254,10 +273,10 @@ function Payroll({ row, through, onClose, act }: { row: Row; through?: string; o
       <form onSubmit={submit}>
         <h2 id="payroll-title">Payroll: {row.name}</h2>
         {through && <p className="muted">For the pay period ending {fmtDate(through)}</p>}
-        <p className="muted">Owed from commission and tips: {fmt(fromUnits(owed))}</p>
-        {row.pay_type === 'hourly' && field('hours', `Hours worked (at ${fmt(row.hourly_rate)}/hour)`)}
+        <p className="muted">Owed from commission and tips: {money(fromUnits(owed))}</p>
+        {row.pay_type === 'hourly' && field('hours', `Hours worked (at ${money(row.hourly_rate)}/hour)`)}
         <p>
-          Gross pay <strong>{fmt(fromUnits(gross))}</strong>. Enter it in{' '}
+          Gross pay <strong>{money(fromUnits(gross))}</strong>. Enter it in{' '}
           <a href={PDOC} target="_blank" rel="noreferrer">
             CRA's payroll deductions calculator
           </a>{' '}
@@ -275,14 +294,14 @@ function Payroll({ row, through, onClose, act }: { row: Row; through?: string; o
           </select>
         </label>
         <p>
-          Net pay <strong>{fmt(fromUnits(net))}</strong>
+          Net pay <strong>{money(fromUnits(net))}</strong>
         </p>
         <div className="panel-footer">
           <button type="button" className="button" onClick={() => panel.current?.close()}>
             Cancel
           </button>
           <button className="button primary" disabled={busy || gross <= 0n || net < 0n}>
-            Pay {fmt(fromUnits(net > 0n ? net : 0n))}
+            Pay {money(fromUnits(net > 0n ? net : 0n))}
           </button>
         </div>
       </form>

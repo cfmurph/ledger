@@ -130,8 +130,8 @@ async function taxPack(trx: Trx, year: number) {
   const cents = (u: bigint) => fromUnits(u).replace(/(\.\d\d)00$/, '$1');
   const checks: string[] = [];
   const payrollOwing = -(balance('2410') + balance('2420') + balance('2430'));
-  if (payrollOwing) checks.push(`${cents(payrollOwing)} of payroll deductions was still owing to CRA at year end.`);
-  if (gstUnfiled) checks.push(`${cents(gstUnfiled)} of GST is on the books but not in a recorded GST return.`);
+  if (payrollOwing) checks.push(`$${cents(payrollOwing)} of payroll deductions was still owing to CRA at year end.`);
+  if (gstUnfiled) checks.push(gstUnfiled > 0n ? `$${cents(gstUnfiled)} of GST you owe isn't in a recorded GST return.` : `$${cents(-gstUnfiled)} of GST you can claim back isn't in a recorded GST return.`);
   const unmapped = accts.filter((a) => !a.tax_line && n(a.amount) !== 0n);
   for (const a of unmapped) checks.push(`${a.code} ${a.name} has no T2125 line, so it's counted as other ${a.type === 'income' ? 'income' : 'expenses'}.`);
   const counted = await trx.selectFrom('stock_moves').select('id').where('kind', '=', 'count').where('date', '>=', `${year}-12-01`).where('date', '<=', to).executeTakeFirst();

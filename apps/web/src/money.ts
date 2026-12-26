@@ -36,6 +36,10 @@ const display = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, max
 /** Formats an API amount string for display. Intl formats decimal strings exactly, without a float round-trip. */
 export const fmt = (s: string) => display.format(s as `${number}`);
 
+const dollars = new Intl.NumberFormat(undefined, { style: 'currency', currency: 'CAD', currencyDisplay: 'narrowSymbol', minimumFractionDigits: 2, maximumFractionDigits: 4 });
+/** The same with a dollar sign, everywhere but the accountant's tables. */
+export const money = (s: string) => dollars.format(s as `${number}`);
+
 /** amount × rate (a decimal string like '0.0825'), rounded half-up to the cent. Mirrors the API's sale pricing. */
 export function timesRate(amount: string, rate: string): string {
   const [i, f = ''] = rate.split('.');

@@ -198,7 +198,7 @@ function CardPayments({ me }: { me: Me }) {
       </div>
       {error && <p role="alert">{error}</p>}
       {!status ? null : !status.configured ? (
-        <p className="muted">Card payments use Stripe. Add STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET to the API's environment, then restart it.</p>
+        <p className="muted">Card payments aren't available yet. You can take cash and e-transfers in Checkout.</p>
       ) : status.account !== 'ready' ? (
         <>
           <p className="muted">
@@ -242,7 +242,7 @@ function CardPayments({ me }: { me: Me }) {
               <input name="city" required autoComplete="address-level2" />
             </label>
             <label className="field">
-              State
+              Province
               <input name="state" size={4} autoComplete="address-level1" />
             </label>
             <label className="field">
@@ -294,11 +294,11 @@ function Logins({ me }: { me: Me }) {
       <h2>Who can sign in</h2>
       <p className="muted">Admins can do everything you can. {Workers} see only their own calendar, sales and pay. Give a {worker} a sign-in from Team.</p>
       {error && <p role="alert">{error}</p>}
-      <table className="list-table">
+      <table className="list-table stack">
         <tbody>
           {logins.map((u) => (
             <tr key={u.id}>
-              <td>
+              <td className="main">
                 {u.email} {u.staff_name && <span className="muted">· {u.staff_name}</span>} {u.two_step && <span className="pill">2-step</span>}
               </td>
               <td>

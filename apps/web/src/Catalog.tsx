@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api, type Product, type Service } from './api';
-import { fmt } from './money';
+import { money as dollars } from './money';
 import { Empty, Menu, PageHeader, toast } from './ui';
 
 type Field = { name: string; label: string; kind: 'text' | 'int' | 'money' | 'check'; required?: boolean; checked?: boolean };
@@ -60,7 +60,7 @@ function CatalogPage<T extends Row>(p: {
         {rows && !rows.length ? (
           <Empty title={`No ${p.noun}s yet`} />
         ) : (
-          <table className="list-table">
+          <table className="list-table stack">
             <thead>
               <tr>
                 {p.columns.map((c) => (
@@ -74,12 +74,12 @@ function CatalogPage<T extends Row>(p: {
             <tbody>
               {rows?.map((r) => (
                 <tr key={r.id} className={r.active ? undefined : 'muted'}>
-                  {p.columns.map((c) => (
-                    <td key={c.label} className={c.num ? 'num' : undefined}>
+                  {p.columns.map((c, i) => (
+                    <td key={c.label} className={i ? (c.num ? 'num' : undefined) : 'main'} data-label={i ? c.label : undefined}>
                       {c.cell(r)}
                     </td>
                   ))}
-                  <td>
+                  <td className="act">
                     {!p.readOnly && (
                       <Menu label={`Actions for ${r.name}`}>
                         <button className="link" onClick={() => open(r)}>
@@ -131,7 +131,7 @@ function CatalogPage<T extends Row>(p: {
   );
 }
 
-const money = (v: unknown) => fmt(String(v));
+const money = (v: unknown) => dollars(String(v));
 
 export function Services({ readOnly }: { readOnly?: boolean }) {
   return (

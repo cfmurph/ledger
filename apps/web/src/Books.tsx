@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, type Account, type Bill, type Books as Summary, type Company } from './api';
 import { fmtDate, today } from './dates';
-import { fmt, timesRate, toUnits } from './money';
+import { money, timesRate, toUnits } from './money';
 import { Empty, Menu, PageHeader, toast } from './ui';
 
 const monthName = (ym: string) => new Date(Number(ym.slice(0, 4)), Number(ym.slice(5)) - 1, 1).toLocaleDateString(undefined, { month: 'long' });
@@ -65,26 +65,26 @@ export function Books() {
               <tbody>
                 <tr>
                   <td>Bank and cash drawer</td>
-                  <td className="num">{fmt(s.cash)}</td>
+                  <td className="num">{money(s.cash)}</td>
                 </tr>
                 {owes.map(([label, amount, href]) => (
                   <tr key={label}>
                     <td className="indent">
                       Less: <a href={href}>{label}</a>
                     </td>
-                    <td className="num">{fmt(amount)}</td>
+                    <td className="num">{money(amount)}</td>
                   </tr>
                 ))}
               </tbody>
               <tfoot>
                 <tr className="grand-total">
                   <th>Left after what you owe</th>
-                  <td className="num">{fmt(s.left)}</td>
+                  <td className="num">{money(s.left)}</td>
                 </tr>
               </tfoot>
             </table>
             <p className="muted">
-              {toUnits(s.on_the_way) !== 0n && `Another ${fmt(s.on_the_way)} in card sales is on its way from Stripe. `}
+              {toUnits(s.on_the_way) !== 0n && `Another ${money(s.on_the_way)} in card sales is on its way from Stripe. `}
               This is only as complete as your books: hourly wages not run through payroll and your own income tax aren't taken off.
             </p>
           </section>
@@ -97,13 +97,13 @@ export function Books() {
             <p>Add rent, supplies and other bills when they arrive, and pay them here when they're due.</p>
           </Empty>
         ) : (
-          <table className="list-table">
+          <table className="list-table stack">
             <thead>
               <tr>
                 <th>Bill</th>
                 <th>For</th>
                 <th>Due</th>
-                <th />
+                <th>Status</th>
                 <th className="num">Total</th>
                 <th className="c-del" />
               </tr>
@@ -111,18 +111,20 @@ export function Books() {
             <tbody>
               {bills?.map((b) => (
                 <tr key={b.id} className={b.status === 'open' ? undefined : 'muted'}>
-                  <td>
+                  <td className="main">
                     {b.vendor} {b.memo && <span className="muted">· {b.memo}</span>}
                   </td>
-                  <td>{b.account}</td>
-                  <td>{fmtDate(b.due_date)}</td>
-                  <td>
+                  <td data-label="For">{b.account}</td>
+                  <td data-label="Due">{fmtDate(b.due_date)}</td>
+                  <td data-label="Status">
                     <span className={`pill ${b.status === 'paid' ? 'posted' : 'draft'}`}>
                       {b.status === 'paid' ? `Paid ${fmtDate(b.paid_on!)}` : b.status === 'void' ? 'Voided' : b.overdue ? 'Overdue' : 'To pay'}
                     </span>
                   </td>
-                  <td className="num">{fmt(b.total)}</td>
-                  <td>
+                  <td className="num" data-label="Total">
+                    {money(b.total)}
+                  </td>
+                  <td className="act">
                     {b.status === 'open' && (
                       <Menu label={`Actions for ${b.vendor}`}>
                         <button className="link" onClick={() => act(`/bills/${b.id}/pay`, { paid_from: 'checking' }, `${b.vendor} paid from checking.`)}>
@@ -131,7 +133,7 @@ export function Books() {
                         <button className="link" onClick={() => act(`/bills/${b.id}/pay`, { paid_from: 'cash' }, `${b.vendor} paid from the cash drawer.`)}>
                           Mark paid from the cash drawer
                         </button>
-                        <button className="link" onClick={() => confirm(`Void the ${b.vendor} bill for ${fmt(b.total)}?`) && act(`/bills/${b.id}/void`, {}, 'Bill voided.')}>
+                        <button className="link" onClick={() => confirm(`Void the ${b.vendor} bill for ${money(b.total)}?`) && act(`/bills/${b.id}/void`, {}, 'Bill voided.')}>
                           Void: entered by mistake
                         </button>
                       </Menu>
@@ -152,7 +154,7 @@ function Figure({ label, value }: { label: string; value: string }) {
   return (
     <div className="kpi">
       <span className="kpi-label">{label}</span>
-      <span className={`kpi-value${value.startsWith('-') ? ' neg' : ''}`}>{fmt(value)}</span>
+      <span className={`kpi-value${value.startsWith('-') ? ' neg' : ''}`}>{money(value)}</span>
     </div>
   );
 }

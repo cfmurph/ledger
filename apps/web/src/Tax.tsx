@@ -441,7 +441,7 @@ export function TaxPack() {
             <thead>
               <tr>
                 <th>Renter</th>
-                <th className="num">Rent charged</th>
+                <th className="num">Rent charged, with GST</th>
                 <th className="num">Paid out to them</th>
               </tr>
             </thead>
@@ -461,11 +461,11 @@ export function TaxPack() {
 
       <section className="card">
         <h2>Which T2125 line each account goes on</h2>
-        <table className="list-table">
+        <table className="list-table stack">
           <tbody>
             {pack.accounts.map((a) => (
               <tr key={a.id}>
-                <td>
+                <td className="main">
                   {a.code} {a.name}
                 </td>
                 <td>

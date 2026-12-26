@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, type PayType, type Staff } from './api';
 import { calendarLink } from './calendarLink';
-import { fmt } from './money';
+import { fmtTime } from './dates';
+import { money } from './money';
 import { Empty, Menu, PageHeader, toast } from './ui';
 import { useWords } from './words';
 
@@ -9,10 +10,23 @@ export const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const payLabel: Record<PayType, string> = { commission: 'Commission', booth_rent: 'Booth rent', hourly: 'Hourly / salary' };
 const hm = (t: string) => t.slice(0, 5);
 
+/** 'Mon–Fri 9:00 a.m.–6:00 p.m.': days in a row with the same hours go together. */
+export function hoursText(hours: Staff['hours']) {
+  const runs: { from: number; to: number; text: string }[] = [];
+  for (const h of [...hours].sort((a, b) => a.weekday - b.weekday)) {
+    const text = `${fmtTime(h.start_time)}–${fmtTime(h.end_time)}`;
+    const last = runs.at(-1);
+    if (last && last.text === text && last.to === h.weekday - 1) last.to = h.weekday;
+    else runs.push({ from: h.weekday, to: h.weekday, text });
+  }
+  if (!runs.length) return 'No booking hours';
+  return runs.map((r) => `${r.from === 0 && r.to === 6 ? 'Every day' : r.from === r.to ? days[r.from] : `${days[r.from]}–${days[r.to]}`} ${r.text}`).join(' · ');
+}
+
 function payText(s: Staff) {
-  if (s.pay_type === 'commission') return `${Number(s.commission_pct)}% commission${s.commission_cap !== null ? `, shop capped at ${fmt(s.commission_cap)}/month` : ''}`;
-  if (s.pay_type === 'booth_rent') return `${fmt(s.rent_amount)}/month booth rent`;
-  return `${fmt(s.hourly_rate)}/hour`;
+  if (s.pay_type === 'commission') return `${Number(s.commission_pct)}% commission${s.commission_cap !== null ? `, shop capped at ${money(s.commission_cap)}/month` : ''}`;
+  if (s.pay_type === 'booth_rent') return `${money(s.rent_amount)}/month booth rent`;
+  return `${money(s.hourly_rate)}/hour`;
 }
 
 export function Team() {
@@ -72,7 +86,7 @@ export function Team() {
             <p>Add your {workers}, how they're paid and the hours they take bookings.</p>
           </Empty>
         ) : (
-          <table className="list-table">
+          <table className="list-table stack">
             <thead>
               <tr>
                 <th>Name</th>
@@ -84,10 +98,12 @@ export function Team() {
             <tbody>
               {staff?.map((s) => (
                 <tr key={s.id} className={s.active ? undefined : 'muted'}>
-                  <td>{s.name}</td>
-                  <td>{payText(s)}</td>
-                  <td className="muted">{s.hours.map((h) => `${days[h.weekday]} ${hm(h.start_time)}–${hm(h.end_time)}`).join(' · ') || 'No booking hours'}</td>
-                  <td>
+                  <td className="main">{s.name}</td>
+                  <td data-label="Pay">{payText(s)}</td>
+                  <td className="muted" data-label="Hours">
+                    {hoursText(s.hours)}
+                  </td>
+                  <td className="act">
                     <Menu label={`Actions for ${s.name}`}>
                       <button className="link" onClick={() => open(s)}>
                         Edit

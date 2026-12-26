@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, type CardStatus, type Company, type Me, type Product, type Sale, type Service, type Staff } from './api';
-import { fmt, fromUnits, sum, timesRate, toUnits } from './money';
+import { money, fromUnits, sum, timesRate, toUnits } from './money';
 import { Empty, PageHeader, toast } from './ui';
 import { useWords } from './words';
 
@@ -26,6 +26,7 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
   const [onPhone, setOnPhone] = useState(false);
   const [refunding, setRefunding] = useState<Sale>(); // a debit refund waiting for the card on the reader
   const owner = me.role !== 'barber'; // the owner or an admin
+  const ticket = useRef<HTMLElement>(null);
 
   const loadSales = () => api<Sale[]>('/sales').then(setSales, (e: Error) => setError(e.message));
   useEffect(() => {
@@ -48,7 +49,7 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
     const t = setInterval(async () => {
       const s = await api<Sale>(`/sales/${waiting.id}`).catch(() => undefined);
       if (s?.status === 'paid') {
-        toast(`Sale #${s.id}: ${fmt(s.total)} paid by card.`);
+        toast(`Sale #${s.id}: ${money(s.total)} paid by card.`);
         setWaiting(undefined);
         setOnPhone(false);
         done();
@@ -112,7 +113,7 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
         setWaiting(sale);
         return;
       }
-      toast(`Sale #${sale.id}: ${fmt(sale.total)} paid ${method === 'cash' ? 'in cash' : 'by e-transfer'}.`);
+      toast(`Sale #${sale.id}: ${money(sale.total)} paid ${method === 'cash' ? 'in cash' : 'by e-transfer'}.`);
       done();
     } catch (err) {
       setError((err as Error).message);
@@ -122,7 +123,7 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
   }
 
   async function refund(s: Sale) {
-    if (!confirm(`Refund sale #${s.id} (${fmt(s.total)})? Its products go back in stock.`)) return;
+    if (!confirm(`Refund sale #${s.id} (${money(s.total)})? Its products go back in stock.`)) return;
     try {
       const r = await api<{ status: string }>(`/sales/${s.id}/refund`, {});
       if (r.status === 'waiting') return setRefunding(s);
@@ -145,29 +146,34 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
               {services.map((s) => (
                 <button key={s.id} className="tile" onClick={() => add({ key: `s${s.id}`, service_id: s.id, name: s.name, price: s.price, taxable: s.taxable, qty: 1 })}>
                   <span>{s.name}</span>
-                  <span className="muted">{fmt(s.price)}</span>
+                  <span className="muted">{money(s.price)}</span>
                 </button>
               ))}
-              {!services.length && <p className="muted">Add services first.</p>}
+              {!services.length && <p className="muted">No services yet. {owner && <a href="#/services">Add your services</a>}</p>}
             </div>
           </section>
           <section className="card">
             <h2>Products</h2>
             <div className="tiles">
-              {products.map((p) => (
+              {[...products].sort((a, b) => Number(b.on_hand > 0) - Number(a.on_hand > 0)).map((p) => (
                 <button key={p.id} className="tile" onClick={() => add({ key: `p${p.id}`, product_id: p.id, name: p.name, price: p.price, taxable: p.taxable, qty: 1 })}>
                   <span>{p.name}</span>
                   <span className="muted">
-                    {fmt(p.price)} · {p.on_hand} in stock
+                    {money(p.price)} · {p.on_hand > 0 ? `${p.on_hand} in stock` : <span className="warn-text">Out of stock</span>}
                   </span>
                 </button>
               ))}
               {!products.length && <p className="muted">No products for sale.</p>}
             </div>
           </section>
+          {cart.length > 0 && (
+            <button className="button primary cart-bar" onClick={() => ticket.current?.scrollIntoView({ behavior: 'smooth' })}>
+              {cart.reduce((n, i) => n + i.qty, 0)} in this sale · {money(total)} <span>Take payment</span>
+            </button>
+          )}
         </div>
 
-        <section className="card ticket" aria-label="Current sale">
+        <section ref={ticket} className="card ticket" aria-label="Current sale">
           {owner && (
             <label className="field">
               {Worker}
@@ -201,7 +207,7 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
                         +
                       </button>
                     </td>
-                    <td className="num">{fmt(i.amount)}</td>
+                    <td className="num">{money(i.amount)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -227,13 +233,13 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
 
           <dl className="totals">
             <dt>Subtotal</dt>
-            <dd>{fmt(subtotal)}</dd>
-            <dt>Sales tax</dt>
-            <dd>{fmt(tax)}</dd>
+            <dd>{money(subtotal)}</dd>
+            <dt>GST</dt>
+            <dd>{money(tax)}</dd>
             <dt>Tip</dt>
-            <dd>{tipValid ? fmt(tip) : '—'}</dd>
+            <dd>{tipValid ? money(tip) : '—'}</dd>
             <dt className="total">Total</dt>
-            <dd className="total">{fmt(total)}</dd>
+            <dd className="total">{money(total)}</dd>
           </dl>
           {waiting ? (
             <div className="waiting" role="status">
@@ -244,7 +250,7 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
                 </>
               ) : (
                 <>
-                  <strong>Waiting for the card… {fmt(waiting.total)}</strong>
+                  <strong>Waiting for the card… {money(waiting.total)}</strong>
                   <span className="muted">Ask the customer to tap, insert or swipe on the reader.</span>
                 </>
               )}
@@ -259,7 +265,9 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
               )}
             </div>
           ) : (
-            <div className="row">
+            <div className="row pay-buttons">
+              {cart.length > 0 && owner && !barber && <p className="muted">Choose a {worker} above to take payment.</p>}
+              {!tipValid && <p className="muted">Enter the tip as an amount, like 5.00.</p>}
               <button className="button grow" disabled={busy || !cart.length || !tipValid || (owner && !barber)} onClick={() => pay('cash')}>
                 Cash
               </button>
@@ -271,14 +279,17 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
               >
                 E-transfer
               </button>
-              <button
-                className="button primary grow"
-                disabled={busy || !cart.length || !tipValid || (owner && !barber) || !card?.reader}
-                title={card?.reader ? undefined : 'Connect Stripe and a card reader in Settings'}
-                onClick={() => pay('card')}
-              >
-                Debit/credit
-              </button>
+              {card?.reader ? (
+                <button className="button primary grow" disabled={busy || !cart.length || !tipValid || (owner && !barber)} onClick={() => pay('card')}>
+                  Debit/credit
+                </button>
+              ) : (
+                card && (
+                  <p className="muted">
+                    Debit and credit need a card reader. {!owner ? 'Ask the shop owner to connect one.' : card.configured ? <a href="#/settings">Connect one in Settings</a> : "They aren't available on this Ledger yet."}
+                  </p>
+                )
+              )}
               {prefill?.appointment && card?.account === 'ready' && (
                 <button className="button grow" disabled={busy || !cart.length || (owner && !barber)} onClick={() => pay('phone')} title="For customers who booked signed in">
                   Pay on phone
@@ -292,7 +303,7 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
       {refunding && (
         <section className="card waiting" role="status">
           <strong>
-            Refunding sale #{refunding.id}: {fmt(refunding.total)}
+            Refunding sale #{refunding.id}: {money(refunding.total)}
           </strong>
           <span className="muted">This was paid by Interac debit, so the customer needs to use the same card on the reader. The refund finishes on its own once they do.</span>
           <div className="row">
@@ -313,7 +324,7 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
           <h2>Today's sales</h2>
         </div>
         {sales.length ? (
-          <table className="list-table">
+          <table className="list-table stack">
             <thead>
               <tr>
                 <th>Sale</th>
@@ -327,16 +338,18 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
             <tbody>
               {sales.map((s) => (
                 <tr key={s.id}>
-                  <td>
+                  <td className="main">
                     #{s.id} {s.customer && <span className="muted">· {s.customer}</span>}
                   </td>
-                  <td>{s.staff_name}</td>
-                  <td className="muted">{s.lines.map((l) => (l.qty > 1 ? `${l.qty} × ${l.name}` : l.name)).join(', ')}</td>
-                  <td>
+                  <td data-label={Worker}>{s.staff_name}</td>
+                  <td className="muted" data-label="Items">{s.lines.map((l) => (l.qty > 1 ? `${l.qty} × ${l.name}` : l.name)).join(', ')}</td>
+                  <td data-label="Paid">
                     <span className={`pill ${s.status === 'paid' ? 'posted' : 'draft'}`}>{s.status === 'paid' ? { cash: 'Cash', etransfer: 'E-transfer', card: 'Debit/credit' }[s.method] : s.status}</span>
                   </td>
-                  <td className="num">{fmt(s.total)}</td>
-                  <td>
+                  <td className="num" data-label="Total">
+                    {money(s.total)}
+                  </td>
+                  <td className="act">
                     {owner && s.status === 'paid' && (
                       <button className="link" onClick={() => refund(s)}>
                         Refund
