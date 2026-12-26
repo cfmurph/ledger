@@ -7,7 +7,7 @@ import { bookSlot } from './book.js';
 import { db, withTenant } from './db.js';
 import { sendEmail } from './email.js';
 import { date, id } from './entries.js';
-import { createSale, refundSale, SaleBody, shopToday } from './sales.js';
+import { createSale, refundSale, SaleBody, shopToday, voidOpenSales } from './sales.js';
 import { startOnlinePay, Tip } from './stripe.js';
 import { on, stripe } from './stripe-client.js';
 
@@ -43,7 +43,7 @@ const visits = (customerId: string) => sql<{
   select a.id, t.name as shop, t.slug, a.staff_id, s.name as barber, a.service_id, sv.name as service,
          to_char(a.starts_at at time zone t.timezone, 'YYYY-MM-DD') as date, to_char(a.starts_at at time zone t.timezone, 'HH24:MI') as time,
          a.status, a.starts_at > now() as upcoming,
-         exists (select 1 from sales where appointment_id = a.id and kind = 'sale') as billed,
+         exists (select 1 from sales where appointment_id = a.id and kind = 'sale' and status <> 'void') as billed,
          p.total is not null as prepaid, p.total as prepay_total,
          -- A tip is offered for a week after a prepaid visit is done, until one is paid.
          (a.status = 'done' and p.total is not null and a.starts_at > now() - interval '7 days'
@@ -62,7 +62,7 @@ const changeable = (customerId: string, apptId: string) =>
     .where('status', '=', 'booked')
     .where('starts_at', '>', sql<Date>`now()`)
     .where(({ not, exists, selectFrom }) =>
-      not(exists(selectFrom('sales').select('id').whereRef('sales.appointment_id', '=', 'appointments.id').where('sales.kind', '=', 'sale'))),
+      not(exists(selectFrom('sales').select('id').whereRef('sales.appointment_id', '=', 'appointments.id').where('sales.kind', '=', 'sale').where('sales.status', '<>', 'void'))),
     ) // checked out: the bill stands; the shop can change it
     .executeTakeFirst();
 
@@ -249,15 +249,7 @@ export function customerRoutes(app: FastifyInstance) {
     if (prepay?.status === 'paid') {
       await stripe().refunds.create({ payment_intent: prepay.stripe_pi! }, { idempotencyKey: `refund:${appt.tenant_id}:${prepay.id}`, ...on(prepay.stripe_account_id) });
       await withTenant(appt.tenant_id, 'customer', (trx) => refundSale(trx, prepay.id));
-    } else if (prepay) {
-      if (prepay.stripe_pi)
-        await stripe()
-          .paymentIntents.cancel(prepay.stripe_pi, {}, on(prepay.stripe_account_id))
-          .catch(() => {
-            throw httpError(409, 'your payment is still going through; try again in a minute');
-          });
-      await withTenant(appt.tenant_id, 'customer', (trx) => trx.updateTable('sales').set({ status: 'void' }).where('id', '=', prepay.id).where('status', '=', 'open').execute());
-    }
+    } else await voidOpenSales(appt.tenant_id, 'customer', apptId);
     await db.updateTable('appointments').set({ status: 'cancelled' }).where('id', '=', apptId).where('status', '=', 'booked').execute();
     return { cancelled: true, refunded: prepay?.status === 'paid' };
   });
@@ -273,7 +265,8 @@ export function customerRoutes(app: FastifyInstance) {
     const prepay = await prepayOf(apptId);
     if (prepay && b.staff_id && b.staff_id !== old.staff_id) throw httpError(400, 'a prepaid visit stays with the person you booked; cancel it for a refund and book again');
     return withTenant(old.tenant_id, 'public', async (trx) => {
-      await trx.updateTable('appointments').set({ status: 'cancelled' }).where('id', '=', apptId).execute();
+      const freed = await trx.updateTable('appointments').set({ status: 'cancelled' }).where('id', '=', apptId).where('status', '=', 'booked').executeTakeFirst();
+      if (!freed.numUpdatedRows) throw httpError(404, 'this visit was just moved or cancelled'); // two moves at once
       const slot = { ...b, staff_id: b.staff_id ?? old.staff_id, service_id: old.service_id, name: old.customer_name, phone: old.phone, email: old.email ?? '', text_ok: old.text_ok };
       const moved = await bookSlot(trx, slot, c);
       if (prepay) await trx.updateTable('sales').set({ appointment_id: moved.id }).where('id', '=', prepay.id).execute();

@@ -111,6 +111,8 @@ export async function startOnlinePay(customerId: string, saleId: string, tip: st
   if (sale.stripe_pi && sale.stripe_account_id !== account) throw httpError(400, "this bill can't be paid online any more; pay at the shop");
   const existing = sale.stripe_pi ? await stripe().paymentIntents.retrieve(sale.stripe_pi, {}, on(account)) : undefined;
   if (existing?.payment_method_types.includes('card_present')) throw httpError(400, 'this bill is being paid on the card reader at the shop');
+  // Paid, but the webhook isn't here yet: changing the total now would make it refuse the payment.
+  if (existing && ['processing', 'succeeded'].includes(existing.status)) throw httpError(400, 'this bill is already paid');
   if (sale.kind === 'prepay' && !(await db.selectFrom('appointments').select('id').where('id', '=', sale.appointment_id!).where('status', '=', 'booked').executeTakeFirst()))
     throw httpError(400, 'this visit has already happened or been cancelled');
 

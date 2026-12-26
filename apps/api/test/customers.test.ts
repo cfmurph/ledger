@@ -142,6 +142,15 @@ describe('customer visits', () => {
     expect((await c.call('POST', `/customer/appointments/${other.body.id}/cancel`)).status).toBe(404);
   });
 
+  it('moves a visit once when two moves race', async () => {
+    const s = await shop();
+    const c = await customer();
+    const a = (await c.call('POST', `/public/${s.slug}/appointments`, { service_id: s.cut, staff_id: s.ana, date: s.day, time: '10:00', name: 'Jo', phone: '403 555 0101' })).body;
+    const moves = await Promise.all(['12:00', '15:00'].map((time) => c.call('POST', `/customer/appointments/${a.id}/move`, { date: s.day, time })));
+    expect(moves.map((m) => m.status).sort()).toEqual([200, 404]);
+    expect((await s.owner('GET', `/appointments?date=${s.day}`)).body.appointments).toHaveLength(1);
+  });
+
   it("can't see, move or cancel another customer's visit", async () => {
     const s = await shop();
     const a = await customer();

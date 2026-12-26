@@ -7,6 +7,7 @@ import { db, withTenant } from './db.js';
 import type { DB } from './db-types.js';
 import { date, id } from './entries.js';
 import { notifyTip } from './notify.js';
+import { voidOpenSales } from './sales.js';
 import { textsOn } from './text.js';
 import { fromMinutes, slots, toMinutes } from './shop/slots.js';
 
@@ -202,6 +203,7 @@ export function bookingRoutes(app: FastifyInstance) {
     const { id: apptId } = z.object({ id }).parse(req.params);
     const { status } = z.object({ status: z.enum(['no_show', 'cancelled', 'booked', 'done']) }).parse(req.body);
     const s = req.session!;
+    if (status === 'cancelled') await voidOpenSales(s.tenantId, `user:${s.userId}`, apptId, s.role === 'barber' ? (s.staffId ?? '0') : undefined);
     const row = await run(
       req,
       async (trx) => {

@@ -14,6 +14,7 @@ const fake = vi.hoisted(() => ({
     }),
     retrieve: vi.fn(async (id: string) => ({
       id,
+      status: 'requires_payment_method',
       payment_method_types: id.startsWith('pi_reader') ? ['card_present', 'interac_present'] : ['card'],
       latest_charge: { payment_method_details: { type: 'card_present' } },
     })),
@@ -142,7 +143,7 @@ describe('Stripe API calls', () => {
     expect(fake.testHelpers.terminal.readers.presentPaymentMethod).toHaveBeenLastCalledWith('tmr_1', { type: 'interac_present' }, { stripeAccount: account });
     await handleEvent({ type: 'payment_intent.succeeded', account, data: { object: { id: pi, amount_received: 4500 } } } as never);
 
-    fake.paymentIntents.retrieve.mockImplementationOnce(async (id) => ({ id, payment_method_types: [], latest_charge: { payment_method_details: { type: 'interac_present' } } }));
+    fake.paymentIntents.retrieve.mockImplementationOnce(async (id) => ({ id, status: 'succeeded', payment_method_types: [], latest_charge: { payment_method_details: { type: 'interac_present' } } }));
     const refunds = fake.refunds.create.mock.calls.length;
     expect((await call('POST', `/sales/${sale.id}/refund`)).body.status).toBe('waiting');
     expect(fake.terminal.readers.refundPayment).toHaveBeenCalledWith('tmr_1', { payment_intent: pi }, { stripeAccount: account });
@@ -209,11 +210,25 @@ describe('Stripe API calls', () => {
     expect((await owner('POST', `/sales/${sale.id}/charge`)).body.error).toBe('the customer is paying this on their phone');
 
     const pi = (await db.selectFrom('sales').select('stripe_pi').where('id', '=', sale.id).executeTakeFirstOrThrow()).stripe_pi!;
+    // Paid at Stripe, but its webhook isn't here yet: another try mustn't change what the sale expects to be paid.
+    fake.paymentIntents.retrieve.mockImplementationOnce(async (id) => ({ id, status: 'succeeded', payment_method_types: ['card'], latest_charge: { payment_method_details: { type: 'card' } } }));
+    expect((await pay(sale.id, '3')).error).toBe('this bill is already paid');
     await handleEvent({ type: 'payment_intent.succeeded', account, data: { object: { id: pi, amount_received: 5200 } } } as never);
     expect((await owner('GET', `/sales/${sale.id}`)).body).toMatchObject({ status: 'paid', tip: '10.0000', total: '52.0000' });
     expect((await pay(sale.id, '5')).error).toBe('this bill is already paid');
     const tb = (await owner('GET', '/reports/trial-balance')).body as { code: string; debit: string; credit: string }[];
     expect(tb.find((r) => r.code === '2200')).toMatchObject({ credit: '10.0000' }); // the tip is the barber's
+
+    // Sent to their phone, then paid in cash instead: the bill on the phone is called off, so they can't pay twice.
+    const next = (await app.inject({ method: 'POST', url: `/public/${slug}/appointments`, headers: me, payload: { service_id: cut, staff_id: ana, date: day, time: '11:00', name: 'Jo', phone: '403 555 0101' } })).json();
+    const ring = async (method: string) => owner('POST', '/sales', { staff_id: ana, items: [{ service_id: cut }], method, appointment_id: next.id });
+    const bill = (await ring('card')).body;
+    await pay(bill.id, '0');
+    fake.paymentIntents.cancel.mockRejectedValueOnce(new Error('already going through'));
+    expect((await ring('cash')).status).toBe(409);
+    expect((await ring('cash')).body.status).toBe('paid');
+    expect(fake.paymentIntents.cancel).toHaveBeenLastCalledWith(expect.stringMatching(/^pi_online_/), {}, { stripeAccount: account });
+    expect((await owner('GET', `/sales/${bill.id}`)).body.status).toBe('void');
     vi.unstubAllEnvs();
   });
 

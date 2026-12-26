@@ -14,6 +14,7 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
   const [services, setServices] = useState<Service[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [sales, setSales] = useState<Sale[]>([]);
+  const [day, setDay] = useState(''); // whose sales are listed; '': the shop's today
   const [barber, setBarber] = useState(prefill?.staff ?? '');
   const [customer, setCustomer] = useState(prefill?.customer ?? '');
   const [cart, setCart] = useState<Item[]>([]);
@@ -28,7 +29,7 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
   const owner = me.role !== 'barber'; // the owner or an admin
   const ticket = useRef<HTMLElement>(null);
 
-  const loadSales = () => api<Sale[]>('/sales').then(setSales, (e: Error) => setError(e.message));
+  const loadSales = () => api<Sale[]>(`/sales${day && `?date=${day}`}`).then(setSales, (e: Error) => setError(e.message));
   useEffect(() => {
     const fail = (e: Error) => setError(e.message);
     if (owner) api<Staff[]>('/staff').then((s) => setStaff(s.filter((x) => x.active)), fail);
@@ -39,9 +40,9 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
       if (pre) setCart([{ key: `s${pre.id}`, service_id: pre.id, name: pre.name, price: pre.price, taxable: pre.taxable, qty: 1 }]); // set, not add: effects may run twice
     }, fail);
     api<Product[]>('/products').then((p) => setProducts(p.filter((x) => x.active)), fail);
-    loadSales();
     api<CardStatus>('/stripe/status').then(setCard, () => setCard(undefined));
   }, []);
+  useEffect(() => void loadSales(), [day]);
 
   // While a card sale is on the reader, check every 2 s whether Stripe has confirmed it.
   useEffect(() => {
@@ -321,7 +322,8 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
 
       <section className="card flush">
         <div className="card-head">
-          <h2>Today's sales</h2>
+          <h2>{day ? 'Sales' : "Today's sales"}</h2>
+          <input type="date" aria-label="Show sales from" value={day} onChange={(e) => setDay(e.target.value)} />
         </div>
         {sales.length ? (
           <table className="list-table stack">
@@ -361,7 +363,7 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
             </tbody>
           </table>
         ) : (
-          <Empty title="No sales yet today" />
+          <Empty title={day ? 'No sales that day' : 'No sales yet today'} />
         )}
       </section>
     </>

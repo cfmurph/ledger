@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { httpError, run, type Session } from './auth.js';
 import type { DB } from './db-types.js';
 import { createEntry, date, id } from './entries.js';
+import { withTenant } from './db.js';
 import { SHOP_ACCOUNTS, type ShopAccount } from './shop/accounts.js';
 import { commissionFor, fromUnits, nonZero, priceSale, saleEntry, toUnits, type Method, type Pay } from './shop/post.js';
 import type Stripe from 'stripe';
@@ -125,7 +126,33 @@ export async function createSale(trx: Trx, b: z.infer<typeof SaleBody>, s: Pick<
   return sale;
 }
 
-/** Marks an open sale paid: posts its journal entry and takes products out of stock. A paid sale is left alone. */
+/**
+ * Calls off a visit's unfinished payments, at Stripe first, so a customer can't also pay a bill that was replaced or cancelled.
+ * `staffId`: only if the visit is theirs.
+ */
+export async function voidOpenSales(tenantId: string, actor: string, apptId: string, staffId?: string) {
+  const open = await withTenant(tenantId, actor, (trx) =>
+    trx
+      .selectFrom('sales')
+      .select(['id', 'stripe_pi', 'stripe_account_id'])
+      .where('appointment_id', '=', apptId)
+      .where('status', '=', 'open')
+      .where('kind', '<>', 'tip')
+      .$if(!!staffId, (qb) => qb.where('staff_id', '=', staffId!))
+      .execute(),
+  );
+  for (const s of open) {
+    if (s.stripe_pi)
+      await stripe()
+        .paymentIntents.cancel(s.stripe_pi, {}, on(s.stripe_account_id))
+        .catch(() => {
+          throw httpError(409, 'a card payment for this visit is still going through; try again in a minute');
+        });
+    await withTenant(tenantId, actor, (trx) => trx.updateTable('sales').set({ status: 'void' }).where('id', '=', s.id).where('status', '=', 'open').execute());
+  }
+}
+
+/** Marks an open sale paid, today: posts its journal entry and takes products out of stock. A paid sale is left alone. */
 export async function completeSale(trx: Trx, saleId: string) {
   const sale = await trx.selectFrom('sales').selectAll().where('id', '=', saleId).forUpdate().executeTakeFirst();
   if (!sale) throw httpError(404, `sale ${saleId} not found`);
@@ -134,6 +161,8 @@ export async function completeSale(trx: Trx, saleId: string) {
   // Locking the barber: two of their sales paid at once can't both use the room left under the shop's cap.
   const staff = await trx.selectFrom('staff').selectAll().where('id', '=', sale.staff_id).forUpdate().executeTakeFirstOrThrow();
   const acct = await shopAccounts(trx);
+  // A card sale can be paid days after it was rung up, when that day's books may be locked or its GST filed.
+  const today = await shopToday(trx);
   const services = lines.filter((l) => l.service_id).reduce((t, l) => t + toUnits(l.amount), 0n);
   let commission: bigint | undefined;
   if (staff.pay_type === 'commission' && staff.commission_cap !== null) {
@@ -141,9 +170,9 @@ export async function completeSale(trx: Trx, saleId: string) {
     // shortcut: a refund lowers later months' totals only; commission already paid this month isn't recalculated.
     const { rows } = await sql<{ cut: string }>`
       select coalesce(sum(l.amount) filter (where l.service_id is not null), 0) - coalesce((select sum(commission) from sales
-               where staff_id = ${staff.id} and status = 'paid' and date_trunc('month', date) = date_trunc('month', ${sale.date}::date)), 0) as cut
+               where staff_id = ${staff.id} and status = 'paid' and date_trunc('month', date) = date_trunc('month', ${today}::date)), 0) as cut
       from sale_lines l join sales s on s.id = l.sale_id
-      where s.staff_id = ${staff.id} and s.status = 'paid' and date_trunc('month', s.date) = date_trunc('month', ${sale.date}::date)`.execute(trx);
+      where s.staff_id = ${staff.id} and s.status = 'paid' and date_trunc('month', s.date) = date_trunc('month', ${today}::date)`.execute(trx);
     commission = commissionFor(services, staff.commission_pct, toUnits(staff.commission_cap), toUnits(String(rows[0].cut)));
   }
 
@@ -157,7 +186,7 @@ export async function completeSale(trx: Trx, saleId: string) {
   const entry = await createEntry(
     trx,
     {
-      date: sale.date,
+      date: today,
       memo: `Sale #${sale.id}${sale.customer ? ` · ${sale.customer}` : ''} · ${staff.name}`,
       externalId: `sale:${sale.id}`,
       source: 'shop',
@@ -169,14 +198,14 @@ export async function completeSale(trx: Trx, saleId: string) {
   if (sold.length)
     await trx
       .insertInto('stock_moves')
-      .values(sold.map((l) => ({ product_id: l.product_id!, qty: -l.qty, unit_cost: l.unit_cost!, kind: 'sale', date: sale.date, sale_id: sale.id })))
+      .values(sold.map((l) => ({ product_id: l.product_id!, qty: -l.qty, unit_cost: l.unit_cost!, kind: 'sale', date: today, sale_id: sale.id })))
       .execute();
   // A prepay is paid before the cut, so the visit stays booked until the barber marks it done.
   // shortcut: a prepay's income, GST and commission are booked the day it's paid, not the day of the cut; use deferred revenue if the accountant asks.
   if (sale.appointment_id && sale.kind === 'sale')
     await trx.updateTable('appointments').set({ status: 'done', sale_id: sale.id }).where('id', '=', sale.appointment_id).where('status', '=', 'booked').execute();
   const paidCommission = draft.find((l) => l.account === 'commission')?.amount ?? '0';
-  return trx.updateTable('sales').set({ status: 'paid', entry_id: entry.id, commission: paidCommission }).where('id', '=', saleId).returningAll().executeTakeFirstOrThrow();
+  return trx.updateTable('sales').set({ status: 'paid', date: today, entry_id: entry.id, commission: paidCommission }).where('id', '=', saleId).returningAll().executeTakeFirstOrThrow();
 }
 
 /**
@@ -218,11 +247,13 @@ export function salesRoutes(app: FastifyInstance) {
   // Cash sales are paid on the spot; card sales stay open until the card processor confirms.
   app.post('/sales', async (req, reply) => {
     const b = SaleBody.parse(req.body);
+    const s = req.session!;
+    if (b.appointment_id) await voidOpenSales(s.tenantId, `user:${s.userId}`, b.appointment_id, s.role === 'barber' ? (s.staffId ?? '0') : undefined); // rung up again, or paid another way
     const sale = await run(
       req,
       async (trx) => {
-        const s = await createSale(trx, b, req.session!);
-        return saleWithLines(trx, b.method !== 'card' ? await completeSale(trx, s.id) : s);
+        const made = await createSale(trx, b, s);
+        return saleWithLines(trx, b.method !== 'card' ? await completeSale(trx, made.id) : made);
       },
       ['owner', 'barber'],
     );

@@ -14,8 +14,19 @@ type Trx = Transaction<DB>;
 const price = z.string().regex(/^\d{1,15}(\.\d{1,4})?$/);
 const Period = z.object({ from: date, to: date }).refine((p) => p.from <= p.to, 'from must be on or before to');
 
+/** GST returns recorded and not since reversed in the journal. */
+const gstFilings = async (trx: Trx) =>
+  (
+    await sql<{ id: string; date: string; external_id: string }>`
+      select e.id, e.date, e.external_id from journal_entries e
+      where e.external_id like 'gst:%' and not exists (select 1 from journal_entries v where v.reverses_entry_id = e.id) order by e.external_id`.execute(trx)
+  ).rows.map((e) => {
+    const [, from, to] = e.external_id.split(':');
+    return { id: e.id, date: e.date, from, to };
+  });
+
 /**
- * GST return (GST34) lines for a period, from posted entries; GST payments themselves are left out.
+ * GST return (GST34) lines for a period, from posted entries; GST payments themselves (and their reversals) are left out.
  * 101 sales and other revenue, 105 GST collected, 108 input tax credits, 109 net tax (negative = refund).
  */
 async function gstReturn(trx: Trx, from: string, to: string) {
@@ -26,10 +37,11 @@ async function gstReturn(trx: Trx, from: string, to: string) {
     from journal_lines l
     join journal_entries e on e.id = l.entry_id and e.status = 'posted'
     join accounts a on a.id = l.account_id
-    where e.date between ${from} and ${to} and coalesce(e.external_id, '') not like 'gst:%'`.execute(trx);
+    where e.date between ${from} and ${to} and coalesce(e.external_id, '') not like 'gst:%'
+      and not exists (select 1 from journal_entries g where g.id = e.reverses_entry_id and g.external_id like 'gst:%')`.execute(trx);
   const [l101, l105, l108] = [rows[0].l101, rows[0].l105, rows[0].l108].map((v) => toUnits(String(v)));
-  const paid = await trx.selectFrom('journal_entries').select(['id', 'date']).where('external_id', '=', `gst:${from}:${to}`).executeTakeFirst();
-  return { from, to, line101: fromUnits(l101), line105: fromUnits(l105), line108: fromUnits(l108), line109: fromUnits(l105 - l108), paid: paid ?? null };
+  const paid = (await gstFilings(trx)).find((f) => f.from === from && f.to === to);
+  return { from, to, line101: fromUnits(l101), line105: fromUnits(l105), line108: fromUnits(l108), line109: fromUnits(l105 - l108), paid: paid ? { id: paid.id, date: paid.date } : null };
 }
 
 type Share = { name: string; share: string };
@@ -108,13 +120,11 @@ async function taxPack(trx: Trx, year: number) {
   const { rows: t4 } = await sql<Record<string, string>>`
     select s.name, sum(p.gross) as box14, sum(p.cpp) as box16, sum(p.cpp2) as box16a, sum(p.ei) as box18, sum(p.tax) as box22,
            sum(p.gross) as box24, sum(p.gross) as box26, sum(p.employer_cpp) as employer_cpp, sum(p.employer_ei) as employer_ei
-    from pay_runs p join staff s on s.id = p.staff_id where p.date between ${from} and ${to} group by s.id, s.name order by s.name`.execute(trx);
+    from pay_runs p join staff s on s.id = p.staff_id where p.date between ${from} and ${to}
+      and not exists (select 1 from journal_entries v where v.reverses_entry_id = p.entry_id) group by s.id, s.name order by s.name`.execute(trx);
 
   // GST returns recorded for periods in the year, and GST still on the books at year end.
-  const gst = (await trx.selectFrom('journal_entries').select(['external_id', 'date']).where('external_id', 'like', `gst:${year}-%`).orderBy('external_id').execute()).map((e) => {
-    const [, pFrom, pTo] = e.external_id!.split(':');
-    return { from: pFrom, to: pTo, filed: e.date };
-  });
+  const gst = (await gstFilings(trx)).filter((f) => f.from.startsWith(`${year}-`)).map((f) => ({ from: f.from, to: f.to, filed: f.date }));
   const balance = await balances(trx, ['2100', '1410', '2410', '2420', '2430'], { asOf: to });
   const gstUnfiled = -balance('2100') - balance('1410');
 
@@ -204,9 +214,11 @@ export function taxRoutes(app: FastifyInstance) {
     const p = Period.parse(req.body);
     const entry = await run(req, async (trx) => {
       const r = await gstReturn(trx, p.from, p.to);
-      const filed = await trx.selectFrom('journal_entries').select('external_id').where('external_id', 'like', 'gst:%').execute();
-      const clash = filed.map((e) => e.external_id!.split(':')).find(([, f, t]) => f <= p.to && t >= p.from);
-      if (clash) throw httpError(409, `this overlaps the GST return already recorded for ${clash[1]} to ${clash[2]}`);
+      const clash = (await gstFilings(trx)).find((f) => f.from <= p.to && f.to >= p.from);
+      if (clash) throw httpError(409, `this overlaps the GST return already recorded for ${clash.from} to ${clash.to}`);
+      // A reversed return keeps its id, so recording the period again numbers the new one; two clicks still get the same number, and one fails.
+      const key = `gst:${p.from}:${p.to}`;
+      const before = await trx.selectFrom('journal_entries').select('id').where('external_id', 'like', `${key}%`).execute();
       if (toUnits(r.line105) === 0n && toUnits(r.line108) === 0n) throw httpError(400, 'no GST in this period');
       const acct = await shopAccounts(trx);
       const lines = nonZero([
@@ -215,7 +227,7 @@ export function taxRoutes(app: FastifyInstance) {
         // shortcut: a refund lands in checking the day it's recorded, not when CRA pays; use a CRA receivable if the gap matters.
         { accountId: acct.checking, amount: fromUnits(-toUnits(r.line109)), description: 'Net tax (line 109)' },
       ]);
-      return createEntry(trx, { date: await shopToday(trx), memo: `GST return ${p.from} to ${p.to}`, externalId: `gst:${p.from}:${p.to}`, source: 'shop', lines }, true);
+      return createEntry(trx, { date: await shopToday(trx), memo: `GST return ${p.from} to ${p.to}`, externalId: before.length ? `${key}:${before.length + 1}` : key, source: 'shop', lines }, true);
     });
     return reply.code(201).send(entry);
   });
