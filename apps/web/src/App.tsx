@@ -8,6 +8,7 @@ import { Calendar } from './Calendar';
 import { Products, Services } from './Catalog';
 import { Checkout } from './Checkout';
 import { Close } from './Close';
+import { Costs } from './Costs';
 import { Inventory } from './Inventory';
 import { Home } from './Home';
 import { Import } from './import/Import';
@@ -105,6 +106,7 @@ export function App() {
     '': me?.role === 'barber' ? companyRow && <Calendar me={me} company={companyRow} /> : <Home company={company} />,
     calendar: me && companyRow && <Calendar me={me} company={companyRow} date={params.get('date') ?? undefined} />,
     accounts: <Accounts />,
+    costs: <Costs />,
     journal:
       sub === 'new' ? (
         <JournalForm />
@@ -134,7 +136,7 @@ export function App() {
   const barber = me.role === 'barber';
   const groups = nav.map((g) => ({ ...g, items: g.items.filter((n) => !barber || n.barber) })).filter((g) => g.items.length);
   const tabs = groups.flatMap((g) => g.items).filter((n) => n.tab || barber);
-  const current = `#/${{ bill: 'books', expense: 'books', '': barber ? 'calendar' : '' }[section] ?? section}`;
+  const current = `#/${{ bill: 'books', expense: 'books', costs: 'accounts', '': barber ? 'calendar' : '' }[section] ?? section}`;
   const link = ({ href, label, icon: I }: NavItem) => (
     <a key={href} href={href} aria-current={current === href ? 'page' : undefined}>
       <I /> <span>{label}</span>

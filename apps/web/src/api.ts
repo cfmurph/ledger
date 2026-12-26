@@ -14,6 +14,7 @@ export async function api<T>(path: string, body?: unknown, method = body ? 'POST
 }
 
 export type AccountType = 'asset' | 'liability' | 'equity' | 'income' | 'expense';
+export type Suggested = { key: string; name: string; type: AccountType; hint: string; usual: boolean; ask: boolean; account_id: string | null };
 export type Account = { id: string; code: string; name: string; type: AccountType };
 export type Line = { id: string; account_id: string; amount: string; description: string | null };
 export type Entry = {

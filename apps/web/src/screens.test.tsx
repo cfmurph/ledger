@@ -19,6 +19,7 @@ const { Calendar } = await import('./Calendar');
 const { Products, Services } = await import('./Catalog');
 const { Checkout } = await import('./Checkout');
 const { Close } = await import('./Close');
+const { Costs } = await import('./Costs');
 const { Home } = await import('./Home');
 const { Inventory } = await import('./Inventory');
 const { JournalForm, JournalList } = await import('./Journal');
@@ -49,6 +50,7 @@ const screens: Record<string, ReactElement> = {
   products: <Products readOnly />,
   checkout: <Checkout me={owner} company={company} prefill={{}} />,
   close: <Close />,
+  costs: <Costs />,
   home: <Home company="Bow River Barbers" />,
   inventory: <Inventory />,
   'new journal entry': <JournalForm />,

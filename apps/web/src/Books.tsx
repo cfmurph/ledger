@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { api, type Account, type Bill, type Books as Summary, type Company } from './api';
+import { api, type Bill, type Books as Summary, type Company } from './api';
+import { CostSelect, costAccount } from './Costs';
 import { fmtDate, today } from './dates';
 import { money, timesRate, toUnits } from './money';
 import { Empty, Menu, PageHeader, toast } from './ui';
@@ -161,13 +162,11 @@ function Figure({ label, value }: { label: string; value: string }) {
 
 /** A bill to pay later. One paid on the spot is an expense instead. */
 export function BillForm({ company }: { company: Company }) {
-  const [accounts, setAccounts] = useState<Account[]>([]);
   const [amount, setAmount] = useState('');
   const [gst, setGst] = useState<string>(); // undefined = work it out from the amount
   const [key] = useState(() => crypto.randomUUID()); // one bill, however many clicks
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  useEffect(() => void api<Account[]>('/accounts').then((a) => setAccounts(a.filter((x) => x.type === 'expense')), (e: Error) => setError(e.message)), []);
   const autoGst = company.gst_number && toUnits(amount) ? timesRate(amount, company.sales_tax_rate).replace(/(\.\d\d)00$/, '$1') : '';
 
   async function save(e: FormEvent<HTMLFormElement>) {
@@ -175,7 +174,7 @@ export function BillForm({ company }: { company: Company }) {
     const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
     setBusy(true);
     try {
-      await api('/bills', { vendor: f.vendor, memo: f.memo, account_id: f.account, amount, gst: (gst ?? autoGst) || '0', bill_date: f.bill_date, due_date: f.due_date, key });
+      await api('/bills', { vendor: f.vendor, memo: f.memo, account_id: await costAccount(f.account), amount, gst: (gst ?? autoGst) || '0', bill_date: f.bill_date, due_date: f.due_date, key });
       toast('Bill added.');
       location.hash = '#/books';
     } catch (err) {
@@ -198,16 +197,7 @@ export function BillForm({ company }: { company: Company }) {
           </label>
           <label className="field">
             What it's for
-            <select name="account" required defaultValue="">
-              <option value="" disabled>
-                Choose an account
-              </option>
-              {accounts.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.code} {a.name}
-                </option>
-              ))}
-            </select>
+            <CostSelect />
           </label>
           <label className="field">
             Amount before GST

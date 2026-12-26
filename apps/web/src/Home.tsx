@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, type Account, type CardStatus, type Entry, type ReportRow, type TrialRow } from './api';
+import { api, type Account, type CardStatus, type Entry, type ReportRow, type Suggested, type TrialRow } from './api';
 import { fmtDate, monthNames, period, today } from './dates';
 import { money, naturalBalance, sum } from './money';
 import { Empty, PageHeader } from './ui';
@@ -16,7 +16,7 @@ export function Home({ company }: { company: string }) {
   const [months, setMonths] = useState<Month[]>([]);
   const [tb, setTb] = useState<TrialRow[]>([]);
   const [entries, setEntries] = useState<Entry[]>();
-  const [setup, setSetup] = useState<{ services: boolean; team: boolean; cards?: CardStatus }>(); // what a new shop has done so far
+  const [setup, setSetup] = useState<{ services: boolean; team: boolean; costs: boolean; cards?: CardStatus }>(); // what a new shop has done so far
   const [error, setError] = useState('');
   const year = new Date().getFullYear();
 
@@ -27,8 +27,8 @@ export function Home({ company }: { company: string }) {
     api<Month[]>(`/reports/monthly?year=${year}`).then(setMonths, fail);
     api<TrialRow[]>('/reports/trial-balance').then(setTb, fail);
     api<Entry[]>('/entries').then(setEntries, fail);
-    Promise.all([api<unknown[]>('/services'), api<unknown[]>('/staff'), api<CardStatus>('/stripe/status').catch(() => undefined)]).then(
-      ([services, staff, cards]) => setSetup({ services: !!services.length, team: !!staff.length, cards }),
+    Promise.all([api<unknown[]>('/services'), api<unknown[]>('/staff'), api<Suggested[]>('/accounts/suggested'), api<CardStatus>('/stripe/status').catch(() => undefined)]).then(
+      ([services, staff, costs, cards]) => setSetup({ services: !!services.length, team: !!staff.length, costs: costs.some((c) => c.usual && c.account_id), cards }),
       fail,
     );
   }, []);
@@ -139,10 +139,11 @@ export function Home({ company }: { company: string }) {
 }
 
 /** What a new shop needs before its first booking. Gone once there are services and a team. */
-function Setup({ services, team, cards }: { services: boolean; team: boolean; cards?: CardStatus }) {
+function Setup({ services, team, costs, cards }: { services: boolean; team: boolean; costs: boolean; cards?: CardStatus }) {
   const steps = [
     { done: services, href: '#/services', title: 'Add your services', why: 'What you offer, how long it takes and the price.' },
     { done: team, href: '#/team', title: 'Add your team', why: 'Yourself too, with the hours you take bookings.' },
+    { done: costs, href: '#/costs', title: 'Choose what your shop pays for', why: 'Optional. Puts insurance, phone and other costs in the right place at tax time.' },
     ...(cards?.configured ? [{ done: cards.account === 'ready', href: '#/settings', title: 'Connect card payments', why: 'Optional. You can take cash and e-transfers right away.' }] : []),
     { done: false, href: '#/settings', title: 'Share your booking link', why: 'Print the QR code, or put the link on Google and Instagram.' },
   ];
