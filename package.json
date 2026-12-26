@@ -6,7 +6,7 @@
     "db:migrate": "dbmate --url \"${DATABASE_URL:-postgres://postgres:postgres@localhost:5435/postgres?sslmode=disable}\" --no-dump-schema migrate",
     "db:types": "node scripts/pglite.mjs memory:// 5437 \"\\\"$npm_execpath\\\" db:migrate && \\\"$npm_execpath\\\" --filter api db:types\"",
     "dev": "node scripts/pglite.mjs .pglite/dev 5435 \"\\\"$npm_execpath\\\" db:migrate && \\\"$npm_execpath\\\" -r --parallel dev\"",
-    "test": "node scripts/pglite.mjs memory:// 5436 \"\\\"$npm_execpath\\\" db:migrate && \\\"$npm_execpath\\\" -r test\"",
+    "test": "node scripts/pglite.mjs memory:// 5436 \"\\\"$npm_execpath\\\" db:migrate && \\\"$npm_execpath\\\" -r --workspace-concurrency=1 test\"",
     "typecheck": "\"$npm_execpath\" -r typecheck"
   },
   "devDependencies": {

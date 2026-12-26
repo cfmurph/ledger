@@ -5,7 +5,7 @@ A QBO-style double-entry accounting app: a TypeScript API over Postgres (the led
 ```sh
 pnpm install
 pnpm dev          # starts Postgres (PGlite, data in .pglite/dev), migrates, API on :3000, web on http://localhost:5173
-pnpm test         # same, on a fresh in-memory database
+pnpm test         # same, on a fresh in-memory database; fails if any app's tests reach under 90% of its lines
 pnpm db:types     # regenerate apps/api/src/db-types.ts from the migrations
 ```
 

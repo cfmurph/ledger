@@ -1,5 +1,6 @@
 import react from '@vitejs/plugin-react';
-import { defineConfig, type Plugin } from 'vite';
+import type { Plugin } from 'vite';
+import { defineConfig } from 'vitest/config';
 
 // The files that let booking links (book.html#shop) open the customer app, from the build's env. Without the env, no files: links open the page.
 const appLinks = (): Plugin => ({
@@ -34,5 +35,6 @@ export default defineConfig({
   plugins: [react(), appLinks(), contact()],
   // The staff app, the customer booking page (its own small bundle), and the customer app's privacy policy.
   build: { rollupOptions: { input: { main: 'index.html', book: 'book.html', privacy: 'privacy.html' } } },
+  test: { coverage: { include: ['src/**/*.{ts,tsx}'], exclude: ['src/testing.tsx', 'src/**/main.tsx'], reporter: ['text'], thresholds: { lines: 90 } } },
   server: { proxy: { '/api': { target: 'http://localhost:3000', rewrite: (p) => p.replace(/^\/api/, '') } } },
 });

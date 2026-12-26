@@ -105,16 +105,18 @@ function FileImport({ file, tenant, onDone }: { file: File; tenant: string; onDo
   const [error, setError] = useState('');
 
   useEffect(() => {
-    readFile(file).then(
-      (p) => {
+    const read = readFile(file).catch((e: Error) => Promise.reject(new Error(`Couldn’t read ${file.name}: ${e.message}`)));
+    // Nothing can be imported before the chart is here: new accounts are numbered around it.
+    Promise.all([read, api<Account[]>('/accounts')]).then(
+      ([p, chart]) => {
+        setAccounts(chart);
         setParsed(p);
         if (p.kind === 'table') choose(p, suggestKind(p.headers));
         else if (p.kind === 'iif') setStep('review'); // nothing to map
         else setStatementAccount(remembered(`ofxAccounts:${tenant}`)[p.accountId] ?? '');
       },
-      (e: Error) => setError(`Couldn’t read ${file.name}: ${e.message}`),
+      (e: Error) => setError(e.message),
     );
-    api<Account[]>('/accounts').then(setAccounts, (e: Error) => setError(e.message));
   }, []);
 
   /** Picks a kind, restores a saved column mapping for this exact header layout, and detects formats. */
@@ -167,13 +169,13 @@ function FileImport({ file, tenant, onDone }: { file: File; tenant: string; onDo
   }, [parsed, bank, kind, map, opts, categories, problems.length]);
 
   const entries: DraftEntry[] = built && built.kind !== 'accounts' ? built.entries : [];
-  // IIF accounts without a number get a generated code; skip those whose name is already in the chart.
-  // Generated codes (IIF-n, IMP-n, and the helper accounts' 3900/4999/6999) move to a free number if taken,
+  // IIF entries name their accounts, so one whose name is already in the chart is used as it is.
+  // IIF numbers and generated codes (IMP-n, and the helper accounts' 3900/4999/6999) move to a free number if taken,
   // so a new account never lands on an existing one's code and gets its entries.
   const taken = new Set(accounts.map((a) => a.code));
   const fileAccounts = (built?.kind === 'accounts' || built?.kind === 'iif' ? built.accounts : [])
-    .filter((a) => !(a.code.startsWith('IIF-') && matchAccount(a.name, accounts)))
-    .map((a) => ({ ...a, code: a.code.startsWith('IIF-') ? freeCode(a.code, taken) : (taken.add(a.code), a.code) }));
+    .filter((a) => !(iif && matchAccount(a.name, accounts)))
+    .map((a) => ({ ...a, code: iif ? freeCode(a.code, taken) : (taken.add(a.code), a.code) }));
   // The accounts as they will be once this file's own accounts are in.
   const known = [...accounts, ...fileAccounts.map((a, i) => ({ ...a, id: `file-${i}` }))];
   const isAuto = (ref: string) => AUTO_ACCOUNTS.some((a) => a.name === ref);

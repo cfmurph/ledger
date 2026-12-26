@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "NODE_ENV=development tsx watch src/server.ts",
     "start": "tsx src/server.ts",
-    "test": "vitest run",
+    "test": "vitest run --coverage",
     "typecheck": "tsc --noEmit",
     "db:types": "kysely-codegen --url \"${DATABASE_URL:-postgres://postgres:postgres@localhost:5435/postgres}\" --out-file src/db-types.ts --date-parser string"
   },
@@ -23,6 +23,7 @@
     "@types/node": "^26.6.11",
     "@types/pg": "^8.23.1",
     "@types/qrcode": "^1.5.6",
+    "@vitest/coverage-v8": "^5.1.2",
     "kysely-codegen": "^0.20.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",

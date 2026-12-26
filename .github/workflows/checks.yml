@@ -22,7 +22,7 @@ jobs:
         env:
           COREPACK_ENABLE_DOWNLOAD_PROMPT: 0
       - run: pnpm typecheck
-      # Runs the migrations, then the API and web tests, against an in-memory Postgres (PGlite): no database service needed.
+      # Runs the migrations, then every app's tests, against an in-memory Postgres (PGlite): no database service needed.
       - run: pnpm test
       - run: pnpm --filter web build
 

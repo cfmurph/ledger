@@ -50,7 +50,7 @@ export function Book({ me, shop: start, moving, onDone }: { me: Customer; shop?:
     } catch (err) {
       fail(err as Error);
       setSlot(undefined);
-      api.slots(slug!, service!.id, day, barber || undefined).then(setSlots); // the time may be gone
+      api.slots(slug!, service!.id, day, barber || undefined).then(setSlots, fail); // the time may be gone
     }
   }
 
@@ -79,7 +79,7 @@ export function Book({ me, shop: start, moving, onDone }: { me: Customer; shop?:
       </Card>
     );
 
-  if (!slug) return <Shops shops={shops} onPick={setSlug} onAdded={(x) => (setShops((all) => [...(all ?? []), x]), setSlug(x.slug))} />;
+  if (!slug) return <Shops shops={shops} loadError={error} onPick={setSlug} onAdded={(x) => (setShops((all) => [...(all ?? []), x]), setSlug(x.slug))} />;
   if (!info) return error ? <ErrorText message={error} /> : <Loading />;
 
   return (
@@ -141,7 +141,7 @@ export function Book({ me, shop: start, moving, onDone }: { me: Customer; shop?:
 }
 
 /** The customer's shops, and adding one from its booking link or by scanning the QR code in the shop. */
-function Shops({ shops, onPick, onAdded }: { shops?: Shop[]; onPick: (slug: string) => void; onAdded: (s: Shop) => void }) {
+function Shops({ shops, loadError, onPick, onAdded }: { shops?: Shop[]; loadError: string; onPick: (slug: string) => void; onAdded: (s: Shop) => void }) {
   const [link, setLink] = useState('');
   const [scanning, setScanning] = useState(false);
   const [permission, requestPermission] = useCameraPermissions();
@@ -173,7 +173,7 @@ function Shops({ shops, onPick, onAdded }: { shops?: Shop[]; onPick: (slug: stri
   return (
     <ScrollView contentContainerStyle={{ gap: 12 }}>
       <Title>Book</Title>
-      {!shops ? <Loading /> : shops.map((x) => <Button key={x.slug} title={x.name} onPress={() => onPick(x.slug)} />)}
+      {!shops ? loadError ? <ErrorText message={loadError} /> : <Loading /> : shops.map((x) => <Button key={x.slug} title={x.name} onPress={() => onPick(x.slug)} />)}
       {shops && !shops.length && <Muted>Add your shop to book with them.</Muted>}
       <Card>
         <Text style={{ fontWeight: '600', fontSize: 16 }}>Add a shop</Text>
