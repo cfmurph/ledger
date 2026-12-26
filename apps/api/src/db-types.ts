@@ -55,6 +55,7 @@ export interface Appointments {
   starts_at: Timestamp;
   status: Generated<string>;
   tenant_id: Generated<Int8>;
+  text_ok: Generated<boolean>;
 }
 
 export interface AuditLog {
@@ -266,6 +267,7 @@ export interface Sessions {
 
 export interface Staff {
   active: Generated<boolean>;
+  calendar_token_hash: string | null;
   commission_cap: Numeric | null;
   commission_pct: Generated<Numeric>;
   hourly_rate: Generated<Numeric>;
@@ -314,6 +316,7 @@ export interface Tenants {
   stripe_location_id: string | null;
   stripe_reader_id: string | null;
   stripe_ready: Generated<boolean>;
+  text_reminders: Generated<boolean>;
   timezone: Generated<string>;
   trial_ends_at: Generated<Timestamp>;
 }

@@ -5,6 +5,7 @@ import type { IncomingMessage } from 'node:http';
 import { sql } from 'kysely';
 import { z, ZodError } from 'zod';
 import { authRoutes, httpError, run, sessionOf, ShopType, validZone } from './auth.js';
+import { connectionRoutes } from './connections.js';
 import { createEntry, date, EntryBody, id } from './entries.js';
 import { billingRoutes, checkNotReadOnly } from './billing.js';
 import { billRoutes } from './bills.js';
@@ -15,6 +16,7 @@ import { taxRoutes } from './tax.js';
 import { salesRoutes, shopToday } from './sales.js';
 import { shopRoutes } from './shop.js';
 import { stripeRoutes } from './stripe.js';
+import { textsOn } from './text.js';
 
 const AccountBody = z.object({
   code: z.string().min(1),
@@ -94,6 +96,7 @@ export function buildApp(opts: { logger?: boolean; web?: string; trustProxy?: bo
     taxRoutes(app);
     billRoutes(app);
     billingRoutes(app);
+    connectionRoutes(app);
 
     app.get('/me', (req) => ({ ...req.session }));
 
@@ -113,6 +116,7 @@ export function buildApp(opts: { logger?: boolean; web?: string; trustProxy?: bo
           gstPeriod: z.enum(['monthly', 'quarterly', 'annual']).optional(),
           payPeriodStart: z.iso.date().or(z.literal('')).optional(), // bi-weekly barber pay from this day; '' turns it off
           shopType: ShopType.optional(),
+          textReminders: z.boolean().optional(),
         })
         .parse(req.body);
       if (!validZone(b.timezone)) throw httpError(400, 'unknown timezone');
@@ -127,6 +131,7 @@ export function buildApp(opts: { logger?: boolean; web?: string; trustProxy?: bo
             ...(b.gstPeriod && { gst_period: b.gstPeriod }),
             ...(b.payPeriodStart !== undefined && { pay_period_start: b.payPeriodStart || null }),
             ...(b.shopType && { shop_type: b.shopType }),
+            ...(b.textReminders !== undefined && { text_reminders: b.textReminders }),
           })
           .returningAll()
           .executeTakeFirstOrThrow(),
@@ -145,7 +150,7 @@ export function buildApp(opts: { logger?: boolean; web?: string; trustProxy?: bo
             .executeTakeFirst(),
         ['owner', 'barber'],
       );
-      return row ?? reply.code(404).send({ error: 'company not found' });
+      return row ? { ...row, texts_available: textsOn() } : reply.code(404).send({ error: 'company not found' });
     });
 
     app.get('/accounts', (req) => run(req, (trx) => trx.selectFrom('accounts').selectAll().orderBy('code').execute()));

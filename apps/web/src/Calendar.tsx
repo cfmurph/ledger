@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, type Appointment, type Company, type Me, type Service, type Staff } from './api';
 import { fmtDate } from './dates';
+import { calendarLink } from './calendarLink';
 import { Empty, PageHeader, toast } from './ui';
 import { useWords } from './words';
 
@@ -62,6 +63,11 @@ export function Calendar({ me, company, date }: { me: Me; company: Company; date
         <button className="button" onClick={() => go(shiftDay(day, 1))} aria-label="Next day">
           →
         </button>
+        {me.role === 'barber' && me.staffId && (
+          <button className="button" onClick={() => calendarLink(me.staffId!).catch((e: Error) => setError(e.message))}>
+            Add to my calendar app
+          </button>
+        )}
         <button className="button primary" onClick={() => (setBooking((n) => n + 1), panel.current?.showModal())} disabled={!staff.length}>
           Book a customer
         </button>
@@ -72,6 +78,7 @@ export function Calendar({ me, company, date }: { me: Me; company: Company; date
           <BookCustomer
             key={booking}
             slug={company.slug}
+            texts={company.text_reminders && company.texts_available}
             staff={staff}
             day={day}
             onClose={() => panel.current?.close()}
@@ -156,7 +163,7 @@ export function Calendar({ me, company, date }: { me: Me; company: Company; date
 type Slot = { time: string; staff_id: string };
 
 /** Books a phone-in or walk-in: service, barber (or anyone), a free time, then who. Customers book themselves in the app. */
-function BookCustomer({ slug, staff, day, onClose, onBooked }: { slug: string; staff: Staff[]; day: string; onClose: () => void; onBooked: (day: string) => void }) {
+function BookCustomer({ slug, texts, staff, day, onClose, onBooked }: { slug: string; texts: boolean; staff: Staff[]; day: string; onClose: () => void; onBooked: (day: string) => void }) {
   const { Worker } = useWords();
   const [services, setServices] = useState<Service[]>([]);
   const [service, setService] = useState('');
@@ -179,7 +186,7 @@ function BookCustomer({ slug, staff, day, onClose, onBooked }: { slug: string; s
     e.preventDefault();
     const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
     try {
-      const b = await api<{ date: string; time: string; staff: string }>('/appointments', { service_id: service, staff_id: slot!.staff_id, date, time: slot!.time, name: f.name, phone: f.phone, email: f.email });
+      const b = await api<{ date: string; time: string; staff: string }>('/appointments', { service_id: service, staff_id: slot!.staff_id, date, time: slot!.time, name: f.name, phone: f.phone, email: f.email, text_ok: !!f.text_ok });
       toast(`${f.name} is booked with ${b.staff}, ${fmtDate(b.date)} at ${b.time}.`);
       onBooked(date);
     } catch (err) {
@@ -249,8 +256,13 @@ function BookCustomer({ slug, staff, day, onClose, onBooked }: { slug: string; s
           </label>
           <label className="field">
             Email (optional)
-            <input name="email" type="email" placeholder="Links the visit to their app account" />
+            <input name="email" type="email" placeholder="Links the visit to their account" />
           </label>
+          {texts && (
+            <label className="check">
+              <input type="checkbox" name="text_ok" /> They agreed to a text reminder
+            </label>
+          )}
         </>
       )}
       {error && <p role="alert">{error}</p>}

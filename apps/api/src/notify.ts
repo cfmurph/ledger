@@ -2,6 +2,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import { sql } from 'kysely';
 import { db } from './db.js';
 import { sendEmail } from './email.js';
+import { sendText, textsOn } from './text.js';
 
 /** Sends a push notification to every phone the customer is signed in on, through Expo's push service. */
 export async function pushTo(log: FastifyBaseLogger, customerId: string, title: string, body: string) {
@@ -38,27 +39,27 @@ export async function notifyTip(log: FastifyBaseLogger, customerId: string, appt
 }
 
 /**
- * Reminds customers of visits starting in 23 to 25 hours, by email and push. Each visit is claimed by setting
+ * Reminds customers of visits starting in 23 to 25 hours, by email, push, and text where the shop and the customer said yes. Each visit is claimed by setting
  * reminded_at in the same statement, so overlapping runs (or several API processes) remind it once.
  * shortcut: a fixed 24-hour reminder, and visits booked less than 23 hours ahead get none; add shop settings if asked.
  */
 export async function sendReminders(log: FastifyBaseLogger) {
-  const { rows } = await sql<{ customer_id: string | null; email: string | null; shop: string; slug: string; service: string; barber: string; at: string }>`
+  const { rows } = await sql<{ customer_id: string | null; email: string | null; phone: string; text: boolean; shop: string; slug: string; service: string; barber: string; at: string }>`
     update appointments a set reminded_at = now()
     from tenants t, staff s, services sv
     where t.id = a.tenant_id and s.id = a.staff_id and sv.id = a.service_id
       and a.status = 'booked' and a.reminded_at is null
       and a.starts_at between now() + interval '23 hours' and now() + interval '25 hours'
-    returning a.customer_id, a.email, t.name as shop, t.slug, sv.name as service, s.name as barber,
+    returning a.customer_id, a.email, a.phone, a.text_ok and t.text_reminders as text, t.name as shop, t.slug, sv.name as service, s.name as barber,
               to_char(a.starts_at at time zone t.timezone, 'FMDay, FMMonth FMDD "at" HH24:MI') as at`.execute(db);
   for (const r of rows) {
     const text = `${r.service} with ${r.barber} at ${r.shop}, ${r.at}.`;
-    try {
-      if (r.email) await sendEmail(log, r.email, `Reminder: ${r.service} tomorrow at ${r.shop}`, `See you tomorrow: ${text}\n\nCan't make it? Move or cancel it here:\n${process.env.APP_URL ?? 'http://localhost:5173'}/book.html?shop=${r.slug}&visits=1`);
-      if (r.customer_id) await pushTo(log, r.customer_id, 'See you tomorrow', text);
-    } catch (err) {
-      log.error(err, 'reminder failed'); // one bad address shouldn't stop the rest
-    }
+    const link = `${process.env.APP_URL ?? 'http://localhost:5173'}/book.html?shop=${r.slug}&visits=1`;
+    // Each on its own: a failed email shouldn't cost them the text.
+    const send = (p: Promise<unknown>) => p.catch((err) => log.error(err, 'reminder failed'));
+    if (r.email) await send(sendEmail(log, r.email, `Reminder: ${r.service} tomorrow at ${r.shop}`, `See you tomorrow: ${text}\n\nCan't make it? Move or cancel it here:\n${link}`));
+    if (r.customer_id) await send(pushTo(log, r.customer_id, 'See you tomorrow', text));
+    if (r.text && textsOn()) await send(sendText(log, r.phone, `${r.shop}: ${r.service} with ${r.barber}, ${r.at}. Move or cancel: ${link} Reply STOP to opt out.`));
   }
   return rows.length;
 }

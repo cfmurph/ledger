@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { api, type AccountType, type ReportRow, type TrialRow } from './api';
 import { fmtDate, period, periods, today, type Period } from './dates';
 import { fmt, sum } from './money';
+import { downloadCsv } from './Tax';
 import { PageHeader } from './ui';
 
 const reports = {
@@ -52,7 +53,46 @@ export function ReportList() {
         <h2>Business overview</h2>
         <div className="report-grid">{names.map(card)}</div>
       </section>
+      <QuickBooks />
     </>
+  );
+}
+
+/** Downloads the books for QuickBooks Online's journal import. */
+function QuickBooks() {
+  const [{ from, to }, setRange] = useState(period('last-month'));
+  const [note, setNote] = useState('');
+  async function download() {
+    try {
+      const { header, files } = await api<{ header: string[]; files: string[][][] }>(`/export/quickbooks?from=${from}&to=${to}`);
+      files.forEach((rows, i) => downloadCsv(`quickbooks-${from}-to-${to}${files.length > 1 ? `-${i + 1}` : ''}.csv`, [header, ...rows]));
+      setNote(files.length ? `Downloaded ${files.length === 1 ? 'one file' : `${files.length} files; import them one at a time`}.` : 'Nothing was posted in those dates.');
+    } catch (err) {
+      setNote((err as Error).message);
+    }
+  }
+  return (
+    <section className="card">
+      <h2>Send to QuickBooks</h2>
+      <p className="muted">
+        A file of everything posted in these dates, for QuickBooks Online: Settings, Import data, Journal entries. First, your accountant adds accounts there with the same names as in Ledger. Import each period
+        once; doing it twice counts it twice.
+      </p>
+      <div className="row">
+        <label className="field">
+          From
+          <input type="date" value={from} onChange={(e) => setRange({ from: e.target.value, to })} />
+        </label>
+        <label className="field">
+          To
+          <input type="date" value={to} onChange={(e) => setRange({ from, to: e.target.value })} />
+        </label>
+        <button className="button" onClick={download} disabled={!from || !to || from > to}>
+          Download
+        </button>
+      </div>
+      {note && <p role="status">{note}</p>}
+    </section>
   );
 }
 

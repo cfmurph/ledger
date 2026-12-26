@@ -17,7 +17,7 @@ export function Settings({ company, me, onSaved }: { company: Company; me: Me; o
     const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
     try {
       // A setting, not money: float percent → 5-place fraction is exact enough (8.25 → 0.08250).
-      await api('/settings', { name: f.name, timezone: f.timezone, salesTaxRate: (Number(f.tax) / 100).toFixed(5), gstNumber: f.gstNumber, gstPeriod: f.gstPeriod, payPeriodStart: f.payPeriodStart, shopType: f.shopType }, 'PUT');
+      await api('/settings', { name: f.name, timezone: f.timezone, salesTaxRate: (Number(f.tax) / 100).toFixed(5), gstNumber: f.gstNumber, gstPeriod: f.gstPeriod, payPeriodStart: f.payPeriodStart, shopType: f.shopType, ...(company.texts_available && { textReminders: !!f.textReminders }) }, 'PUT');
       setError('');
       toast('Settings saved.');
       onSaved();
@@ -69,6 +69,11 @@ export function Settings({ company, me, onSaved }: { company: Company; me: Me; o
             <input name="payPeriodStart" type="date" defaultValue={company.pay_period_start ?? ''} />
           </label>
           <p className="muted">The first day of any pay period; payday is the day after each period ends. Leave it empty to pay whenever you choose.</p>
+          {company.texts_available && (
+            <label className="check">
+              <input type="checkbox" name="textReminders" defaultChecked={company.text_reminders} /> Text a reminder the day before, to customers who say yes
+            </label>
+          )}
           {error && <p role="alert">{error}</p>}
           <div>
             <button className="button primary">Save</button>
@@ -110,6 +115,20 @@ function BookingPoster({ company }: { company: Company }) {
           Print QR code
         </button>
       </div>
+      <details className="no-print">
+        <summary>Put your booking link on Google and Instagram</summary>
+        <ul>
+          <li>
+            <strong>Google:</strong> open your Business Profile, choose to edit it, and add the link as your booking or appointment link.
+          </li>
+          <li>
+            <strong>Instagram:</strong> edit your profile, then add it under Links.
+          </li>
+          <li>
+            <strong>Your website:</strong> point a “Book now” button at it.
+          </li>
+        </ul>
+      </details>
     </section>
   );
 }

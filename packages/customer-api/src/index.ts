@@ -3,7 +3,7 @@
 export type Customer = { id: string; email: string; name: string | null; phone: string | null };
 export type Shop = { name: string; slug: string };
 export type ShopInfo = {
-  shop: { name: string; timezone: string };
+  shop: { name: string; timezone: string; texts: boolean }; // texts: the shop offers text reminders
   services: { id: string; name: string; minutes: number; price: string }[];
   staff: { id: string; name: string }[];
 };
