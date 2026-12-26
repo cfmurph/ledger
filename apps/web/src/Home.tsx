@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { api, type Account, type Entry, type ReportRow, type TrialRow } from './api';
+import { api, type Account, type CardStatus, type Entry, type ReportRow, type Suggested, type TrialRow } from './api';
 import { fmtDate, monthNames, period, today } from './dates';
-import { fmt, naturalBalance, sum } from './money';
+import { money, naturalBalance, sum } from './money';
 import { Empty, PageHeader } from './ui';
 
 type Pnl = { rows: ReportRow[]; netIncome: string };
@@ -15,7 +15,8 @@ export function Home({ company }: { company: string }) {
   const [ytd, setYtd] = useState<Pnl>();
   const [months, setMonths] = useState<Month[]>([]);
   const [tb, setTb] = useState<TrialRow[]>([]);
-  const [entries, setEntries] = useState<Entry[]>([]);
+  const [entries, setEntries] = useState<Entry[]>();
+  const [setup, setSetup] = useState<{ services: boolean; team: boolean; costs: boolean; cards?: CardStatus }>(); // what a new shop has done so far
   const [error, setError] = useState('');
   const year = new Date().getFullYear();
 
@@ -26,6 +27,10 @@ export function Home({ company }: { company: string }) {
     api<Month[]>(`/reports/monthly?year=${year}`).then(setMonths, fail);
     api<TrialRow[]>('/reports/trial-balance').then(setTb, fail);
     api<Entry[]>('/entries').then(setEntries, fail);
+    Promise.all([api<unknown[]>('/services'), api<unknown[]>('/staff'), api<Suggested[]>('/accounts/suggested'), api<CardStatus>('/stripe/status').catch(() => undefined)]).then(
+      ([services, staff, costs, cards]) => setSetup({ services: !!services.length, team: !!staff.length, costs: costs.some((c) => c.usual && c.account_id), cards }),
+      fail,
+    );
   }, []);
 
   if (accounts && !accounts.length) {
@@ -47,6 +52,8 @@ export function Home({ company }: { company: string }) {
     );
   }
 
+  if (!entries || !setup) return error ? <p role="alert">{error}</p> : null;
+  const settingUp = !setup.services || !setup.team;
   const banks = tb.filter(isBank);
   const income = ytd ? sum(ytd.rows.filter((r) => r.type === 'income').map((r) => r.amount)) : undefined;
   const expenses = ytd ? sum(ytd.rows.filter((r) => r.type === 'expense').map((r) => r.amount)) : undefined;
@@ -56,24 +63,27 @@ export function Home({ company }: { company: string }) {
     <>
       <PageHeader title={company || 'Home'}>
         <a className="button" href="#/reports/pnl">
-          View P&amp;L
+          Profit and loss
         </a>
       </PageHeader>
       {error && <p role="alert">{error}</p>}
 
+      {settingUp && <Setup {...setup} />}
+      {(!settingUp || entries.length > 0) && (
+        <>
       <div className="kpis">
-        <Kpi label={`Income ${year} YTD`} value={income} />
-        <Kpi label={`Expenses ${year} YTD`} value={expenses} />
-        <Kpi label="Net income YTD" value={ytd?.netIncome} signed />
-        <Kpi label="Cash on hand" value={cash} signed />
+        <Kpi label={`Money in, ${year}`} value={income} />
+        <Kpi label={`Costs, ${year}`} value={expenses} />
+        <Kpi label={`Profit, ${year}`} value={ytd?.netIncome} signed />
+        <Kpi label="In the bank and drawer" value={cash} signed />
       </div>
 
       <div className="dash-grid">
         <section className="card">
           <div className="card-head">
-            <h2>Income vs expenses, {year}</h2>
+            <h2>Money in and costs, {year}</h2>
             <span className="legend">
-              <i className="sw income" /> Income <i className="sw expense" /> Expenses
+              <i className="sw income" /> Money in <i className="sw expense" /> Costs
             </span>
           </div>
           <MonthlyChart months={months} />
@@ -88,7 +98,7 @@ export function Home({ company }: { company: string }) {
               {banks.map((b) => (
                 <li key={b.account_id}>
                   <a href={`#/journal?account=${b.account_id}`}>{b.name}</a>
-                  <span className="num">{fmt(naturalBalance(b.type, b.debit, b.credit))}</span>
+                  <span className="num">{money(naturalBalance(b.type, b.debit, b.credit))}</span>
                 </li>
               ))}
             </ul>
@@ -111,9 +121,9 @@ export function Home({ company }: { company: string }) {
                   <td className="date">{fmtDate(e.date)}</td>
                   <td>{e.memo || `Journal entry #${e.id}`}</td>
                   <td>
-                    <span className={`pill ${e.status}`}>{e.status}</span>
+                    {e.status !== 'posted' && <span className={`pill ${e.status}`}>{e.status}</span>}
                   </td>
-                  <td className="num">{fmt(sum(e.lines.filter((l) => !l.amount.startsWith('-')).map((l) => l.amount)))}</td>
+                  <td className="num">{money(sum(e.lines.filter((l) => !l.amount.startsWith('-')).map((l) => l.amount)))}</td>
                 </tr>
               ))}
             </tbody>
@@ -122,7 +132,40 @@ export function Home({ company }: { company: string }) {
           <p className="muted">No transactions yet.</p>
         )}
       </section>
+        </>
+      )}
     </>
+  );
+}
+
+/** What a new shop needs before its first booking. Gone once there are services and a team. */
+function Setup({ services, team, costs, cards }: { services: boolean; team: boolean; costs: boolean; cards?: CardStatus }) {
+  const steps = [
+    { done: services, href: '#/services', title: 'Add your services', why: 'What you offer, how long it takes and the price.' },
+    { done: team, href: '#/team', title: 'Add your team', why: 'Yourself too, with the hours you take bookings.' },
+    { done: costs, href: '#/costs', title: 'Choose what your shop pays for', why: 'Optional. Puts insurance, phone and other costs in the right place at tax time.' },
+    ...(cards?.configured ? [{ done: cards.account === 'ready', href: '#/settings', title: 'Connect card payments', why: 'Optional. You can take cash and e-transfers right away.' }] : []),
+    { done: false, href: '#/settings', title: 'Share your booking link', why: 'Print the QR code, or put the link on Google and Instagram.' },
+  ];
+  return (
+    <section className="card">
+      <h2>Get your shop ready</h2>
+      <ol className="setup">
+        {steps.map((s, i) => (
+          <li key={s.title} className={s.done ? 'done' : undefined}>
+            <span className="setup-mark" aria-hidden>
+              {s.done ? '✓' : i + 1}
+            </span>
+            <span>
+              <a href={s.href}>{s.title}</a>
+              {s.done && <span className="muted"> · done</span>}
+              <br />
+              <span className="muted">{s.why}</span>
+            </span>
+          </li>
+        ))}
+      </ol>
+    </section>
   );
 }
 
@@ -131,7 +174,7 @@ function Kpi({ label, value, signed }: { label: string; value?: string; signed?:
   return (
     <div className="kpi">
       <span className="kpi-label">{label}</span>
-      <span className={`kpi-value${negative ? ' neg' : ''}`}>{value === undefined ? '—' : fmt(value)}</span>
+      <span className={`kpi-value${negative ? ' neg' : ''}`}>{value === undefined ? '—' : money(value)}</span>
     </div>
   );
 }
@@ -174,10 +217,10 @@ function MonthlyChart({ months }: { months: Month[] }) {
             {m && (
               <>
                 <rect x={x} y={y(Number(m.income))} width={bw} height={y(0) - y(Number(m.income))} rx="2" className="bar income">
-                  <title>{`${name} income ${fmt(m.income)}`}</title>
+                  <title>{`${name} income ${money(m.income)}`}</title>
                 </rect>
                 <rect x={x + bw + 2} y={y(Number(m.expenses))} width={bw} height={y(0) - y(Number(m.expenses))} rx="2" className="bar expense">
-                  <title>{`${name} expenses ${fmt(m.expenses)}`}</title>
+                  <title>{`${name} expenses ${money(m.expenses)}`}</title>
                 </rect>
               </>
             )}

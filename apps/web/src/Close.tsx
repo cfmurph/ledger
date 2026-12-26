@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api } from './api';
 import { fmtDate } from './dates';
-import { fmt, toUnits } from './money';
+import { money, toUnits } from './money';
 import { PageHeader, toast } from './ui';
 
 type Drawer = { date: string; opening: string; cash_in: string; cash_out: string; expected: string; closed: boolean; difference?: string };
@@ -21,7 +21,7 @@ export function Close() {
       setD(r);
       setError('');
       const diff = toUnits(r.difference ?? '0') ?? 0n;
-      toast(diff === 0n ? 'Drawer matches the books.' : `Drawer ${diff > 0n ? 'over' : 'short'} by ${fmt(r.difference!.replace('-', ''))}; booked to Cash over/short.`);
+      toast(diff === 0n ? 'Drawer matches the books.' : `Drawer ${diff > 0n ? 'over' : 'short'} by ${money(r.difference!.replace('-', ''))}; booked to Cash over/short.`);
     } catch (err) {
       setError((err as Error).message);
     }
@@ -38,17 +38,17 @@ export function Close() {
           <h2>Cash drawer, {fmtDate(d.date)}</h2>
           <dl className="totals close-totals">
             <dt>In the drawer at the start of the day</dt>
-            <dd>{fmt(d.opening)}</dd>
+            <dd>{money(d.opening)}</dd>
             <dt>Cash in (sales)</dt>
-            <dd>{fmt(d.cash_in)}</dd>
+            <dd>{money(d.cash_in)}</dd>
             <dt>Cash out (refunds, payouts, purchases)</dt>
-            <dd>−{fmt(d.cash_out)}</dd>
+            <dd>−{money(d.cash_out)}</dd>
             <dt className="total">Should be in the drawer</dt>
-            <dd className="total">{fmt(d.expected)}</dd>
+            <dd className="total">{money(d.expected)}</dd>
             {d.difference !== undefined && (
               <>
                 <dt>Counted difference</dt>
-                <dd>{fmt(d.difference)}</dd>
+                <dd>{money(d.difference)}</dd>
               </>
             )}
           </dl>

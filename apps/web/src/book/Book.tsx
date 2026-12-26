@@ -1,8 +1,8 @@
 import type { Booked, Customer, ShopInfo, Slot, Visit } from '@ledger/customer-api';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api } from '../api';
-import { fmtDate } from '../dates';
-import { fmt } from '../money';
+import { fmtDay, fmtTime } from '../dates';
+import { money } from '../money';
 import { Icon } from '../ui';
 import { Visits } from './Visits';
 
@@ -18,9 +18,6 @@ const stores = [
 const localDay = (offset: number) => new Date(Date.now() + offset * 86400000).toLocaleDateString('en-CA');
 const days = Array.from({ length: 14 }, (_, i) => localDay(i));
 const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'short' });
-const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
-/** '14:30' → '2:30 p.m.', in the customer's own format. */
-export const fmtTime = (hhmm: string) => clock.format(new Date(2000, 0, 1, Number(hhmm.slice(0, 2)), Number(hhmm.slice(3, 5))));
 
 type Details = { name: string; phone: string; text_ok: boolean };
 
@@ -111,7 +108,7 @@ export function Book() {
       {service.name} with {name(slot.staff_id)}
       <br />
       <strong>
-        {fmtDate(day)} at {fmtTime(slot.time)}
+        {fmtDay(day)} at {fmtTime(slot.time)}
       </strong>
     </p>
   );
@@ -159,7 +156,7 @@ export function Book() {
             {booked.service} with {booked.staff}
             <br />
             <strong>
-              {fmtDate(booked.date)} at {fmtTime(booked.time)}
+              {fmtDay(booked.date)} at {fmtTime(booked.time)}
             </strong>
           </p>
           <p className="muted">{booked.date > localDay(1) && "We'll email you a reminder the day before. "}Need to change it? Open My visits.</p>
@@ -177,7 +174,7 @@ export function Book() {
               <button key={s.id} className="tile" onClick={() => setService(s)}>
                 <span>{s.name}</span>
                 <span className="muted">
-                  {s.minutes} min · {fmt(s.price)}
+                  {s.minutes} min · {money(s.price)}
                 </span>
               </button>
             ))}
@@ -210,7 +207,7 @@ export function Book() {
           </h2>
           <div className="days" role="group" aria-label="Day">
             {days.map((d) => (
-              <button key={d} aria-pressed={d === day} aria-label={fmtDate(d)} onClick={() => setDay(d)}>
+              <button key={d} aria-pressed={d === day} aria-label={fmtDay(d)} onClick={() => setDay(d)}>
                 <span>{weekday.format(new Date(`${d}T12:00`))}</span>
                 <strong>{Number(d.slice(8))}</strong>
               </button>
@@ -231,7 +228,7 @@ export function Book() {
               ))}
             </div>
           ) : (
-            <p className="muted">No times left on {fmtDate(day)}. Try another day.</p>
+            <p className="muted">No times left on {fmtDay(day)}. Try another day.</p>
           )}
         </section>
       ) : details ? (

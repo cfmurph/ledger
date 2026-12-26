@@ -19,15 +19,18 @@ const { Calendar } = await import('./Calendar');
 const { Products, Services } = await import('./Catalog');
 const { Checkout } = await import('./Checkout');
 const { Close } = await import('./Close');
+const { Costs } = await import('./Costs');
 const { Home } = await import('./Home');
 const { Inventory } = await import('./Inventory');
 const { JournalForm, JournalList } = await import('./Journal');
 const { Login } = await import('./Login');
+const { ReceiptFields, Receipts } = await import('./Receipts');
+const { RenterEi, eiPreview } = await import('./RenterEi');
 const { ReportList, ReportView } = await import('./Reports');
 const { Security } = await import('./Security');
 const { Settings } = await import('./Settings');
 const { Expense, Gst, TaxPack } = await import('./Tax');
-const { Team } = await import('./Team');
+const { Team, hoursText } = await import('./Team');
 const { Book } = await import('./book/Book');
 const { Import } = await import('./import/Import');
 const { ShopTypeContext } = await import('./words');
@@ -49,12 +52,15 @@ const screens: Record<string, ReactElement> = {
   products: <Products readOnly />,
   checkout: <Checkout me={owner} company={company} prefill={{}} />,
   close: <Close />,
+  costs: <Costs />,
   home: <Home company="Bow River Barbers" />,
   inventory: <Inventory />,
   'new journal entry': <JournalForm />,
   journal: <JournalList account={null} q="" />,
   login: <Login onDone={() => {}} />,
-  reports: <ReportList me={owner} />,
+  receipts: <Receipts />,
+  'EI for renters': <RenterEi onChange={() => {}} />,
+  reports: <ReportList />,
   'profit and loss': <ReportView name="pnl" company="Bow River Barbers" />,
   security: <Security />,
   settings: <Settings company={company} me={owner} onSaved={() => {}} />,
@@ -76,6 +82,26 @@ describe('every screen draws', () => {
       expect(salon, name).toMatch(/stylist/i);
       expect(salon.replaceAll('Bow River Barbers', '').replace('Barber shop', '').replace('value="barber"', ''), name).not.toMatch(/barber/i); // the shop's name and the "Kind of shop" option aside
     }
+  });
+
+  it("asks for the supplier's GST number only once the CRA wants it: $100 or more, with GST", () => {
+    const asks = (amount: string, gst: string) => renderToString(<ReceiptFields amount={amount} gst={gst} />).includes('GST number');
+    expect([asks('95.23', '4.76'), asks('95.24', '4.76'), asks('500', ''), asks('', '')]).toEqual([false, true, false, false]);
+  });
+
+  it("shows the same renter EI the API records", () => {
+    const y = { rate: '1.63', max: '68900' };
+    expect(eiPreview({ days: [5, 3, 0, 7] }, y, '0')).toEqual({ insurable: '2296.0000', theirs: '37.4200', yours: '52.3900', total: '89.8100' });
+    expect(eiPreview({ net: '1000' }, y, '68400')).toMatchObject({ insurable: '500.0000', theirs: '8.1500', yours: '11.4100' });
+    expect(eiPreview({ net: '1000' }, y, '68900').total).toBe('0.0000');
+  });
+
+  it('groups days with the same hours', () => {
+    const h = (weekday: number, start_time = '09:00:00', end_time = '18:00:00') => ({ weekday, start_time, end_time });
+    const nine = hoursText([h(3)]).replace('Wed ', '');
+    expect(hoursText([0, 1, 2, 3, 4, 5, 6].map((d) => h(d)))).toBe(`Every day ${nine}`);
+    expect(hoursText([h(1), h(2), h(4)])).toBe(`Mon–Tue ${nine} · Thu ${nine}`);
+    expect(hoursText([])).toBe('No booking hours');
   });
 
   it('shows the sign-in form, and the lock date in settings', () => {

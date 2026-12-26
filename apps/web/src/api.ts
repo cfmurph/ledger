@@ -14,6 +14,7 @@ export async function api<T>(path: string, body?: unknown, method = body ? 'POST
 }
 
 export type AccountType = 'asset' | 'liability' | 'equity' | 'income' | 'expense';
+export type Suggested = { key: string; name: string; type: AccountType; hint: string; usual: boolean; ask: boolean; account_id: string | null };
 export type Account = { id: string; code: string; name: string; type: AccountType };
 export type Line = { id: string; account_id: string; amount: string; description: string | null };
 export type Entry = {
@@ -81,7 +82,7 @@ export type Billing =
 export type CardStatus = { configured: boolean; testMode: boolean; account: 'none' | 'pending' | 'ready'; reader: string | null };
 export type PayType = 'commission' | 'booth_rent' | 'hourly';
 export type Hours = { weekday: number; start_time: string; end_time: string };
-export type Staff = { id: string; name: string; pay_type: PayType; commission_pct: string; commission_cap: string | null; rent_amount: string; hourly_rate: string; active: boolean; hours: Hours[] };
+export type Staff = { id: string; name: string; pay_type: PayType; commission_pct: string; commission_cap: string | null; rent_amount: string; hourly_rate: string; ei_applies: boolean; active: boolean; hours: Hours[] };
 export type Service = { id: string; name: string; minutes: number; price: string; taxable: boolean; active: boolean };
 export type Product = { id: string; sku: string | null; name: string; price: string; taxable: boolean; avg_cost: string; reorder_at: number; active: boolean; on_hand: number };
 type SaleLine = { id: string; name: string; qty: number; amount: string; service_id: string | null; product_id: string | null };

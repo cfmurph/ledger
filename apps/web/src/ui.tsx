@@ -22,6 +22,8 @@ export const Icon = {
   Box: svg(<path d="M3 7l9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4M12 11v10" />),
   Calendar: svg(<path d="M4 5h16v16H4zM4 10h16M8 3v4M16 3v4" />),
   Register: svg(<path d="M3 10h18v11H3zM6 10V4h12v6M7 14h2M11 14h2M15 14h2M7 17h10" />),
+  Gear: svg(<path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 4v6M9 14v6" />),
+  Lock: svg(<path d="M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4" />),
   Wallet: svg(<path d="M3 7h16a2 2 0 0 1 2 2v10H3zM3 7V5h13v2M16 13h2" />),
 };
 

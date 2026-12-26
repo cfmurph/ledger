@@ -4,6 +4,8 @@ import { z } from 'zod';
 import { httpError, run } from './auth.js';
 import type { DB } from './db-types.js';
 import { createEntry, date, id } from './entries.js';
+import { purchases, saveSupplierGst, SupplierGst } from './receipts.js';
+import { renterT4s } from './renter-ei.js';
 import { balances, shopAccounts, shopToday } from './sales.js';
 import { SHOP_ACCOUNTS, T2125_LINES } from './shop/accounts.js';
 import { fromUnits, mulToCents, nonZero, toUnits } from './shop/post.js';
@@ -127,11 +129,18 @@ async function taxPack(trx: Trx, year: number) {
     left join accounts a on a.id = l.account_id and e.id is not null
     where s.pay_type = 'booth_rent' group by s.id, s.name order by s.name`.execute(trx);
 
+  const renterEi = await renterT4s(trx, year);
+
   const cents = (u: bigint) => fromUnits(u).replace(/(\.\d\d)00$/, '$1');
   const checks: string[] = [];
   const payrollOwing = -(balance('2410') + balance('2420') + balance('2430'));
-  if (payrollOwing) checks.push(`${cents(payrollOwing)} of payroll deductions was still owing to CRA at year end.`);
-  if (gstUnfiled) checks.push(`${cents(gstUnfiled)} of GST is on the books but not in a recorded GST return.`);
+  if (payrollOwing) checks.push(`$${cents(payrollOwing)} of payroll deductions was still owing to CRA at year end.`);
+  for (const m of renterEi.missing) checks.push(`${m.name} rents a chair, but their EI isn't recorded for ${m.months.join(', ')} (Pay → EI for chair renters).`);
+  if (gstUnfiled) checks.push(gstUnfiled > 0n ? `$${cents(gstUnfiled)} of GST you owe isn't in a recorded GST return.` : `$${cents(-gstUnfiled)} of GST you can claim back isn't in a recorded GST return.`);
+  const claimed = (await purchases(trx, year)).filter((p) => toUnits(p.gst) > 0n);
+  const [noReceipt, noNumber] = [claimed.filter((p) => p.needs_receipt).length, claimed.filter((p) => p.needs_gst_number).length];
+  if (noReceipt) checks.push(`Purchases with GST claimed back but no receipt saved here: ${noReceipt} (Books → Receipts). Paper copies count too, if you've kept them.`);
+  if (noNumber) checks.push(`Purchases of $100 or more missing the supplier's GST number: ${noNumber} (Books → Receipts).`);
   const unmapped = accts.filter((a) => !a.tax_line && n(a.amount) !== 0n);
   for (const a of unmapped) checks.push(`${a.code} ${a.name} has no T2125 line, so it's counted as other ${a.type === 'income' ? 'income' : 'expenses'}.`);
   const counted = await trx.selectFrom('stock_moves').select('id').where('kind', '=', 'count').where('date', '>=', `${year}-12-01`).where('date', '<=', to).executeTakeFirst();
@@ -145,6 +154,7 @@ async function taxPack(trx: Trx, year: number) {
     t2125: { income: fmtLines(t2125.income), cogs: fmtLines(t2125.cogs), expenses: fmtLines(t2125.expenses), net: t2125.net },
     partners: [...byPartner].map(([name, amount]) => ({ name, amount: fromUnits(amount) })),
     t4: t4.map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, k === 'name' ? v : fromUnits(n(v))]))),
+    renter_t4: renterEi.slips,
     gst,
     renters: renters.map((r) => ({ name: r.name, rent_charged: fromUnits(n(r.rent_charged)), paid_out: fromUnits(n(r.paid_out)) })),
     accounts: accts.map((a) => ({ id: a.id, code: a.code, name: a.name, type: a.type, tax_line: a.tax_line })),
@@ -213,7 +223,7 @@ export function taxRoutes(app: FastifyInstance) {
   // A bill paid on the spot (rent, supplies…), with the GST on it claimed back as an input tax credit.
   app.post('/expenses', async (req, reply) => {
     const b = z
-      .object({ account_id: id, amount: price, gst: price.default('0'), paid_from: z.enum(['cash', 'checking']), memo: z.string().trim().max(200).optional(), date: date.optional(), key: z.uuid() })
+      .object({ account_id: id, amount: price, gst: price.default('0'), paid_from: z.enum(['cash', 'checking']), memo: z.string().trim().max(200).optional(), supplier: z.string().trim().max(100).optional(), supplier_gst: SupplierGst.optional(), date: date.optional(), key: z.uuid() })
       .parse(req.body);
     const externalId = `expense:${b.key}`; // the caller sends one key per expense (required), so a retry records it once
     if (toUnits(b.amount) <= 0n) throw httpError(400, 'enter an amount');
@@ -228,7 +238,10 @@ export function taxRoutes(app: FastifyInstance) {
         { accountId: acct.itc, amount: b.gst, description: 'GST paid' },
         { accountId: acct[b.paid_from], amount: fromUnits(-total) },
       ]);
-      return createEntry(trx, { date: b.date ?? (await shopToday(trx)), memo: b.memo || account.name, externalId, source: 'shop', lines }, true);
+      const memo = [b.supplier, b.memo || account.name].filter(Boolean).join(' · ');
+      const e = await createEntry(trx, { date: b.date ?? (await shopToday(trx)), memo, externalId, source: 'shop', lines }, true);
+      if (b.supplier_gst) await saveSupplierGst(trx, e.id, b.supplier_gst);
+      return e;
     });
     return reply.code(201).send(entry);
   });

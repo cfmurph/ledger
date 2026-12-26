@@ -62,7 +62,7 @@ describe('year-end tax pack', () => {
     const call = caller(app, s.cookie);
     await call('PUT', '/settings', { name: 'test', timezone: 'America/Edmonton', salesTaxRate: '0' });
     const ana = (await call('POST', '/staff', { name: 'Ana', pay_type: 'commission', commission_pct: '50' })).body.id;
-    const bo = (await call('POST', '/staff', { name: 'Bo', pay_type: 'booth_rent', rent_amount: '800' })).body.id;
+    const bo = (await call('POST', '/staff', { name: 'Bo', pay_type: 'booth_rent', rent_amount: '800', ei_applies: false })).body.id;
     const cut = (await call('POST', '/services', { name: 'Cut', minutes: 30, price: '40' })).body.id;
     const gel = (await call('POST', '/products', { sku: 'GEL', name: 'Gel', price: '20' })).body.id;
     await call('POST', `/products/${gel}/receive`, { qty: 10, unit_cost: '8', paid_from: 'checking' });
@@ -98,7 +98,7 @@ describe('year-end tax pack', () => {
     expect(pack.t4).toEqual([{ name: 'Ana', box14: '30.0000', box16: '1.0000', box16a: '0.0000', box18: '0.5000', box22: '0.0000', box24: '30.0000', box26: '30.0000', employer_cpp: '1.0000', employer_ei: '0.7000' }]);
     expect(pack.renters).toEqual([{ name: 'Bo', rent_charged: '800.0000', paid_out: '0.0000' }]);
     expect(pack.checks).toEqual([
-      '3.20 of payroll deductions was still owing to CRA at year end.',
+      '$3.20 of payroll deductions was still owing to CRA at year end.',
       'No stock count in December: count stock so closing inventory is right.',
       `Profit before ${year}-07-01 went to "Owner" because no shares were set before then; set shares from ${year}-01-01.`,
       "This is a partnership: each partner reports their share on their own T2125. A T5013 return is needed only above CRA's size thresholds.",

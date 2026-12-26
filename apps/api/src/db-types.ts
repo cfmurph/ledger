@@ -200,6 +200,12 @@ export interface ProductStock {
   product_id: Int8 | null;
 }
 
+export interface PurchaseDetails {
+  entry_id: Int8;
+  supplier_gst: string;
+  tenant_id: Generated<Int8>;
+}
+
 export interface PushTokens {
   customer_id: Int8;
   platform: string;
@@ -208,46 +214,20 @@ export interface PushTokens {
   updated_at: Generated<Timestamp>;
 }
 
-export interface QboAccounts {
-  account_id: Int8;
-  qbo_id: string;
-  realm_id: string;
-  tenant_id: Int8;
+export interface ReceiptFiles {
+  data: Buffer;
+  receipt_id: Int8;
+  tenant_id: Generated<Int8>;
 }
 
-export interface QboBatchEntries {
-  batch_id: Int8;
+export interface Receipts {
+  created_at: Generated<Timestamp>;
   entry_id: Int8;
-  realm_id: string;
-}
-
-export interface QboBatches {
-  created_at: Generated<Timestamp>;
-  date: string;
   id: Generated<Int8>;
-  qbo_id: string | null;
-  realm_id: string;
-  tenant_id: Int8;
-}
-
-export interface QboConnections {
-  access_expires_at: Timestamp;
-  access_token: string;
-  active: Generated<boolean>;
-  created_at: Generated<Timestamp>;
-  error: string | null;
-  last_sent_at: Timestamp | null;
-  realm_id: string;
-  refresh_token: string;
-  start_date: string;
-  tenant_id: Int8;
-}
-
-export interface QboStates {
-  expires_at: Timestamp;
-  start_date: string;
-  state_hash: string;
-  tenant_id: Int8;
+  name: string;
+  size: number;
+  tenant_id: Generated<Int8>;
+  type: string;
 }
 
 export interface SaleLines {
@@ -262,6 +242,22 @@ export interface SaleLines {
   tenant_id: Generated<Int8>;
   unit_cost: Numeric | null;
   unit_price: Numeric;
+}
+
+export interface RenterEi {
+  basis: string;
+  created_at: Generated<Timestamp>;
+  days: number | null;
+  employer_premium: Numeric;
+  entry_id: Int8 | null;
+  gross: Numeric;
+  id: Generated<Int8>;
+  insurable: Numeric;
+  month: string;
+  premium: Numeric;
+  staff_id: Int8;
+  tenant_id: Generated<Int8>;
+  undone: Generated<boolean>;
 }
 
 export interface Sales {
@@ -312,6 +308,7 @@ export interface Staff {
   calendar_token_hash: string | null;
   commission_cap: Numeric | null;
   commission_pct: Generated<Numeric>;
+  ei_applies: Generated<boolean>;
   hourly_rate: Generated<Numeric>;
   id: Generated<Int8>;
   name: string;
@@ -404,12 +401,11 @@ export interface DB {
   period_locks: PeriodLocks;
   product_stock: ProductStock;
   products: Products;
+  purchase_details: PurchaseDetails;
   push_tokens: PushTokens;
-  qbo_accounts: QboAccounts;
-  qbo_batch_entries: QboBatchEntries;
-  qbo_batches: QboBatches;
-  qbo_connections: QboConnections;
-  qbo_states: QboStates;
+  receipt_files: ReceiptFiles;
+  receipts: Receipts;
+  renter_ei: RenterEi;
   sale_lines: SaleLines;
   sales: Sales;
   schema_migrations: SchemaMigrations;

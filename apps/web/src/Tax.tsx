@@ -1,7 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { api, type Account, type Company } from './api';
+import { api, type Company } from './api';
+import { CostSelect, costAccount } from './Costs';
 import { fmtDate, period, today } from './dates';
 import { fmt, timesRate, toUnits } from './money';
+import { addReceiptAfter, ReceiptFields } from './Receipts';
 import { PageHeader, toast } from './ui';
 
 type GstReturn = {
@@ -101,30 +103,32 @@ export function Gst({ company }: { company: Company }) {
 
 /** A bill paid on the spot, with the GST on it claimed back. */
 export function Expense({ company }: { company: Company }) {
-  const [accounts, setAccounts] = useState<Account[]>([]);
   const [amount, setAmount] = useState('');
   const [gst, setGst] = useState<string>(); // undefined = work it out from the amount
   const [key] = useState(() => crypto.randomUUID()); // one expense, however many clicks
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  useEffect(() => void api<Account[]>('/accounts').then((a) => setAccounts(a.filter((x) => x.type === 'expense'))), []);
   const autoGst = company.gst_number && toUnits(amount) ? timesRate(amount, company.sales_tax_rate).replace(/(\.\d\d)00$/, '$1') : '';
 
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
+    const form = new FormData(e.currentTarget);
+    const f = Object.fromEntries(form) as Record<string, string>;
+    const file = form.get('receipt') as File;
     setBusy(true);
     try {
-      await api('/expenses', {
-        account_id: f.account,
+      const { id } = await api<{ id: string }>('/expenses', {
+        account_id: await costAccount(f.account),
         amount,
         gst: (gst ?? autoGst) || '0',
         paid_from: f.paid_from,
         memo: f.memo,
+        supplier: f.supplier,
+        supplier_gst: f.supplier_gst || undefined,
         date: f.date,
         key,
       });
-      toast('Expense recorded.');
+      await addReceiptAfter(id, file, 'Expense recorded.');
       location.hash = '#/journal';
     } catch (err) {
       setError((err as Error).message);
@@ -138,17 +142,12 @@ export function Expense({ company }: { company: Company }) {
       <section className="card">
         <form className="settings-form" onSubmit={save}>
           <label className="field">
-            Account
-            <select name="account" required defaultValue="">
-              <option value="" disabled>
-                Choose an account
-              </option>
-              {accounts.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.code} {a.name}
-                </option>
-              ))}
-            </select>
+            Who you paid
+            <input name="supplier" maxLength={100} />
+          </label>
+          <label className="field">
+            What it's for
+            <CostSelect />
           </label>
           <label className="field">
             Amount before GST
@@ -158,6 +157,7 @@ export function Expense({ company }: { company: Company }) {
             GST paid
             <input inputMode="decimal" pattern="\d+(\.\d{1,2})?" value={gst ?? autoGst} onChange={(e) => setGst(e.target.value)} placeholder="0.00" />
           </label>
+          <ReceiptFields amount={amount} gst={gst ?? autoGst} />
           <label className="field">
             Paid from
             <select name="paid_from">
@@ -192,6 +192,7 @@ type Pack = {
   t2125: { income: Amount[]; cogs: Amount[]; expenses: Amount[]; net: string };
   partners: { name: string; amount: string }[];
   t4: Record<string, string>[];
+  renter_t4: Record<string, string>[];
   gst: { from: string; to: string; filed: string }[];
   renters: { name: string; rent_charged: string; paid_out: string }[];
   accounts: {
@@ -222,6 +223,14 @@ const t4Boxes = [
   ['box24', '24 EI insurable earnings'],
   ['box26', '26 CPP pensionable earnings'],
   ['employer_cpp', 'Employer CPP'],
+  ['employer_ei', 'Employer EI'],
+] as const;
+
+// CRA's boxes for self-employed barbers and hairdressers: box 14 stays blank.
+const renterBoxes = [
+  ['box83', 'Code 83 Gross earnings'],
+  ['box24', '24 EI insurable earnings'],
+  ['box18', '18 EI premiums'],
   ['employer_ei', 'Employer EI'],
 ] as const;
 
@@ -437,35 +446,82 @@ export function TaxPack() {
       {pack.renters.length > 0 && (
         <section className="card">
           <h2>Booth renters</h2>
-          <table className="list-table">
+          <table className="list-table stack">
             <thead>
               <tr>
                 <th>Renter</th>
-                <th className="num">Rent charged</th>
+                <th className="num">Rent charged, with GST</th>
                 <th className="num">Paid out to them</th>
               </tr>
             </thead>
             <tbody>
               {pack.renters.map((r) => (
                 <tr key={r.name}>
-                  <td>{r.name}</td>
-                  <td className="num">{fmt(r.rent_charged)}</td>
-                  <td className="num">{fmt(r.paid_out)}</td>
+                  <td className="main">{r.name}</td>
+                  <td className="num" data-label="Rent charged, with GST">
+                    {fmt(r.rent_charged)}
+                  </td>
+                  <td className="num" data-label="Paid out to them">
+                    {fmt(r.paid_out)}
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
-          <p className="muted">Ask your accountant whether these need T4A slips or EI under CRA's barber and hairdresser rules.</p>
+        </section>
+      )}
+
+      {pack.renter_t4.length > 0 && (
+        <section className="card">
+          <div className="card-head">
+            <h2>T4 slips (chair renters)</h2>
+            <button
+              className="link"
+              onClick={() =>
+                downloadCsv(`t4-renters-${pack.year}.csv`, [
+                  ['Renter', 'SIN', '14 Employment income', '28 Exempt', '29 Employment code', ...renterBoxes.map(([, l]) => l)],
+                  ...pack.renter_t4.map((r) => [r.name, '', '', 'CPP/QPP', '13', ...renterBoxes.map(([k]) => r[k])]),
+                ])
+              }
+            >
+              Download CSV
+            </button>
+          </div>
+          <table className="list-table stack">
+            <thead>
+              <tr>
+                <th>Renter</th>
+                {renterBoxes.map(([k, l]) => (
+                  <th key={k} className="num">
+                    {l}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {pack.renter_t4.map((r) => (
+                <tr key={r.name}>
+                  <td className="main">{r.name}</td>
+                  {renterBoxes.map(([k, l]) => (
+                    <td key={k} className="num" data-label={l}>
+                      {fmt(r[k])}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="muted">Leave box 14 blank, use code 13 in box 29 and mark CPP/QPP exempt in box 28. Have your accountant check these before filing.</p>
         </section>
       )}
 
       <section className="card">
         <h2>Which T2125 line each account goes on</h2>
-        <table className="list-table">
+        <table className="list-table stack">
           <tbody>
             {pack.accounts.map((a) => (
               <tr key={a.id}>
-                <td>
+                <td className="main">
                   {a.code} {a.name}
                 </td>
                 <td>

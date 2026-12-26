@@ -1,9 +1,8 @@
 import { tipFor, type PayStart, type Receipt, type SaleRow, type Visit } from '@ledger/customer-api';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
-import { fmtDate } from '../dates';
-import { fmt } from '../money';
-import { fmtTime } from './Book';
+import { fmtDate, fmtDay, fmtTime } from '../dates';
+import { money } from '../money';
 
 /** The signed-in customer's bills and visits at every shop. A visit is moved on its own shop's page. */
 export function Visits({ slug, onMove }: { slug: string; onMove: (v: Visit) => void }) {
@@ -17,7 +16,7 @@ export function Visits({ slug, onMove }: { slug: string; onMove: (v: Visit) => v
   useEffect(() => void load(), []);
 
   const cancel = (v: Visit) =>
-    confirm(`Cancel ${v.service} on ${fmtDate(v.date)} at ${fmtTime(v.time)}?${v.prepaid ? ` You'll get a full refund of ${fmt(v.prepay_total!)}.` : ''}`) &&
+    confirm(`Cancel ${v.service} on ${fmtDay(v.date)} at ${fmtTime(v.time)}?${v.prepaid ? ` You'll get a full refund of ${money(v.prepay_total!)}.` : ''}`) &&
     api(`/customer/appointments/${v.id}/cancel`, {}).then(load, fail);
   if (!visits) return error ? <p role="alert">{error}</p> : <p className="muted">Loading…</p>;
 
@@ -28,7 +27,7 @@ export function Visits({ slug, onMove }: { slug: string; onMove: (v: Visit) => v
   const line = (v: Visit) => (
     <span>
       <strong>
-        {fmtDate(v.date)} at {fmtTime(v.time)}
+        {fmtDay(v.date)} at {fmtTime(v.time)}
       </strong>
       <br />
       {v.service} with {v.barber} · {v.shop}
@@ -44,7 +43,7 @@ export function Visits({ slug, onMove }: { slug: string; onMove: (v: Visit) => v
         <div key={b.id} className="pay-bill">
           <h2>Your bill at {b.shop}</h2>
           <p className="muted">
-            {fmtDate(b.date)} · {b.barber} · {fmt(b.subtotal)} + GST {fmt(b.tax)}
+            {fmtDate(b.date)} · {b.barber} · {money(b.subtotal)} + GST {money(b.tax)}
           </p>
           {paying === b.id ? (
             <PayBill sale={b} onPaid={() => (setPaying(undefined), load())} />
@@ -106,10 +105,10 @@ export function Visits({ slug, onMove }: { slug: string; onMove: (v: Visit) => v
                 <button
                   className="link"
                   aria-expanded={receipt?.id === x.id}
-                  aria-label={`Receipt for ${fmt(x.total)}, ${fmtDate(x.date)}`}
+                  aria-label={`Receipt for ${money(x.total)}, ${fmtDate(x.date)}`}
                   onClick={() => (receipt?.id === x.id ? setReceipt(undefined) : api<Receipt>(`/customer/sales/${x.id}`).then(setReceipt, fail))}
                 >
-                  {fmt(x.total)}
+                  {money(x.total)}
                 </button>
                 {receipt?.id === x.id && <Lines r={receipt} />}
               </li>
@@ -125,7 +124,7 @@ function Lines({ r }: { r: Receipt }) {
   const row = (label: string, amount: string, key = label) => (
     <tr key={key}>
       <td>{label}</td>
-      <td className="num">{fmt(amount)}</td>
+      <td className="num">{money(amount)}</td>
     </tr>
   );
   return (
@@ -204,7 +203,7 @@ function PayBill({ sale, onPaid }: { sale: SaleRow; onPaid: () => void }) {
       <div ref={box} />
       {error && <p role="alert">{error}</p>}
       <button className="button primary" disabled={!!busy} onClick={pay}>
-        {busy || `Pay ${fmt(form.total)}`}
+        {busy || `Pay ${money(form.total)}`}
       </button>
     </>
   ) : (
@@ -225,7 +224,7 @@ function PayBill({ sale, onPaid }: { sale: SaleRow; onPaid: () => void }) {
       </label>
       {error && <p role="alert">{error}</p>}
       <button className="button primary" disabled={!!busy || !/^\d{1,6}(\.\d{1,2})?$/.test(tip)} onClick={toCard}>
-        {busy || `Continue to payment · ${fmt(total)}`}
+        {busy || `Continue to payment · ${money(total)}`}
       </button>
     </>
   );

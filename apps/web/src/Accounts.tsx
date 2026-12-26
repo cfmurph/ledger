@@ -57,6 +57,9 @@ export function Accounts() {
         <a className="button" href="#/import">
           Import
         </a>
+        <a className="button" href="#/costs">
+          Suggestions
+        </a>
         <button className="button primary" onClick={open}>
           New account
         </button>

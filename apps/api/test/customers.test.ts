@@ -174,6 +174,15 @@ describe('customer visits', () => {
     expect((await c.call('GET', '/customer/shops')).body).toHaveLength(2);
   });
 
+  it('shows a phone-in right away to a customer who is already signed in', async () => {
+    const s = await shop();
+    const email = `regular${Date.now()}@test.dev`;
+    const c = await customer(email);
+    await s.owner('POST', '/appointments', { service_id: s.cut, staff_id: s.ana, date: s.day, time: '10:00', name: 'Reg', phone: '403 555 0101', email });
+    expect((await c.call('GET', '/customer/appointments')).body).toHaveLength(1);
+    expect((await c.call('GET', '/customer/shops')).body).toHaveLength(1);
+  });
+
   it('deletes the account and signs out, keeping the shop bookings', async () => {
     const s = await shop();
     const c = await customer();

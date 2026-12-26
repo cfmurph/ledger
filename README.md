@@ -17,9 +17,32 @@ Production needs a real Postgres 17+: set `DATABASE_URL` (and leave `DB_POOL_MAX
 
 ### Local deployment (for testing)
 
-`docker compose up --build -d` runs the production image with a real Postgres 17 at http://localhost:8090: migrations first (as Fly's release step does), then the app. `SECRET_KEY` and any Stripe or Resend keys come from `apps/api/.env`. Without `RESEND_API_KEY`, emails (sign-in codes too) go to `docker compose logs app`.
+`docker compose up --build -d` runs the production image with a real Postgres 17 at http://localhost:8090: started the way AWS starts it: migrations first, then the app. Any Stripe or Resend keys come from `apps/api/.env`. Without `RESEND_API_KEY`, emails (sign-in codes too) go to `docker compose logs app`.
 
 `node scripts/smoke.mts` then checks it end to end: a new shop sets up, a customer signs in with the emailed code, books, moves and cancels, the barber checks out a visit and the receipt reaches the customer, and another customer can't see any of it. `docker compose down` stops it; add `-v` to wipe its database.
+
+### Going live on AWS
+
+Two separate copies, QA and prod, each with its own network, database and keys. Dev is `pnpm dev` on your computer.
+
+- **QA** updates by itself when `main` changes and its checks pass.
+- **Prod** updates only when you run the "Release to prod" workflow. It takes the exact image QA is running.
+- New migrations run as each version starts. If a version doesn't start, the old one keeps running. The old one is still serving while they run, so a migration mustn't remove something it uses.
+
+Setting it up, in the AWS console (region Canada Central, `ca-central-1`, unless you set the variable `AWS_REGION`):
+
+1. Turn on two-step sign-in for the AWS account's root user, and make yourself an admin user for everything else.
+2. Route 53: register a domain, or add a hosted zone for one you have and point its name servers there.
+3. CloudFormation → Create stack → upload `infra/aws/shared.yaml`, named `ledger-shared`.
+4. GitHub → Settings → Environments: make `qa` and `prod`, and let only the `main` branch use each. Then Secrets and variables → Actions → Variables: add `AWS_ACCOUNT_ID`.
+5. GitHub → Actions → Release to QA → Run workflow. This first run only uploads the image.
+6. CloudFormation → upload `infra/aws/app.yaml`, named `ledger-qa`, with `Env` = `qa`. The database takes a while.
+7. Secrets Manager → `ledger-qa-settings`: add the keys you want, named as in the rest of this README (`STRIPE_SECRET_KEY`, `RESEND_API_KEY`, `EMAIL_FROM`…), then run Release to QA again. Leave `SECRET_KEY` alone. Without `RESEND_API_KEY`, emails, sign-in codes too, go to the `ledger-qa` log in CloudWatch.
+8. For prod: run Release to prod, create the stack `ledger-prod` with `Env` = `prod`, add its keys to `ledger-prod-settings`, and release again.
+
+QA refuses live Stripe keys and QuickBooks production. Never copy real customers into it. The Stripe webhooks are as in steps 6 and 7 below, once for each environment.
+
+Backups: prod can be restored to any minute of the last 35 days (RDS → Restore to point in time, which makes a new database). Try it once before the first real shop. To go back to an older version of the app, run Release to prod with that commit's ID; that doesn't undo migrations.
 
 ### Going live on Fly.io
 
@@ -68,7 +91,7 @@ A new shop has 30 free days, no card needed. After that, or when a payment fails
 ## API
 Sign up (`POST /signup` creates the shop, its owner login and a barber-shop chart of accounts) or sign in (`POST /login`); both set an HttpOnly `sid` session cookie that every other route needs. Barbers (logins the owner gives from Team) may read the team, services and products; everything else is owner-only. The API accepts JSON bodies only.
 
-`POST /signup` · `POST /login` · `POST /logout` · `GET /me` · `GET /company` · `PUT /settings` · `GET|POST /staff` · `PUT /staff/:id` · `POST /staff/:id/login` · `GET|POST /services` · `PUT /services/:id` · `GET|POST /products` · `PUT /products/:id` · `POST /products/:id/receive` · `POST /products/:id/count` · `GET|POST /sales` · `POST /sales/:id/refund` · `GET /appointments?date=` · `POST /appointments/:id/status` · `GET /sales/:id` · `POST /sales/:id/charge` · `GET /stripe/status` · `POST /staff/:id/calendar` · `GET /public/calendar/:token.ics` · `GET /export/quickbooks?from=&to=` · `GET /quickbooks` · `GET /quickbooks/accounts` · `POST /quickbooks/connect|start|send|disconnect` · `GET /billing` · `POST /billing/checkout|portal` (owner only) · `POST /webhooks/stripe-billing` · `POST /stripe/connect` (owner only) · `POST /stripe/reader` · `POST /stripe/simulate-tap` · `POST /webhooks/stripe` · `GET /barbers/statement?from=&to=` · `GET /barbers/pay-period?offset=` · `POST /barbers/:id/pay` (optional `through`) · `POST /barbers/:id/rent/charge` · `POST /barbers/:id/rent/receive` · `GET|POST /close` · `GET /reports/gst?from=&to=` · `POST /reports/gst/pay` · `POST /expenses` (needs a `key` UUID) · `GET /books` · `GET|POST /bills` (needs a `key` UUID) · `POST /bills/:id/pay` · `POST /bills/:id/void` · `POST /barbers/:id/payroll` (needs a `key` UUID) · `GET|POST /payroll/remittance` · `GET /reports/tax-pack?year=` · `PUT /accounts/:id/tax-line` · `GET|PUT /partners` · `GET|POST /users` · `PUT|DELETE /users/:id` · `DELETE /users/:id/2fa` · `POST /password/forgot` · `POST /password/reset` · `POST /password/change` · `GET /2fa` · `POST /2fa/setup|enable|disable|backup-codes` · `POST /customer/code` · `POST /customer/verify` · `POST /customer/logout` · `GET|PUT|DELETE /customer/me` · `GET|POST /customer/shops` · `GET /customer/appointments` · `POST /customer/appointments/:id/cancel|move` · `GET /customer/sales` · `GET /customer/sales/:id` · `POST /customer/push-token` · `POST /customer/sales/:id/pay` · `POST /sales/:id/send-to-phone` · `GET|POST /accounts` · `GET|POST /entries` · `POST /entries/:id/post` · `POST /entries/:id/reverse` · `PUT /period-lock` · `GET /reports/trial-balance` · `GET /reports/pnl?from=&to=` · `GET /reports/monthly?year=` · `GET /reports/balance-sheet?asOf=` · `POST /import/accounts` · `POST /import/entries`
+`POST /signup` · `POST /login` · `POST /logout` · `GET /me` · `GET /company` · `PUT /settings` · `GET|POST /staff` · `PUT /staff/:id` · `POST /staff/:id/login` · `GET|POST /services` · `PUT /services/:id` · `GET|POST /products` · `PUT /products/:id` · `POST /products/:id/receive` · `POST /products/:id/count` · `GET|POST /sales` · `POST /sales/:id/refund` · `GET /appointments?date=` · `POST /appointments/:id/status` · `GET /sales/:id` · `POST /sales/:id/charge` · `GET /stripe/status` · `POST /staff/:id/calendar` · `GET /public/calendar/:token.ics` · `GET|POST /accounts/suggested` · `GET /export/quickbooks?from=&to=` · `GET /billing` · `POST /billing/checkout|portal` (owner only) · `POST /webhooks/stripe-billing` · `POST /stripe/connect` (owner only) · `POST /stripe/reader` · `POST /stripe/simulate-tap` · `POST /webhooks/stripe` · `GET /barbers/statement?from=&to=` · `GET /barbers/pay-period?offset=` · `POST /barbers/:id/pay` (optional `through`) · `POST /barbers/:id/rent/charge` · `POST /barbers/:id/rent/receive` · `GET|POST /close` · `GET /reports/gst?from=&to=` · `POST /reports/gst/pay` · `POST /expenses` (needs a `key` UUID) · `GET /purchases?year=` · `GET|POST /entries/:id/receipts` · `PUT /entries/:id/supplier-gst` · `GET /receipts/:id/file` · `DELETE /receipts/:id` · `GET /books` · `GET|POST /bills` (needs a `key` UUID) · `POST /bills/:id/pay` · `POST /bills/:id/void` · `POST /barbers/:id/payroll` (needs a `key` UUID) · `GET|POST /payroll/remittance` · `GET /renter-ei?month=` · `POST /barbers/:id/ei` · `POST /renter-ei/:id/undo` · `GET /reports/tax-pack?year=` · `PUT /accounts/:id/tax-line` · `GET|PUT /partners` · `GET|POST /users` · `PUT|DELETE /users/:id` · `DELETE /users/:id/2fa` · `POST /password/forgot` · `POST /password/reset` · `POST /password/change` · `GET /2fa` · `POST /2fa/setup|enable|disable|backup-codes` · `POST /customer/code` · `POST /customer/verify` · `POST /customer/logout` · `GET|PUT|DELETE /customer/me` · `GET|POST /customer/shops` · `GET /customer/appointments` · `POST /customer/appointments/:id/cancel|move` · `GET /customer/sales` · `GET /customer/sales/:id` · `POST /customer/push-token` · `POST /customer/sales/:id/pay` · `POST /sales/:id/send-to-phone` · `GET|POST /accounts` · `GET|POST /entries` · `POST /entries/:id/post` · `POST /entries/:id/reverse` · `PUT /period-lock` · `GET /reports/trial-balance` · `GET /reports/pnl?from=&to=` · `GET /reports/monthly?year=` · `GET /reports/balance-sheet?asOf=` · `POST /import/accounts` · `POST /import/entries`
 
 ## Barber shop
 - **Checkout** rings up services and products for one barber, adds a tip and takes cash. The API prices every sale from the catalog. Tax is rounded half-up once per sale, and tips are never taxed. Each paid sale posts one entry (`external_id sale:<id>`):
@@ -104,11 +127,21 @@ Sign up (`POST /signup` creates the shop, its owner login and a barber-shop char
   - **Monthly cap on the shop's cut** (Team, commission barbers): the shop keeps its share (100% − their commission %) until it reaches the cap in a calendar month; then the barber keeps 100% until the 1st. Every payment type counts. Each paid sale stores its commission, so the month's total is a sum. A refund doesn't recalculate commission already paid on later sales that month.
   - Booth rent is charged once a month (`rent:<barber>:<yyyy-mm>`). It's received in cash, by transfer, or kept back from earnings.
   - Commission and hourly barbers are employees, so they're paid through **Run payroll**. Gross pay is what they're owed (commission and tips) plus hours × rate. The owner copies CPP, CPP2, EI and income tax from CRA's Payroll Deductions Online Calculator, and the app adds the employer's share (CPP matched, EI × 1.4). Each pay run is kept for T4 totals.
-  - The **Owing to CRA** card totals payroll deductions until they're recorded as remitted. The app doesn't calculate deductions or annual maximums itself.
+  - **EI for chair renters:** the CRA treats a barbershop or salon as the employer, for EI only, of self-employed barbers and hairdressers who rent a chair, and it pays both shares. Barber pay → EI for chair renters works it out a month at a time.
+    - A month covers the Sunday-to-Saturday weeks that end in it, and can be recorded once the last one is over.
+    - Without the renter's expenses, a week's insurable earnings are days worked × 1/390 of the yearly maximum, at most 1/78. With them, it's earnings less expenses. The yearly maximum applies either way. Days and total earnings are filled in from Ledger's sales and finished visits, for the owner to check.
+    - It posts Dr Employer CPP and EI / Cr EI payable (`renterei:<barber>:<yyyy-mm>:<uuid>`), so it joins **Owing to the CRA**. Undo reverses it.
+    - Rates (outside Quebec) are in `apps/api/src/shop/renter-ei.ts`; add each new year's there.
+    - Turn it off in Team for a renter who doesn't do hair.
+  - The **Owing to the CRA** card totals payroll deductions until they're recorded as remitted. The app doesn't calculate deductions or annual maximums itself.
 - **GST (Alberta, 5%):**
   - New shops start at a 5% GST rate, and services are GST-taxable by default.
   - Add the GST number and filing period in Settings. Once it's set, booth rent is charged with GST.
   - GST paid on stock deliveries and expenses (New → Expense) is tracked as input tax credits (account 1410).
+  - **Receipts:** a photo or PDF can go on any expense or bill, when recording it or later in Books → Receipts, which lists what's missing.
+    - The supplier's GST number is asked for once a purchase with GST reaches $100, when the CRA wants it before the GST is claimed back.
+    - Photos are shrunk in the browser, which also drops their location. Files are checked by their contents, up to 5 MB each and 10 per purchase.
+    - They're stored in the database, so its backups cover them. A receipt can't be removed once its period is locked.
   - Reports → GST Return shows lines 101, 105, 108 and 109 for any period. "Record as filed" clears the period's GST and posts the payment or refund to checking, once per period.
 - **Who can sign in** (Settings):
   - The **owner** made the shop.
@@ -131,7 +164,7 @@ Sign up (`POST /signup` creates the shop, its owner login and a barber-shop char
 - **Year-end tax pack** (Reports → Year-end Tax Pack), for one calendar year:
   - **T2125:** income, cost of goods sold (opening inventory, purchases, closing inventory) and expenses by line. Each account's line is set at the bottom of the page; unset accounts count as other income or other expenses. Net income matches the P&L.
   - **Owner shares:** a sole owner by default. When a partner joins, set everyone's shares from the start date, and each day's profit is split by the shares in force that day.
-  - **T4 totals** per employee from the pay runs, plus the employer's CPP and EI. SINs aren't stored.
+  - **T4 totals** per employee from the pay runs, plus the employer's CPP and EI. SINs aren't stored. Chair renters get their own list (code 83, boxes 18 and 24, code 13), and the loose ends name any month missing their EI.
   - GST returns recorded, booth-renter totals, and a list of loose ends (payroll still owing, unfiled GST, no December stock count, unmapped accounts).
   - Every section downloads as CSV, and the page prints. Nothing is e-filed.
 - **Close the day** shows what the cash drawer should hold (opening + cash in − cash out). The counted difference posts to Cash over/short.

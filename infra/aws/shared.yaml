@@ -1,0 +1,118 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Ledger - what QA and prod share. Create once, as the stack "ledger-shared". Holds the images, GitHub's access and a spending alert.
+
+Parameters:
+  GitHubRepo:
+    Type: String
+    Default: cfmurph/ledger
+  AlertEmail:
+    Type: String
+    Description: Gets an email when AWS spending nears the monthly budget
+  MonthlyBudget:
+    Type: Number
+    Default: 150
+    Description: US dollars, for the whole AWS account. A warning only - it doesn't stop anything.
+
+Resources:
+  Images:
+    Type: AWS::ECR::Repository
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      RepositoryName: ledger
+      ImageScanningConfiguration: { ScanOnPush: true }
+      # The first two rules match, and so protect, the images in use; the third clears out old ones.
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {"rules": [
+            {"rulePriority": 1, "selection": {"tagStatus": "tagged", "tagPrefixList": ["prod"], "countType": "imageCountMoreThan", "countNumber": 5}, "action": {"type": "expire"}},
+            {"rulePriority": 2, "selection": {"tagStatus": "tagged", "tagPrefixList": ["qa"], "countType": "imageCountMoreThan", "countNumber": 5}, "action": {"type": "expire"}},
+            {"rulePriority": 3, "selection": {"tagStatus": "any", "countType": "imageCountMoreThan", "countNumber": 50}, "action": {"type": "expire"}}
+          ]}
+
+  # GitHub Actions signs in with a short-lived token, so no AWS keys are stored in GitHub.
+  GitHub:
+    Type: AWS::IAM::OIDCProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+
+  ImageAccess:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - { Effect: Allow, Action: 'ecr:GetAuthorizationToken', Resource: '*' }
+          - Effect: Allow
+            Action:
+              - ecr:BatchCheckLayerAvailability
+              - ecr:BatchGetImage
+              - ecr:CompleteLayerUpload
+              - ecr:GetDownloadUrlForLayer
+              - ecr:InitiateLayerUpload
+              - ecr:PutImage
+              - ecr:UploadLayerPart
+            Resource: !GetAtt Images.Arn
+
+  # Each role only works from its own GitHub environment and only touches its own service.
+  QaRelease:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: ledger-release-qa
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Federated: !Ref GitHub }
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !Sub repo:${GitHubRepo}:environment:qa
+      ManagedPolicyArns: [!Ref ImageAccess]
+      Policies:
+        - PolicyName: release
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ['ecs:DescribeServices', 'ecs:UpdateService']
+                Resource: !Sub arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:service/ledger-qa/ledger-qa
+
+  ProdRelease:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: ledger-release-prod
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Federated: !Ref GitHub }
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !Sub repo:${GitHubRepo}:environment:prod
+      ManagedPolicyArns: [!Ref ImageAccess]
+      Policies:
+        - PolicyName: release
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ['ecs:DescribeServices', 'ecs:UpdateService']
+                Resource: !Sub arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:service/ledger-prod/ledger-prod
+
+  Budget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: { Amount: !Ref MonthlyBudget, Unit: USD }
+      NotificationsWithSubscribers:
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 80 }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+        - Notification: { NotificationType: FORECASTED, ComparisonOperator: GREATER_THAN, Threshold: 100 }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]

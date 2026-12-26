@@ -1,7 +1,7 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { api, type Product } from './api';
 import { Products } from './Catalog';
-import { fmt, fromUnits, toUnits } from './money';
+import { money, fromUnits, toUnits } from './money';
 import { toast } from './ui';
 
 type Mode = { product: Product; kind: 'receive' | 'count'; reload: () => void };
@@ -45,8 +45,8 @@ export function Inventory() {
               </>
             ),
           },
-          { label: 'Avg cost', num: true, cell: (p) => fmt(p.avg_cost) },
-          { label: 'Stock value', num: true, cell: (p) => fmt(fromUnits((toUnits(p.avg_cost) ?? 0n) * BigInt(Math.max(p.on_hand, 0)))) },
+          { label: 'Avg cost', num: true, cell: (p) => money(p.avg_cost) },
+          { label: 'Stock value', num: true, cell: (p) => money(fromUnits((toUnits(p.avg_cost) ?? 0n) * BigInt(Math.max(p.on_hand, 0)))) },
         ]}
         actions={(p, reload) => (
           <>

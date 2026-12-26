@@ -25,3 +25,21 @@ jobs:
       # Runs the migrations, then the API and web tests, against an in-memory Postgres (PGlite): no database service needed.
       - run: pnpm test
       - run: pnpm --filter web build
+
+  # The production image, started as on AWS against a real Postgres, then a shop and a customer use it.
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: pipx run cfn-lint infra/aws/*.yaml
+      - run: docker compose up --build -d
+        env:
+          SECRET_KEY: checks-only
+      - run: curl -sf --retry 60 --retry-delay 2 --retry-all-errors http://localhost:8090/api/
+      - run: node scripts/smoke.mts
+      - if: failure()
+        run: docker compose logs
