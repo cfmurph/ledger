@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { buildApp } from './app.js';
 import { sendReminders } from './notify.js';
+import { sendAllToQuickBooks } from './qbo.js';
 
 // Local secrets (STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET) live in apps/api/.env, which git ignores.
 if (existsSync('.env')) process.loadEnvFile('.env');
@@ -23,3 +24,8 @@ for (let i = 0; ; i++) {
 const remind = () => sendReminders(app.log).catch((err) => app.log.error(err, 'reminders failed'));
 void remind();
 setInterval(remind, 10 * 60_000);
+
+// Finished days to QuickBooks: checked every hour, so each shop's day goes soon after its own midnight.
+const quickbooks = () => sendAllToQuickBooks(app.log).catch((err) => app.log.error(err, 'QuickBooks failed'));
+void quickbooks();
+setInterval(quickbooks, 60 * 60_000);

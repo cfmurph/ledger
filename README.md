@@ -64,6 +64,13 @@ Check it: `https://<your domain>/api/` answers `{"status":"ok"}`, `/` is the sta
 
 Set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` and `TWILIO_FROM` (a phone number, or an `MG…` messaging service). A shop then turns texts on in Settings, and only customers who tick the box get one. You pay Twilio for every shop's texts.
 
+### QuickBooks Online
+
+1. Make an app at developer.intuit.com with the Accounting scope, and add the redirect address `https://<your domain>/api/quickbooks/callback`.
+2. Set `QBO_CLIENT_ID` and `QBO_CLIENT_SECRET`. It talks to Intuit's sandbox until `QBO_ENV=production`, which needs Intuit's production keys.
+
+Owners connect under Reports, check where each account goes, and Ledger then sends one journal entry for each finished day. Every posted entry goes exactly once; one posted late into a sent day goes in a second entry for that day. Changing `SECRET_KEY` disconnects everyone, since it seals the tokens.
+
 ### Charging shops
 
 Shops pay for Ledger through Stripe Billing, on the platform's own Stripe account. It stays off, and everything is free, until both prices below are set.
