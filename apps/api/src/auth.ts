@@ -297,7 +297,7 @@ export function authRoutes(app: FastifyInstance) {
     return { enabled: true, backupCodes }; // shown once; only their hashes are kept
   });
 
-  app.post('/2fa/disable', async (req) => {
+  app.post('/2fa/disable', { config: { rateLimit: tight } }, async (req) => {
     const s = signedIn(req);
     const b = code.parse(req.body);
     if (!(await secondStep(s.userId, b.code))) throw httpError(400, "that code didn't work");

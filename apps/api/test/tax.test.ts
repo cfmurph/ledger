@@ -49,6 +49,41 @@ describe('GST', () => {
   });
 });
 
+describe('entries reversed in the journal', () => {
+  it("leaves a reversed pay run off the T4, and a reversed GST return out of the next one's numbers", async () => {
+    const s = await signup(app);
+    const call = caller(app, s.cookie);
+    const sam = (await call('POST', '/staff', { name: 'Sam', pay_type: 'hourly', hourly_rate: '20' })).body.id;
+    const cut = (await call('POST', '/services', { name: 'Cut', minutes: 30, price: '40' })).body.id;
+    await call('POST', '/sales', { staff_id: sam, items: [{ service_id: cut }], method: 'cash' }); // GST 2.00
+    const today = (await call('GET', '/close')).body.date as string;
+    const reverse = (entry: string) => call('POST', `/entries/${entry}/reverse`, { date: today });
+
+    const wrong = (await call('POST', `/barbers/${sam}/payroll`, { key: crypto.randomUUID(), paid_from: 'cash', hours: '10' })).body;
+    expect((await reverse(wrong.entry_id)).status).toBe(201);
+    await call('POST', `/barbers/${sam}/payroll`, { key: crypto.randomUUID(), paid_from: 'cash', hours: '1' });
+    expect((await call('GET', `/reports/tax-pack?year=${today.slice(0, 4)}`)).body.t4).toEqual([expect.objectContaining({ name: 'Sam', box14: '20.0000' })]);
+
+    const period = { from: `${today.slice(0, 7)}-01`, to: today };
+    const get = async () => (await call('GET', `/reports/gst?from=${period.from}&to=${period.to}`)).body;
+    expect((await reverse((await call('POST', '/reports/gst/pay', period)).body.id)).status).toBe(201);
+    expect(await get()).toMatchObject({ line105: '2.0000', paid: null });
+    expect((await call('POST', '/reports/gst/pay', period)).status).toBe(201); // recorded again
+    expect(await get()).toMatchObject({ line105: '2.0000', paid: { date: today } });
+    expect((await call('GET', `/reports/tax-pack?year=${today.slice(0, 4)}`)).body.gst).toHaveLength(1);
+  });
+
+  it("won't reverse a sale's entry: that needs a refund", async () => {
+    const s = await signup(app);
+    const call = caller(app, s.cookie);
+    const ana = (await call('POST', '/staff', { name: 'Ana', pay_type: 'hourly' })).body.id;
+    const cut = (await call('POST', '/services', { name: 'Cut', minutes: 30, price: '40' })).body.id;
+    const sale = (await call('POST', '/sales', { staff_id: ana, items: [{ service_id: cut }], method: 'cash' })).body;
+    expect((await call('POST', `/entries/${sale.entry_id}/reverse`, { date: sale.date })).status).toBe(400);
+    expect((await call('POST', `/sales/${sale.id}/refund`)).body.status).toBe('refunded');
+  });
+});
+
 describe('year-end tax pack', () => {
   it('splits by percent shares to the cent, the last partner taking the leftover', () => {
     const u = (xs: { amount: bigint }[]) => xs.map((x) => Number(x.amount) / 10000);

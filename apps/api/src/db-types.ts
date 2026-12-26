@@ -214,6 +214,48 @@ export interface PushTokens {
   updated_at: Generated<Timestamp>;
 }
 
+export interface QboAccounts {
+  account_id: Int8;
+  qbo_id: string;
+  realm_id: string;
+  tenant_id: Int8;
+}
+
+export interface QboBatchEntries {
+  batch_id: Int8;
+  entry_id: Int8;
+  realm_id: string;
+}
+
+export interface QboBatches {
+  created_at: Generated<Timestamp>;
+  date: string;
+  id: Generated<Int8>;
+  qbo_id: string | null;
+  realm_id: string;
+  tenant_id: Int8;
+}
+
+export interface QboConnections {
+  access_expires_at: Timestamp;
+  access_token: string;
+  active: Generated<boolean>;
+  created_at: Generated<Timestamp>;
+  error: string | null;
+  last_sent_at: Timestamp | null;
+  realm_id: string;
+  refresh_token: string;
+  start_date: string;
+  tenant_id: Int8;
+}
+
+export interface QboStates {
+  expires_at: Timestamp;
+  start_date: string;
+  state_hash: string;
+  tenant_id: Int8;
+}
+
 export interface ReceiptFiles {
   data: Buffer;
   receipt_id: Int8;
@@ -230,20 +272,6 @@ export interface Receipts {
   type: string;
 }
 
-export interface SaleLines {
-  amount: Numeric;
-  id: Generated<Int8>;
-  name: string;
-  product_id: Int8 | null;
-  qty: number;
-  sale_id: Int8;
-  service_id: Int8 | null;
-  taxable: boolean;
-  tenant_id: Generated<Int8>;
-  unit_cost: Numeric | null;
-  unit_price: Numeric;
-}
-
 export interface RenterEi {
   basis: string;
   created_at: Generated<Timestamp>;
@@ -258,6 +286,36 @@ export interface RenterEi {
   staff_id: Int8;
   tenant_id: Generated<Int8>;
   undone: Generated<boolean>;
+}
+
+export interface RenterEiActive {
+  basis: string | null;
+  created_at: Timestamp | null;
+  days: number | null;
+  employer_premium: Numeric | null;
+  entry_id: Int8 | null;
+  gross: Numeric | null;
+  id: Int8 | null;
+  insurable: Numeric | null;
+  month: string | null;
+  premium: Numeric | null;
+  staff_id: Int8 | null;
+  tenant_id: Int8 | null;
+  undone: boolean | null;
+}
+
+export interface SaleLines {
+  amount: Numeric;
+  id: Generated<Int8>;
+  name: string;
+  product_id: Int8 | null;
+  qty: number;
+  sale_id: Int8;
+  service_id: Int8 | null;
+  taxable: boolean;
+  tenant_id: Generated<Int8>;
+  unit_cost: Numeric | null;
+  unit_price: Numeric;
 }
 
 export interface Sales {
@@ -403,9 +461,15 @@ export interface DB {
   products: Products;
   purchase_details: PurchaseDetails;
   push_tokens: PushTokens;
+  qbo_accounts: QboAccounts;
+  qbo_batch_entries: QboBatchEntries;
+  qbo_batches: QboBatches;
+  qbo_connections: QboConnections;
+  qbo_states: QboStates;
   receipt_files: ReceiptFiles;
   receipts: Receipts;
   renter_ei: RenterEi;
+  renter_ei_active: RenterEiActive;
   sale_lines: SaleLines;
   sales: Sales;
   schema_migrations: SchemaMigrations;

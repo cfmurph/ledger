@@ -12,6 +12,7 @@ import { billRoutes } from './bills.js';
 import { bookingRoutes } from './book.js';
 import { customerRoutes } from './customers.js';
 import { payRoutes } from './pay.js';
+import { qboRoutes } from './qbo.js';
 import { renterEiRoutes } from './renter-ei.js';
 import { suggestedRoutes } from './suggested.js';
 import { taxRoutes } from './tax.js';
@@ -104,6 +105,7 @@ export function buildApp(opts: { logger?: boolean; web?: string; trustProxy?: bo
     suggestedRoutes(app);
     connectionRoutes(app);
     receiptRoutes(app);
+    qboRoutes(app);
 
     app.get('/me', (req) => ({ ...req.session }));
 
@@ -243,7 +245,12 @@ export function buildApp(opts: { logger?: boolean; web?: string; trustProxy?: bo
       const { id: entryId } = IdParams.parse(req.params);
       // Date is required: the DB's current_date is UTC, which is already "tomorrow" in the evening in the Americas.
       const b = z.object({ date }).parse(req.body);
-      const { rows } = await run(req, (trx) => sql<{ id: string }>`select reverse_entry(${entryId}, ${b.date}::date) as id`.execute(trx));
+      const { rows } = await run(req, async (trx) => {
+        // Reversing only the entry would leave the sale paid, the customer not refunded and the stock wrong.
+        const sale = await trx.selectFrom('sales').select('id').where('entry_id', '=', entryId).executeTakeFirst();
+        if (sale) throw httpError(400, `this entry is sale #${sale.id}; refund it in Checkout instead`);
+        return sql<{ id: string }>`select reverse_entry(${entryId}, ${b.date}::date) as id`.execute(trx);
+      });
       return reply.code(201).send(rows[0]);
     });
 

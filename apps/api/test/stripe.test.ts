@@ -55,6 +55,17 @@ describe('Stripe webhooks', () => {
     expect((await s.call('GET', '/entries')).body.filter((e: { source: string }) => e.source === 'shop')).toHaveLength(1);
   });
 
+  it('books a late payment on the day it is paid, even once the day it was rung up is locked', async () => {
+    const pi = `pi_${Date.now()}_late`;
+    const s = await cardSale(pi);
+    const today = (await s.call('GET', '/close')).body.date as string;
+    const before = (days: number) => new Date(Date.parse(today) - days * 86400000).toISOString().slice(0, 10);
+    await sql`update sales set date = ${before(3)} where id = ${s.sale.id}`.execute(db);
+    expect((await s.call('PUT', '/period-lock', { lockedThrough: before(1) })).status).toBe(200);
+    expect(await send('payment_intent.succeeded', { id: pi, object: 'payment_intent', amount_received: 9563 })).toBe(200);
+    expect((await s.call('GET', `/sales/${s.sale.id}`)).body).toMatchObject({ status: 'paid', date: today });
+  });
+
   it('refuses a bad signature, a wrong amount, and ignores payments that are not ours', async () => {
     const pi = `pi_${Date.now()}_b`;
     const s = await cardSale(pi);
