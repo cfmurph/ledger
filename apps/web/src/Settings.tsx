@@ -1,11 +1,14 @@
 import QRCode from 'qrcode';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, type Company, type Me } from './api';
+import { ShopTypeSelect } from './ShopTypeSelect';
 import { PageHeader, toast } from './ui';
+import { useWords } from './words';
 
 const zones = Intl.supportedValuesOf('timeZone');
 
 export function Settings({ company, me, onSaved }: { company: Company; me: Me; onSaved: () => void }) {
+  const { workers } = useWords();
   const [error, setError] = useState('');
 
   async function save(e: FormEvent<HTMLFormElement>) {
@@ -13,7 +16,7 @@ export function Settings({ company, me, onSaved }: { company: Company; me: Me; o
     const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
     try {
       // A setting, not money: float percent → 5-place fraction is exact enough (8.25 → 0.08250).
-      await api('/settings', { name: f.name, timezone: f.timezone, salesTaxRate: (Number(f.tax) / 100).toFixed(5), gstNumber: f.gstNumber, gstPeriod: f.gstPeriod, payPeriodStart: f.payPeriodStart }, 'PUT');
+      await api('/settings', { name: f.name, timezone: f.timezone, salesTaxRate: (Number(f.tax) / 100).toFixed(5), gstNumber: f.gstNumber, gstPeriod: f.gstPeriod, payPeriodStart: f.payPeriodStart, shopType: f.shopType }, 'PUT');
       setError('');
       toast('Settings saved.');
       onSaved();
@@ -30,6 +33,10 @@ export function Settings({ company, me, onSaved }: { company: Company; me: Me; o
           <label className="field">
             Shop name
             <input name="name" defaultValue={company.name} required />
+          </label>
+          <label className="field">
+            Kind of shop
+            <ShopTypeSelect defaultValue={company.shop_type} />
           </label>
           <label className="field">
             Time zone
@@ -57,7 +64,7 @@ export function Settings({ company, me, onSaved }: { company: Company; me: Me; o
           </label>
           <p className="muted">Once registered for GST, booth rent is charged with GST. Register once taxable sales pass $30,000 in four quarters in a row.</p>
           <label className="field">
-            Pay barbers every 2 weeks, starting
+            Pay {workers} every 2 weeks, starting
             <input name="payPeriodStart" type="date" defaultValue={company.pay_period_start ?? ''} />
           </label>
           <p className="muted">The first day of any pay period; payday is the day after each period ends. Leave it empty to pay whenever you choose.</p>
@@ -212,6 +219,7 @@ type Login = { id: string; email: string; role: Me['role']; staff_id: string | n
 
 /** Who can sign in: admins manage the shop like the owner; barbers see only their own calendar, sales and pay. */
 function Logins({ me }: { me: Me }) {
+  const { worker, Worker, Workers } = useWords();
   const [logins, setLogins] = useState<Login[]>([]);
   const [error, setError] = useState('');
   const load = () => api<Login[]>('/users').then(setLogins, (e: Error) => setError(e.message));
@@ -240,7 +248,7 @@ function Logins({ me }: { me: Me }) {
   return (
     <section className="card">
       <h2>Who can sign in</h2>
-      <p className="muted">Admins can do everything you can. Barbers see only their own calendar, sales and pay. Give a barber a sign-in from Team.</p>
+      <p className="muted">Admins can do everything you can. {Workers} see only their own calendar, sales and pay. Give a {worker} a sign-in from Team.</p>
       {error && <p role="alert">{error}</p>}
       <table className="list-table">
         <tbody>
@@ -257,10 +265,10 @@ function Logins({ me }: { me: Me }) {
                     aria-label={`Role for ${u.email}`}
                     value={u.role}
                     disabled={u.id === me.userId}
-                    onChange={(e) => act(api(`/users/${u.id}`, { role: e.target.value }, 'PUT'), `${u.email} is now ${e.target.value === 'admin' ? 'an admin' : 'a barber'}.`)}
+                    onChange={(e) => act(api(`/users/${u.id}`, { role: e.target.value }, 'PUT'), `${u.email} is now ${e.target.value === 'admin' ? 'an admin' : `a ${worker}`}.`)}
                   >
                     <option value="admin">Admin</option>
-                    {u.staff_id && <option value="barber">Barber (own data only)</option>}
+                    {u.staff_id && <option value="barber">{Worker} (own data only)</option>}
                   </select>
                 )}
               </td>

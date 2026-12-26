@@ -455,7 +455,7 @@ export function TaxPack() {
               ))}
             </tbody>
           </table>
-          <p className="muted">Ask your accountant whether these need T4A slips or EI under the barber rules.</p>
+          <p className="muted">Ask your accountant whether these need T4A slips or EI under CRA's barber and hairdresser rules.</p>
         </section>
       )}
 

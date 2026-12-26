@@ -157,7 +157,9 @@ export function run<T>(req: FastifyRequest, fn: (trx: Transaction<DB>) => Promis
 
 const email = z.string().trim().toLowerCase().pipe(z.email());
 const password = z.string().min(8).max(200);
-const Signup = z.object({ shop: z.string().trim().min(1).max(100), email, password, timezone: z.string().min(1).max(64) });
+/** Kinds of shop. The staff app's words for each are in apps/web/src/words.ts. */
+export const ShopType = z.enum(['barber', 'hair_salon']);
+const Signup = z.object({ shop: z.string().trim().min(1).max(100), email, password, timezone: z.string().min(1).max(64), shopType: ShopType.default('barber') });
 const Login = z.object({ email, password: z.string(), code: z.string().trim().max(20).optional() });
 const code = z.object({ code: z.string().trim().max(20) });
 
@@ -178,7 +180,7 @@ export function authRoutes(app: FastifyInstance) {
     const user = await db.transaction().execute(async (trx) => {
       const t = await trx
         .insertInto('tenants')
-        .values({ name: b.shop, slug: slugify(b.shop), timezone: b.timezone, sales_tax_rate: '0.05' }) // Alberta: 5% GST
+        .values({ name: b.shop, slug: slugify(b.shop), timezone: b.timezone, shop_type: b.shopType, sales_tax_rate: '0.05' }) // Alberta: 5% GST
         .returning('id')
         .executeTakeFirstOrThrow();
       await sql`select set_config('app.tenant_id', ${t.id}, true), set_config('app.actor', 'signup', true)`.execute(trx);

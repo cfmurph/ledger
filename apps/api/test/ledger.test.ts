@@ -70,6 +70,11 @@ describe('sign-in', () => {
     const { cookie } = await signup(app);
     const res = await call(cookie, 'PUT', '/settings', { name: 'Fade Co', timezone: 'America/Denver', salesTaxRate: '0.0825' });
     expect(res.body).toMatchObject({ name: 'Fade Co', timezone: 'America/Denver', sales_tax_rate: '0.08250' });
+    expect(res.body.shop_type).toBe('barber'); // the default
+    const salon = { name: 'Fade Co', timezone: 'America/Denver', salesTaxRate: '0.0825', shopType: 'hair_salon' };
+    expect((await call(cookie, 'PUT', '/settings', salon)).body.shop_type).toBe('hair_salon');
+    expect((await call(cookie, 'PUT', '/settings', { ...salon, shopType: undefined })).body.shop_type).toBe('hair_salon'); // left out: unchanged
+    expect((await call(cookie, 'PUT', '/settings', { ...salon, shopType: 'bakery' })).status).toBe(400);
     expect((await call(cookie, 'PUT', '/settings', { name: 'x', timezone: 'Mars/Base', salesTaxRate: '0' })).status).toBe(400);
   });
 });

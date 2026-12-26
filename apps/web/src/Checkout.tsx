@@ -2,12 +2,14 @@ import { useEffect, useState } from 'react';
 import { api, type Company, type Me, type Product, type Sale, type Service, type Staff } from './api';
 import { fmt, fromUnits, sum, timesRate, toUnits } from './money';
 import { Empty, PageHeader, toast } from './ui';
+import { useWords } from './words';
 
 type Item = { key: string; service_id?: string; product_id?: string; name: string; price: string; taxable: boolean; qty: number };
 const tipPresets = ['0', '15', '20', '25'];
 
 /** Ring up services and products for one barber, add a tip, take payment. */
 export function Checkout({ me, company, prefill }: { me: Me; company: Company; prefill?: { staff?: string; service?: string; customer?: string; appointment?: string } }) {
+  const { worker, Worker } = useWords();
   const [staff, setStaff] = useState<Staff[]>([]);
   const [services, setServices] = useState<Service[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
@@ -155,9 +157,9 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
         <section className="card ticket" aria-label="Current sale">
           {owner && (
             <label className="field">
-              Barber
+              {Worker}
               <select value={barber} onChange={(e) => setBarber(e.target.value)}>
-                <option value="">Choose a barber</option>
+                <option value="">Choose a {worker}</option>
                 {staff.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.name}
@@ -279,7 +281,7 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
             <thead>
               <tr>
                 <th>Sale</th>
-                <th>Barber</th>
+                <th>{Worker}</th>
                 <th>Items</th>
                 <th>Paid</th>
                 <th className="num">Total</th>

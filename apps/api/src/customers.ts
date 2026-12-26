@@ -266,7 +266,7 @@ export function customerRoutes(app: FastifyInstance) {
     const old = await changeable(c, apptId);
     if (!old) throw httpError(404, 'visit not found, cancelled, started or already checked out');
     const prepay = await prepayOf(apptId);
-    if (prepay && b.staff_id && b.staff_id !== old.staff_id) throw httpError(400, 'a prepaid visit stays with its barber; cancel it for a refund and book again');
+    if (prepay && b.staff_id && b.staff_id !== old.staff_id) throw httpError(400, 'a prepaid visit stays with the person you booked; cancel it for a refund and book again');
     return withTenant(old.tenant_id, 'public', async (trx) => {
       await trx.updateTable('appointments').set({ status: 'cancelled' }).where('id', '=', apptId).execute();
       const slot = { ...b, staff_id: b.staff_id ?? old.staff_id, service_id: old.service_id, name: old.customer_name, phone: old.phone, email: old.email ?? '' };

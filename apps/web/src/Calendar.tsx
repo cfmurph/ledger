@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, type Appointment, type Company, type Me, type Service, type Staff } from './api';
 import { fmtDate } from './dates';
 import { Empty, PageHeader, toast } from './ui';
+import { useWords } from './words';
 
 const ROW = 30; // px per 15 minutes; keep .cal-col's hour lines (4 × ROW) in step
 const min = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
@@ -12,6 +13,7 @@ const shiftDay = (d: string, n: number) => {
 
 /** One day of bookings, a column per barber. Barbers see only their own column. */
 export function Calendar({ me, company, date }: { me: Me; company: Company; date?: string }) {
+  const { workers } = useWords();
   const [staff, setStaff] = useState<Staff[]>([]);
   const [day, setDay] = useState(date ?? '');
   const [appts, setAppts] = useState<Appointment[]>();
@@ -79,7 +81,7 @@ export function Calendar({ me, company, date }: { me: Me; company: Company; date
       </dialog>
 
       {!staff.length ? (
-        <Empty title="No barbers yet">{me.role !== 'barber' && <a href="#/team">Add your team and their hours</a>}</Empty>
+        <Empty title={`No ${workers} yet`}>{me.role !== 'barber' && <a href="#/team">Add your team and their hours</a>}</Empty>
       ) : (
         <section className="card flush calendar" style={{ gridTemplateColumns: `56px repeat(${staff.length}, minmax(140px, 1fr))` }}>
           <div className="cal-head" />
@@ -155,6 +157,7 @@ type Slot = { time: string; staff_id: string };
 
 /** Books a phone-in or walk-in: service, barber (or anyone), a free time, then who. Customers book themselves in the app. */
 function BookCustomer({ slug, staff, day, onClose, onBooked }: { slug: string; staff: Staff[]; day: string; onClose: () => void; onBooked: (day: string) => void }) {
+  const { Worker } = useWords();
   const [services, setServices] = useState<Service[]>([]);
   const [service, setService] = useState('');
   const [barber, setBarber] = useState(staff.length === 1 ? staff[0].id : ''); // a barber books themselves
@@ -201,7 +204,7 @@ function BookCustomer({ slug, staff, day, onClose, onBooked }: { slug: string; s
       </label>
       {staff.length > 1 && (
         <label className="field">
-          Barber
+          {Worker}
           <select value={barber} onChange={(e) => setBarber(e.target.value)}>
             <option value="">Anyone</option>
             {staff.map((s) => (

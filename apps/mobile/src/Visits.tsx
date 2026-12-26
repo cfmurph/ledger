@@ -64,7 +64,7 @@ export function Visits({ onMove, refreshKey }: { onMove: (v: Visit) => void; ref
       ))}
       {tips.map((v) => (
         <Card key={v.id}>
-          <Title>How was your cut?</Title>
+          <Title>How was your visit?</Title>
           <Muted>
             {v.service} with {v.barber}, {fmtDay(v.date)} · prepaid {money(v.prepay_total!)}
           </Muted>
@@ -88,7 +88,7 @@ export function Visits({ onMove, refreshKey }: { onMove: (v: Visit) => void; ref
             <Muted>
               {v.service} with {v.barber} · {v.shop}
             </Muted>
-            {v.prepaid && <Muted>Prepaid {money(v.prepay_total!)} · add a tip after your cut</Muted>}
+            {v.prepaid && <Muted>Prepaid {money(v.prepay_total!)} · add a tip after your visit</Muted>}
             {v.billed ? (
               <Muted>Checked out: your bill is above.</Muted>
             ) : (

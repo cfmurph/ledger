@@ -1,3 +1,5 @@
+import type { ShopType } from './words';
+
 /** Calls the ledger API through Vite's /api proxy with the session cookie. Throws with the server's error message. */
 export async function api<T>(path: string, body?: unknown, method = body ? 'POST' : 'GET'): Promise<T> {
   const res = await fetch(`/api${path}`, {
@@ -29,12 +31,13 @@ export type Company = {
   id: string;
   name: string;
   slug: string;
+  shop_type: ShopType;
   timezone: string;
   sales_tax_rate: string;
   gst_number: string | null;
   gst_period: 'monthly' | 'quarterly' | 'annual';
   locked_through: string | null; // no entries on or before this date
-  pay_period_start: string | null; // barbers are paid every 2 weeks from this day; null: no schedule
+  pay_period_start: string | null; // staff are paid every 2 weeks from this day; null: no schedule
 };
 export type PayType = 'commission' | 'booth_rent' | 'hourly';
 export type Hours = { weekday: number; start_time: string; end_time: string };

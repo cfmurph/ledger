@@ -275,6 +275,7 @@ export interface Tenants {
   name: string;
   pay_period_start: string | null;
   sales_tax_rate: Generated<Numeric>;
+  shop_type: Generated<string>;
   slug: string | null;
   stripe_location_id: string | null;
   stripe_reader_id: string | null;

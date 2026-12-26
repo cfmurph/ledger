@@ -3,6 +3,7 @@ import { api, type Me, type PayType } from './api';
 import { fmtDate, period } from './dates';
 import { fmt, fromUnits, timesRate, toUnits } from './money';
 import { Empty, Menu, PageHeader, toast } from './ui';
+import { useWords } from './words';
 
 type Row = {
   id: string;
@@ -23,6 +24,7 @@ type PayPeriod = { from: string; to: string; payday: string };
 
 /** What each barber earned (tips, commission or booth-renter sales), was paid, and is owed; booth rent. */
 export function BarberPay({ me }: { me: Me }) {
+  const { worker, workers, Worker } = useWords();
   const [{ from, to }, setRange] = useState(period('this-month'));
   const [offset, setOffset] = useState(0); // pay periods back (-) or forward (+) from the latest that has ended
   const [pp, setPp] = useState<PayPeriod | null>(); // null: the shop has no pay schedule; pick dates instead
@@ -63,7 +65,7 @@ export function BarberPay({ me }: { me: Me }) {
 
   return (
     <>
-      <PageHeader title="Barber pay">
+      <PageHeader title={`${Worker} pay`}>
         {pp ? (
           <>
             <button className="button" onClick={() => setOffset((n) => n - 1)} aria-label="Previous pay period">
@@ -97,12 +99,12 @@ export function BarberPay({ me }: { me: Me }) {
       {error && <p role="alert">{error}</p>}
       <section className="card flush">
         {rows && !rows.length ? (
-          <Empty title="No barbers yet" />
+          <Empty title={`No ${workers} yet`} />
         ) : (
           <table className="list-table">
             <thead>
               <tr>
-                <th>Barber</th>
+                <th>{Worker}</th>
                 <th>Took in</th>
                 <th className="num">Tips</th>
                 <th className="num">Commission / sales</th>
@@ -185,7 +187,7 @@ export function BarberPay({ me }: { me: Me }) {
       </section>
       <p className="muted">
         Tips and commission build up as Owed when sales are paid.{' '}
-        {pp ? 'Paying for a period pays what was earned by its last day, once; later earnings wait for the next payday.' : "Paying a barber clears what they're owed as of today. Set a pay schedule in Settings to pay every 2 weeks."}
+        {pp ? 'Paying for a period pays what was earned by its last day, once; later earnings wait for the next payday.' : `Paying a ${worker} clears what they're owed as of today. Set a pay schedule in Settings to pay every 2 weeks.`}
       </p>
       {owner && remit && (
         <section className="card">

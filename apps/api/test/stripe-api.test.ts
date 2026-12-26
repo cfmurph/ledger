@@ -171,7 +171,7 @@ describe('Stripe API calls', () => {
       expect((await as('POST', `/customer/appointments/${first.id}/prepay`)).error).toBe('this visit is already paid');
 
       // It moves in time but stays with Ana; the shop can't charge it again.
-      expect((await as('POST', `/customer/appointments/${first.id}/move`, { date: day, time: '11:00', staff_id: bo })).error).toMatch(/stays with its barber/);
+      expect((await as('POST', `/customer/appointments/${first.id}/move`, { date: day, time: '11:00', staff_id: bo })).error).toMatch(/stays with the person you booked/);
       const moved = await as('POST', `/customer/appointments/${first.id}/move`, { date: day, time: '11:00' });
       expect(await visit(moved.id)).toMatchObject({ time: '11:00', prepaid: true });
       expect((await owner('POST', '/sales', { staff_id: ana, items: [{ service_id: cut }], method: 'card', appointment_id: moved.id })).body.error).toMatch(/already prepaid/);

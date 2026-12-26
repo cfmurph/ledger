@@ -34,7 +34,7 @@ export async function notifyBill(log: FastifyBaseLogger, customerId: string, sal
 /** After a prepaid visit is done: asks for an optional tip in the app. */
 export async function notifyTip(log: FastifyBaseLogger, customerId: string, apptId: string) {
   const { rows } = await sql<{ barber: string }>`select s.name as barber from appointments a join staff s on s.id = a.staff_id where a.id = ${apptId}`.execute(db);
-  await pushTo(log, customerId, 'How was your cut?', `Add a tip for ${rows[0].barber} under My visits, if you like.`);
+  await pushTo(log, customerId, 'How was your visit?', `Add a tip for ${rows[0].barber} under My visits, if you like.`);
 }
 
 /**

@@ -72,8 +72,8 @@ export function Book({ me, shop: start, moving, onDone }: { me: Customer; shop?:
           {'\n'}
           {fmtDay(booked.date)} at {booked.time}
         </Text>
-        {prepaid === true && <Muted>Paid. Add a tip after your cut, if you like.</Muted>}
-        {prepaid === false && <Muted>Not paid yet: you can pay from My visits, or after your cut.</Muted>}
+        {prepaid === true && <Muted>Paid. Add a tip after your visit, if you like.</Muted>}
+        {prepaid === false && <Muted>Not paid yet: you can pay from My visits, or after your visit.</Muted>}
         <ErrorText message={error} />
         <Button kind="primary" title="See my visits" onPress={onDone} />
       </Card>
@@ -133,7 +133,7 @@ export function Book({ me, shop: start, moving, onDone }: { me: Customer; shop?:
           <Field label="Name" value={name} onChangeText={setName} autoComplete="name" textContentType="name" />
           <Field label="Phone" value={phone} onChangeText={setPhone} keyboardType="phone-pad" autoComplete="tel" textContentType="telephoneNumber" />
           <Button kind="primary" title={`Book and pay now · ${money(service.price)} + GST`} onPress={() => book(slot, true)} disabled={!name.trim() || phone.trim().length < 7} />
-          <Button title="Book, and pay after your cut" onPress={() => book(slot)} disabled={!name.trim() || phone.trim().length < 7} />
+          <Button title="Book, and pay after your visit" onPress={() => book(slot)} disabled={!name.trim() || phone.trim().length < 7} />
         </Card>
       )}
     </ScrollView>
@@ -174,7 +174,7 @@ function Shops({ shops, onPick, onAdded }: { shops?: Shop[]; onPick: (slug: stri
     <ScrollView contentContainerStyle={{ gap: 12 }}>
       <Title>Book</Title>
       {!shops ? <Loading /> : shops.map((x) => <Button key={x.slug} title={x.name} onPress={() => onPick(x.slug)} />)}
-      {shops && !shops.length && <Muted>Add your barber shop to book with them.</Muted>}
+      {shops && !shops.length && <Muted>Add your shop to book with them.</Muted>}
       <Card>
         <Text style={{ fontWeight: '600', fontSize: 16 }}>Add a shop</Text>
         <Button

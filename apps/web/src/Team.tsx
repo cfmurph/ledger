@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, type PayType, type Staff } from './api';
 import { fmt } from './money';
 import { Empty, Menu, PageHeader, toast } from './ui';
+import { useWords } from './words';
 
 export const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const payLabel: Record<PayType, string> = { commission: 'Commission', booth_rent: 'Booth rent', hourly: 'Hourly / salary' };
@@ -14,6 +15,7 @@ function payText(s: Staff) {
 }
 
 export function Team() {
+  const { worker, workers, Workers } = useWords();
   const [staff, setStaff] = useState<Staff[]>();
   const [editing, setEditing] = useState<Staff | null>(null);
   const [pay, setPay] = useState<PayType>('commission');
@@ -59,14 +61,14 @@ export function Team() {
     <>
       <PageHeader title="Team">
         <button className="button primary" onClick={() => open(null)}>
-          Add barber
+          Add {worker}
         </button>
       </PageHeader>
       {error && !editing && !loginFor && <p role="alert">{error}</p>}
       <section className="card flush">
         {staff && !staff.length ? (
-          <Empty title="No barbers yet">
-            <p>Add your barbers, how they're paid and the hours they take bookings.</p>
+          <Empty title={`No ${workers} yet`}>
+            <p>Add your {workers}, how they're paid and the hours they take bookings.</p>
           </Empty>
         ) : (
           <table className="list-table">
@@ -103,7 +105,7 @@ export function Team() {
 
       <dialog ref={panel} className="side-panel" aria-labelledby="staff-title" onClose={() => setEditing(null)}>
         <form key={editing?.id ?? 'new'} onSubmit={save}>
-          <h2 id="staff-title">{editing ? `Edit ${editing.name}` : 'Add barber'}</h2>
+          <h2 id="staff-title">{editing ? `Edit ${editing.name}` : `Add ${worker}`}</h2>
           <label className="field">
             Name
             <input name="name" required defaultValue={editing?.name} />
@@ -184,7 +186,7 @@ export function Team() {
       <dialog ref={loginPanel} className="side-panel" aria-labelledby="login-title" onClose={() => setLoginFor(null)}>
         <form key={loginFor?.id} onSubmit={giveLogin}>
           <h2 id="login-title">Sign-in for {loginFor?.name}</h2>
-          <p className="muted">Barbers see their own calendar and can check customers out. They can't see the books.</p>
+          <p className="muted">{Workers} see their own calendar and can check customers out. They can't see the books.</p>
           <label className="field">
             Email
             <input name="email" type="email" required autoComplete="off" />

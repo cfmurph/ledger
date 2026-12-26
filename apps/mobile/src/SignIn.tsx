@@ -32,7 +32,7 @@ export function SignIn({ onDone }: { onDone: () => void }) {
     <Card>
       <Title>Sign in</Title>
       <Muted>
-        {sent ? `We sent a 6-digit code to ${email}. It works for 10 minutes.` : 'Book your barber, see your visits, and pay from your phone. No password: we email you a code.'}
+        {sent ? `We sent a 6-digit code to ${email}. It works for 10 minutes.` : 'Book your next visit, see your visits, and pay from your phone. No password: we email you a code.'}
       </Muted>
       {sent ? (
         <Field label="Code" value={code} onChangeText={setCode} keyboardType="number-pad" maxLength={6} textContentType="oneTimeCode" autoComplete="one-time-code" autoFocus />

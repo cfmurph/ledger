@@ -16,6 +16,7 @@ import { Security } from './Security';
 import { Expense, Gst, TaxPack } from './Tax';
 import { Settings } from './Settings';
 import { Team } from './Team';
+import { ShopTypeContext, shopTypes } from './words';
 import { closeMenu, Empty, Icon, Toasts } from './ui';
 
 // Barbers see only the shop screens; the books are the owner's.
@@ -23,7 +24,7 @@ const nav = [
   { href: '#/', label: 'Home', icon: Icon.Home },
   { href: '#/calendar', label: 'Calendar', icon: Icon.Calendar, barber: true },
   { href: '#/checkout', label: 'Checkout', icon: Icon.Register, barber: true },
-  { href: '#/pay', label: 'Barber pay', icon: Icon.Wallet, barber: true },
+  { href: '#/pay', label: 'Staff pay', icon: Icon.Wallet, barber: true },
   { href: '#/close', label: 'Close the day', icon: Icon.Register },
   { href: '#/team', label: 'Team', icon: Icon.Team },
   { href: '#/services', label: 'Services', icon: Icon.Scissors, barber: true },
@@ -107,6 +108,9 @@ export function App() {
     checkout: me && companyRow && <Checkout me={me} company={companyRow} prefill={Object.fromEntries(params)} />,
   };
 
+  const shopType = companyRow?.shop_type ?? 'barber';
+  const worker = shopTypes[shopType].worker;
+
   if (me === undefined) return null;
   if (me === null) return <Login onDone={load} />;
 
@@ -119,7 +123,7 @@ export function App() {
         <nav aria-label="Main">
           {nav.filter((n) => me.role !== 'barber' || n.barber).map(({ href, label, icon: I }) => (
             <a key={href} href={href} aria-current={`#/${section}` === href ? 'page' : undefined}>
-              <I /> {label}
+              <I /> {href === '#/pay' ? `${worker[0].toUpperCase()}${worker.slice(1)} pay` : label}
             </a>
           ))}
         </nav>
@@ -177,7 +181,9 @@ export function App() {
 
         <main>
           {section in screens ? (
-            <div key={tenant + hash}>{screens[section]}</div>
+            <div key={tenant + hash}>
+              <ShopTypeContext value={shopType}>{screens[section]}</ShopTypeContext>
+            </div>
           ) : (
             <Empty title="Page not found">
               <a href="#/">Go home</a>
