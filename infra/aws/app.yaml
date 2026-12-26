@@ -172,7 +172,7 @@ Resources:
           Environment:
             - { Name: LEDGER_ENV, Value: !Ref Env }
             - { Name: APP_URL, Value: !Sub 'https://${Domain}' }
-            - { Name: TRUST_PROXY, Value: '1' } # just the load balancer, so nobody can fake their address
+            - { Name: TRUST_PROXY, Value: 10.0.0.0/23 } # the load balancer's subnets, PublicA and PublicB, so nobody can fake their address
             - { Name: DB_HOST, Value: !GetAtt Db.Endpoint.Address }
             - { Name: DB_NAME, Value: ledger }
             - { Name: DB_USER, Value: ledger }
