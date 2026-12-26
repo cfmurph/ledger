@@ -101,7 +101,7 @@ function BookingPoster({ company }: { company: Company }) {
         <a href={link}>{link}</a>
       </p>
       {qr && <img src={qr} width={240} height={240} alt={`QR code for ${link}`} />}
-      <p className="muted">Scan to get the app and book. Customers book, see their visits and pay in the app.</p>
+      <p className="muted">Scan to book, see your visits or pay your bill.</p>
       <div className="no-print poster-actions">
         <button className="button" onClick={() => navigator.clipboard.writeText(link).then(() => toast('Link copied.'))}>
           Copy link

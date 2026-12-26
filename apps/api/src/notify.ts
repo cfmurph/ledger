@@ -27,7 +27,7 @@ export async function notifyBill(log: FastifyBaseLogger, customerId: string, sal
   const r = rows[0];
   const amount = `$${Number(r.total).toFixed(2)}`;
   await pushTo(log, customerId, `Your bill at ${r.shop}`, `${amount}: tap to add a tip and pay.`);
-  const link = `${process.env.APP_URL ?? 'http://localhost:5173'}/book.html?shop=${r.slug}`;
+  const link = `${process.env.APP_URL ?? 'http://localhost:5173'}/book.html?shop=${r.slug}&visits=1`;
   sendEmail(log, r.email, `Your bill at ${r.shop}: ${amount}`, `Add a tip and pay it here, under My visits:\n\n${link}`).catch((err) => log.error(err));
 }
 
@@ -43,18 +43,18 @@ export async function notifyTip(log: FastifyBaseLogger, customerId: string, appt
  * shortcut: a fixed 24-hour reminder, and visits booked less than 23 hours ahead get none; add shop settings if asked.
  */
 export async function sendReminders(log: FastifyBaseLogger) {
-  const { rows } = await sql<{ customer_id: string | null; email: string | null; shop: string; service: string; barber: string; at: string }>`
+  const { rows } = await sql<{ customer_id: string | null; email: string | null; shop: string; slug: string; service: string; barber: string; at: string }>`
     update appointments a set reminded_at = now()
     from tenants t, staff s, services sv
     where t.id = a.tenant_id and s.id = a.staff_id and sv.id = a.service_id
       and a.status = 'booked' and a.reminded_at is null
       and a.starts_at between now() + interval '23 hours' and now() + interval '25 hours'
-    returning a.customer_id, a.email, t.name as shop, sv.name as service, s.name as barber,
+    returning a.customer_id, a.email, t.name as shop, t.slug, sv.name as service, s.name as barber,
               to_char(a.starts_at at time zone t.timezone, 'FMDay, FMMonth FMDD "at" HH24:MI') as at`.execute(db);
   for (const r of rows) {
     const text = `${r.service} with ${r.barber} at ${r.shop}, ${r.at}.`;
     try {
-      if (r.email) await sendEmail(log, r.email, `Reminder: ${r.service} tomorrow at ${r.shop}`, `See you tomorrow: ${text}\n\nCan't make it? Cancel or move it from the booking page.`);
+      if (r.email) await sendEmail(log, r.email, `Reminder: ${r.service} tomorrow at ${r.shop}`, `See you tomorrow: ${text}\n\nCan't make it? Move or cancel it here:\n${process.env.APP_URL ?? 'http://localhost:5173'}/book.html?shop=${r.slug}&visits=1`);
       if (r.customer_id) await pushTo(log, r.customer_id, 'See you tomorrow', text);
     } catch (err) {
       log.error(err, 'reminder failed'); // one bad address shouldn't stop the rest

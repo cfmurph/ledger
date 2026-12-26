@@ -60,11 +60,16 @@ async function startSession(reply: FastifyReply, userId: string) {
 const cookieOf = (req: FastifyRequest, name: string) => new RegExp(`(?:^|;\\s*)${name}=([^;]+)`).exec(req.headers.cookie ?? '')?.[1];
 const tokenOf = (req: FastifyRequest) => cookieOf(req, 'sid');
 
-// Customers sign in only in the phone app, which sends its session as a Bearer token.
+// Customers have their own sessions: the phone app sends a Bearer token, the booking page has a `cid` cookie scripts can't read.
 const CUSTOMER_DAYS = 90;
-const customerToken = (req: FastifyRequest) => /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1];
+const customerToken = (req: FastifyRequest) => /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1] ?? cookieOf(req, 'cid');
+/** Sets the booking page's session cookie, or clears it (no token). */
+export function customerCookie(reply: FastifyReply, token = '') {
+  const secure = process.env.NODE_ENV === 'development' ? '' : '; Secure';
+  reply.header('set-cookie', `cid=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${token ? CUSTOMER_DAYS * 86400 : 0}${secure}`);
+}
 
-/** Starts a customer session; the app keeps the token in the phone's secure storage. */
+/** Starts a customer session: the app keeps the token in the phone's secure storage, the web page in its cookie. */
 export async function startCustomerSession(customerId: string) {
   const token = randomBytes(32).toString('base64url');
   await db

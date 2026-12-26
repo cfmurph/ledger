@@ -134,7 +134,7 @@ export function bookingRoutes(app: FastifyInstance) {
     });
   });
 
-  // Customers book in the app, signed in; the emailed code proved a person, and the visit goes on their account.
+  // Customers book in the app or on the booking page, signed in; the emailed code proved a person, and the visit goes on their account.
   app.post('/public/:slug/appointments', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
     const { slug } = z.object({ slug: z.string() }).parse(req.params);
     const b = Booking.parse(req.body);

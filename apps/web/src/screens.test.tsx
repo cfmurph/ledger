@@ -80,7 +80,7 @@ describe('every screen draws', () => {
 
   it('shows the sign-in form, and the lock date in settings', () => {
     expect(renderToString(screens.login)).toContain('Forgot your password?');
-    expect(renderToString(screens['booking link page'])).toContain('coming soon to the App Store');
+    expect(renderToString(screens['booking link page'])).toContain('Book a visit');
     expect(renderToString(<Settings company={{ ...company, locked_through: '2026-09-30' }} me={owner} onSaved={() => {}} />)).toContain('value="2026-09-30"');
   });
 });

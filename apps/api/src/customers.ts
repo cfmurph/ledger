@@ -2,7 +2,7 @@ import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { sql } from 'kysely';
 import { z } from 'zod';
-import { customerOf, customerSessionHash as sessionHash, endCustomerSession, httpError, startCustomerSession, tight } from './auth.js';
+import { customerCookie, customerOf, customerSessionHash as sessionHash, endCustomerSession, httpError, startCustomerSession, tight } from './auth.js';
 import { bookSlot } from './book.js';
 import { db, withTenant } from './db.js';
 import { sendEmail } from './email.js';
@@ -96,6 +96,7 @@ export function customerRoutes(app: FastifyInstance) {
           .string()
           .trim()
           .regex(/^\d{6}$/, 'enter the 6-digit code'),
+        web: z.boolean().default(false), // the booking page: a cookie instead of a token
       })
       .parse(req.body);
     // Counting the try first, in the same statement that checks the limit, so parallel guesses can't get past 5.
@@ -126,11 +127,15 @@ export function customerRoutes(app: FastifyInstance) {
     await sql`insert into customer_shops (customer_id, tenant_id) select distinct ${c.id}::bigint, tenant_id from appointments where customer_id = ${c.id} on conflict do nothing`.execute(
       db,
     );
-    return { token: await startCustomerSession(c.id) };
+    const token = await startCustomerSession(c.id);
+    if (!b.web) return { token };
+    customerCookie(reply, token);
+    return { ok: true };
   });
 
-  app.post('/customer/logout', async (req) => {
+  app.post('/customer/logout', async (req, reply) => {
     await endCustomerSession(req);
+    customerCookie(reply);
     return { ok: true };
   });
 
