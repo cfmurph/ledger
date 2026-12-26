@@ -159,7 +159,7 @@ export function Receipts() {
                     </td>
                     <td data-label="Needs">{[p.needs_receipt && 'Receipt', p.needs_gst_number && 'GST number'].filter(Boolean).join(', ') || <span className="pill posted">Complete</span>}</td>
                     <td className="act">
-                      <button className="button" onClick={() => setOpen(p)} aria-label={`${p.needs_receipt || p.needs_gst_number ? 'Add to' : 'Open'} ${p.memo ?? 'purchase'}`}>
+                      <button className="link" onClick={() => setOpen(p)} aria-label={`${p.needs_receipt || p.needs_gst_number ? 'Add to' : 'Open'} ${p.memo ?? 'purchase'}`}>
                         {p.needs_receipt || p.needs_gst_number ? 'Add' : 'Open'}
                       </button>
                     </td>
@@ -203,15 +203,16 @@ function PurchaseReceipts({ purchase, onClose }: { purchase: Purchase; onClose: 
       setBusy(false);
     }
   }
-  async function saveGst(e: FormEvent<HTMLFormElement>) {
+  async function finish(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const supplier_gst = String(new FormData(e.currentTarget).get('supplier_gst')).trim();
-    if (await act(() => api(`/entries/${purchase.id}/supplier-gst`, { supplier_gst }, 'PUT'), 'GST number saved.')) panel.current?.close();
+    const supplier_gst = String(new FormData(e.currentTarget).get('supplier_gst') ?? '').trim();
+    const changed = supplier_gst !== (purchase.supplier_gst ?? '');
+    if (!changed || (await act(() => api(`/entries/${purchase.id}/supplier-gst`, { supplier_gst }, 'PUT'), 'GST number saved.'))) panel.current?.close();
   }
 
   return (
     <dialog ref={panel} className="side-panel" aria-labelledby="receipt-title" onClose={onClose}>
-      <div className="receipt-panel">
+      <form onSubmit={finish}>
         <h2 id="receipt-title">{purchase.memo ?? 'Purchase'}</h2>
         <p className="muted">
           {fmtDate(purchase.date)} · {money(purchase.total)}
@@ -243,22 +244,17 @@ function PurchaseReceipts({ purchase, onClose }: { purchase: Purchase; onClose: 
           />
         </label>
         {asksGst && (
-          <form onSubmit={saveGst}>
-            <label className="field">
-              Supplier's GST number
-              <input {...gstInput} defaultValue={purchase.supplier_gst ?? ''} />
-            </label>
-            <button className="button" disabled={busy}>
-              Save number
-            </button>
-          </form>
+          <label className="field">
+            Supplier's GST number
+            <input {...gstInput} defaultValue={purchase.supplier_gst ?? ''} />
+          </label>
         )}
         <div className="panel-footer">
-          <button type="button" className="button primary" onClick={() => panel.current?.close()}>
+          <button className="button primary" disabled={busy}>
             Done
           </button>
         </div>
-      </div>
+      </form>
     </dialog>
   );
 }

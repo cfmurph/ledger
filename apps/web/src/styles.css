@@ -1547,15 +1547,6 @@ button.appt:hover { box-shadow: 0 0 0 1px var(--accent); }
 .choice input { width: 18px; height: 18px; min-height: 0; margin: 2px 0 0; flex-shrink: 0; accent-color: var(--accent); }
 
 /* ---------- Receipts ---------- */
-.receipt-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  min-height: 100%;
-}
-dialog.side-panel .receipt-panel form {
-  min-height: 0;
-}
 .receipt {
   margin: 0;
   display: flex;
