@@ -12,6 +12,7 @@ import { billRoutes } from './bills.js';
 import { bookingRoutes } from './book.js';
 import { customerRoutes } from './customers.js';
 import { payRoutes } from './pay.js';
+import { renterEiRoutes } from './renter-ei.js';
 import { suggestedRoutes } from './suggested.js';
 import { taxRoutes } from './tax.js';
 import { salesRoutes, shopToday } from './sales.js';
@@ -96,6 +97,7 @@ export function buildApp(opts: { logger?: boolean; web?: string; trustProxy?: bo
     customerRoutes(app);
     stripeRoutes(app);
     payRoutes(app);
+    renterEiRoutes(app);
     taxRoutes(app);
     billRoutes(app);
     billingRoutes(app);

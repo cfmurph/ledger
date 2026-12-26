@@ -244,6 +244,22 @@ export interface SaleLines {
   unit_price: Numeric;
 }
 
+export interface RenterEi {
+  basis: string;
+  created_at: Generated<Timestamp>;
+  days: number | null;
+  employer_premium: Numeric;
+  entry_id: Int8 | null;
+  gross: Numeric;
+  id: Generated<Int8>;
+  insurable: Numeric;
+  month: string;
+  premium: Numeric;
+  staff_id: Int8;
+  tenant_id: Generated<Int8>;
+  undone: Generated<boolean>;
+}
+
 export interface Sales {
   appointment_id: Int8 | null;
   commission: Generated<Numeric>;
@@ -292,6 +308,7 @@ export interface Staff {
   calendar_token_hash: string | null;
   commission_cap: Numeric | null;
   commission_pct: Generated<Numeric>;
+  ei_applies: Generated<boolean>;
   hourly_rate: Generated<Numeric>;
   id: Generated<Int8>;
   name: string;
@@ -388,6 +405,7 @@ export interface DB {
   push_tokens: PushTokens;
   receipt_files: ReceiptFiles;
   receipts: Receipts;
+  renter_ei: RenterEi;
   sale_lines: SaleLines;
   sales: Sales;
   schema_migrations: SchemaMigrations;

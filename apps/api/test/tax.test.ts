@@ -62,7 +62,7 @@ describe('year-end tax pack', () => {
     const call = caller(app, s.cookie);
     await call('PUT', '/settings', { name: 'test', timezone: 'America/Edmonton', salesTaxRate: '0' });
     const ana = (await call('POST', '/staff', { name: 'Ana', pay_type: 'commission', commission_pct: '50' })).body.id;
-    const bo = (await call('POST', '/staff', { name: 'Bo', pay_type: 'booth_rent', rent_amount: '800' })).body.id;
+    const bo = (await call('POST', '/staff', { name: 'Bo', pay_type: 'booth_rent', rent_amount: '800', ei_applies: false })).body.id;
     const cut = (await call('POST', '/services', { name: 'Cut', minutes: 30, price: '40' })).body.id;
     const gel = (await call('POST', '/products', { sku: 'GEL', name: 'Gel', price: '20' })).body.id;
     await call('POST', `/products/${gel}/receive`, { qty: 10, unit_cost: '8', paid_from: 'checking' });

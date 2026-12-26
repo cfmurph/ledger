@@ -25,6 +25,7 @@ const { Inventory } = await import('./Inventory');
 const { JournalForm, JournalList } = await import('./Journal');
 const { Login } = await import('./Login');
 const { ReceiptFields, Receipts } = await import('./Receipts');
+const { RenterEi, eiPreview } = await import('./RenterEi');
 const { ReportList, ReportView } = await import('./Reports');
 const { Security } = await import('./Security');
 const { Settings } = await import('./Settings');
@@ -58,6 +59,7 @@ const screens: Record<string, ReactElement> = {
   journal: <JournalList account={null} q="" />,
   login: <Login onDone={() => {}} />,
   receipts: <Receipts />,
+  'EI for renters': <RenterEi onChange={() => {}} />,
   reports: <ReportList />,
   'profit and loss': <ReportView name="pnl" company="Bow River Barbers" />,
   security: <Security />,
@@ -85,6 +87,13 @@ describe('every screen draws', () => {
   it("asks for the supplier's GST number only once the CRA wants it: $100 or more, with GST", () => {
     const asks = (amount: string, gst: string) => renderToString(<ReceiptFields amount={amount} gst={gst} />).includes('GST number');
     expect([asks('95.23', '4.76'), asks('95.24', '4.76'), asks('500', ''), asks('', '')]).toEqual([false, true, false, false]);
+  });
+
+  it("shows the same renter EI the API records", () => {
+    const y = { rate: '1.63', max: '68900' };
+    expect(eiPreview({ days: [5, 3, 0, 7] }, y, '0')).toEqual({ insurable: '2296.0000', theirs: '37.4200', yours: '52.3900', total: '89.8100' });
+    expect(eiPreview({ net: '1000' }, y, '68400')).toMatchObject({ insurable: '500.0000', theirs: '8.1500', yours: '11.4100' });
+    expect(eiPreview({ net: '1000' }, y, '68900').total).toBe('0.0000');
   });
 
   it('groups days with the same hours', () => {
