@@ -182,6 +182,7 @@ type Pack = {
   t2125: { income: Amount[]; cogs: Amount[]; expenses: Amount[]; net: string };
   partners: { name: string; amount: string }[];
   t4: Record<string, string>[];
+  renter_t4: Record<string, string>[];
   gst: { from: string; to: string; filed: string }[];
   renters: { name: string; rent_charged: string; paid_out: string }[];
   accounts: {
@@ -212,6 +213,14 @@ const t4Boxes = [
   ['box24', '24 EI insurable earnings'],
   ['box26', '26 CPP pensionable earnings'],
   ['employer_cpp', 'Employer CPP'],
+  ['employer_ei', 'Employer EI'],
+] as const;
+
+// CRA's boxes for self-employed barbers and hairdressers: box 14 stays blank.
+const renterBoxes = [
+  ['box83', 'Code 83 Gross earnings'],
+  ['box24', '24 EI insurable earnings'],
+  ['box18', '18 EI premiums'],
   ['employer_ei', 'Employer EI'],
 ] as const;
 
@@ -449,7 +458,50 @@ export function TaxPack() {
               ))}
             </tbody>
           </table>
-          <p className="muted">Ask your accountant whether these need T4A slips or EI under CRA's barber and hairdresser rules.</p>
+        </section>
+      )}
+
+      {pack.renter_t4.length > 0 && (
+        <section className="card">
+          <div className="card-head">
+            <h2>T4 slips (chair renters)</h2>
+            <button
+              className="link"
+              onClick={() =>
+                downloadCsv(`t4-renters-${pack.year}.csv`, [
+                  ['Renter', 'SIN', '14 Employment income', '28 Exempt', '29 Employment code', ...renterBoxes.map(([, l]) => l)],
+                  ...pack.renter_t4.map((r) => [r.name, '', '', 'CPP/QPP', '13', ...renterBoxes.map(([k]) => r[k])]),
+                ])
+              }
+            >
+              Download CSV
+            </button>
+          </div>
+          <table className="list-table stack">
+            <thead>
+              <tr>
+                <th>Renter</th>
+                {renterBoxes.map(([k, l]) => (
+                  <th key={k} className="num">
+                    {l}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {pack.renter_t4.map((r) => (
+                <tr key={r.name}>
+                  <td className="main">{r.name}</td>
+                  {renterBoxes.map(([k, l]) => (
+                    <td key={k} className="num" data-label={l}>
+                      {fmt(r[k])}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="muted">Leave box 14 blank, use code 13 in box 29 and mark CPP/QPP exempt in box 28. Have your accountant check these before filing.</p>
         </section>
       )}
 

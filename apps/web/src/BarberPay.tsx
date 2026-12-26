@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, type Me, type PayType } from './api';
 import { fmtDate, fmtDay, period } from './dates';
 import { money, fromUnits, timesRate, toUnits } from './money';
+import { RenterEi } from './RenterEi';
 import { Empty, Menu, PageHeader, toast } from './ui';
 import { useWords } from './words';
 
@@ -208,14 +209,15 @@ export function BarberPay({ me }: { me: Me }) {
         Tips and commission build up as Owed when sales are paid.{' '}
         {pp ? 'Paying for a period pays what was earned by its last day, once; later earnings wait for the next payday.' : `Paying a ${worker} clears what they're owed as of today. Set a pay schedule in Settings to pay every 2 weeks.`}
       </p>
+      {owner && <RenterEi onChange={load} />}
       {owner && remit && (
         <section className="card">
           <div className="card-head">
-            <h2>Owing to CRA for payroll</h2>
+            <h2>Owing to the CRA</h2>
             <strong>{money(remit.total)}</strong>
           </div>
           <p className="muted">
-            CPP {money(remit.cpp)} · EI {money(remit.ei)} · Income tax {money(remit.tax)}. Includes the shop's share. Usually due by the 15th of the next month.
+            CPP {money(remit.cpp)} · EI {money(remit.ei)} · Income tax {money(remit.tax)}. Includes the shop's share and EI for chair renters. Usually due by the 15th of the next month.
           </p>
           {positive(remit.total) && (
             <button className="button" onClick={() => act('/payroll/remittance', {}, `Recorded ${money(remit.total)} sent to CRA from checking.`)}>

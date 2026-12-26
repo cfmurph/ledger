@@ -50,7 +50,7 @@ export function Team() {
     const hours = days.flatMap((_, weekday) =>
       f.has(`on${weekday}`) ? [{ weekday, start_time: get(`start${weekday}`), end_time: get(`end${weekday}`) }] : [],
     );
-    const body = { name: get('name'), pay_type: pay, commission_pct: get('commission_pct') || '0', commission_cap: get('commission_cap') || null, rent_amount: get('rent_amount') || '0', hourly_rate: get('hourly_rate') || '0', active: f.has('active'), hours };
+    const body = { name: get('name'), pay_type: pay, commission_pct: get('commission_pct') || '0', commission_cap: get('commission_cap') || null, rent_amount: get('rent_amount') || '0', hourly_rate: get('hourly_rate') || '0', ei_applies: pay === 'booth_rent' ? f.has('ei_applies') : (editing?.ei_applies ?? true), active: f.has('active'), hours };
     try {
       await api(editing ? `/staff/${editing.id}` : '/staff', body, editing ? 'PUT' : 'POST');
       panel.current?.close();
@@ -166,6 +166,11 @@ export function Team() {
             <label className="field">
               Booth rent per month
               <input name="rent_amount" required inputMode="decimal" pattern="\d+(\.\d{1,4})?" defaultValue={editing ? Number(editing.rent_amount) : ''} />
+            </label>
+          )}
+          {pay === 'booth_rent' && (
+            <label className="check">
+              <input type="checkbox" name="ei_applies" defaultChecked={editing?.ei_applies ?? true} /> They cut or style hair, so the shop pays their EI (a CRA rule)
             </label>
           )}
           {pay === 'hourly' && (

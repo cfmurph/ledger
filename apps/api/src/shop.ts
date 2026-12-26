@@ -17,6 +17,7 @@ const StaffBody = z.object({
   commission_cap: price.nullable().default(null), // the shop's most per month from a commission barber; null: no cap
   rent_amount: price.default('0'),
   hourly_rate: price.default('0'),
+  ei_applies: z.boolean().default(true), // a chair renter who does hair: the shop pays their EI
   active: z.boolean().default(true),
   hours: z.array(z.object({ weekday: z.number().int().min(0).max(6), start_time: time, end_time: time })).max(7).default([]),
 });
