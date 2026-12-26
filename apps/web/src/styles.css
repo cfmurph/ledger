@@ -1456,3 +1456,4 @@ code.secret { font-size: 18px; letter-spacing: 1px; user-select: all; }
 .receipt { width: 100%; }
 .receipt td { padding: 3px 0; }
 .pay-bill { display: grid; gap: 12px; padding-bottom: 16px; border-bottom: 1px solid var(--border); }
+.book-form .button, .pay-bill .button { justify-content: center; }

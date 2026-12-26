@@ -301,7 +301,7 @@ export function stripeRoutes(app: FastifyInstance) {
           {
             amount: toCents(sale.total),
             currency: process.env.STRIPE_CURRENCY ?? 'cad', // shortcut: one currency per deployment (Canadian shops)
-            allowed_payment_method_types: ['card_present'],
+            allowed_payment_method_types: ['card_present', 'interac_present'], // Interac debit is its own type at Stripe
             capture_method: 'automatic',
             metadata: { tenant_id: shop.id, sale_id: sale.id },
           },
@@ -342,12 +342,13 @@ export function stripeRoutes(app: FastifyInstance) {
     return startOnlinePay(customerId, saleId, Tip.parse(req.body).tip);
   });
 
-  // Test mode only: taps a test card on the simulated reader.
+  // Test mode only: taps a test credit card, or an Interac debit card, on the simulated reader.
   app.post('/stripe/simulate-tap', async (req) => {
     if (!testMode()) throw httpError(400, 'only in Stripe test mode');
     const shop = await run(req, (trx) => trx.selectFrom('tenants').select(['stripe_account_id', 'stripe_reader_id']).executeTakeFirstOrThrow(), ['owner', 'barber']);
     if (!shop.stripe_reader_id) throw httpError(400, 'no card reader connected');
-    await stripe().testHelpers.terminal.readers.presentPaymentMethod(shop.stripe_reader_id, {}, on(shop.stripe_account_id));
+    const { debit } = z.object({ debit: z.boolean().default(false) }).parse(req.body ?? {});
+    await stripe().testHelpers.terminal.readers.presentPaymentMethod(shop.stripe_reader_id, debit ? { type: 'interac_present' } : {}, on(shop.stripe_account_id));
     return { tapped: true };
   });
 

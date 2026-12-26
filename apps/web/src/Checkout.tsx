@@ -24,6 +24,7 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
   const [card, setCard] = useState<CardStatus>();
   const [waiting, setWaiting] = useState<Sale>(); // a card sale on the reader, or on the customer's phone
   const [onPhone, setOnPhone] = useState(false);
+  const [refunding, setRefunding] = useState<Sale>(); // a debit refund waiting for the card on the reader
   const owner = me.role !== 'barber'; // the owner or an admin
 
   const loadSales = () => api<Sale[]>('/sales').then(setSales, (e: Error) => setError(e.message));
@@ -55,6 +56,17 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
     }, 2000);
     return () => clearInterval(t);
   }, [waiting]);
+
+  useEffect(() => {
+    if (!refunding) return;
+    const t = setInterval(async () => {
+      if ((await api<Sale>(`/sales/${refunding.id}`).catch(() => undefined))?.status !== 'refunded') return;
+      toast(`Sale #${refunding.id} refunded.`);
+      setRefunding(undefined);
+      loadSales();
+    }, 2000);
+    return () => clearInterval(t);
+  }, [refunding]);
 
   function done() {
     setCart([]);
@@ -112,7 +124,8 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
   async function refund(s: Sale) {
     if (!confirm(`Refund sale #${s.id} (${fmt(s.total)})? Its products go back in stock.`)) return;
     try {
-      await api(`/sales/${s.id}/refund`, {});
+      const r = await api<{ status: string }>(`/sales/${s.id}/refund`, {});
+      if (r.status === 'waiting') return setRefunding(s);
       toast(`Sale #${s.id} refunded.`);
       loadSales();
     } catch (err) {
@@ -236,9 +249,13 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
                 </>
               )}
               {card?.testMode && !onPhone && (
-                <button className="button" onClick={() => api('/stripe/simulate-tap', {}).catch((e: Error) => setError(e.message))}>
-                  Simulate a card tap (test mode)
-                </button>
+                <div className="row">
+                  {[false, true].map((debit) => (
+                    <button key={String(debit)} className="button" onClick={() => api('/stripe/simulate-tap', { debit }).catch((e: Error) => setError(e.message))}>
+                      Simulate {debit ? 'Interac debit' : 'a credit card'} (test mode)
+                    </button>
+                  ))}
+                </div>
               )}
             </div>
           ) : (
@@ -271,6 +288,25 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
           )}
         </section>
       </div>
+
+      {refunding && (
+        <section className="card waiting" role="status">
+          <strong>
+            Refunding sale #{refunding.id}: {fmt(refunding.total)}
+          </strong>
+          <span className="muted">This was paid by Interac debit, so the customer needs to use the same card on the reader. The refund finishes on its own once they do.</span>
+          <div className="row">
+            {card?.testMode && (
+              <button className="button" onClick={() => api('/stripe/simulate-tap', { debit: true }).catch((e: Error) => setError(e.message))}>
+                Simulate the debit card (test mode)
+              </button>
+            )}
+            <button className="button" onClick={() => setRefunding(undefined)}>
+              Close
+            </button>
+          </div>
+        </section>
+      )}
 
       <section className="card flush">
         <div className="card-head">

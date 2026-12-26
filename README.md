@@ -80,7 +80,7 @@ Sign up (`POST /signup` creates the shop, its owner login and a barber-shop char
   - **Reminders:** every 10 minutes the API emails (and pushes to the phone app) visits starting in 23 to 25 hours, once each. Push goes through Expo; set `EXPO_ACCESS_TOKEN` if the Expo project requires it.
 - **E-transfer** at Checkout is paid on the spot, like cash, and goes to Checking. Record it once the transfer has arrived.
 - **Card payments** use Stripe Terminal. Each shop has its own Stripe account (Connect, direct charges): the owner connects it in Settings, and its sales, refunds, fees and payouts all happen there. The platform's Stripe account must have Connect turned on.
-  - Put `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` in `apps/api/.env` (git ignores it). Charges are in Canadian dollars (set `STRIPE_CURRENCY` to change it). Connect a reader in Settings. In test mode, the code `simulated-wpe` adds a simulated reader, and Checkout offers a "Simulate a card tap" button.
+  - Put `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` in `apps/api/.env` (git ignores it). Charges are in Canadian dollars (set `STRIPE_CURRENCY` to change it). Connect a reader in Settings. In test mode, the code `simulated-wpe` adds a simulated reader, and Checkout offers buttons that simulate a credit card or Interac debit. Interac refunds need the customer's card on the reader, so the sale shows as refunded once `charge.refunded` arrives.
   - Locally, forward webhooks with `stripe listen --forward-connect-to localhost:3000/webhooks/stripe`, and use the `whsec_…` secret it prints.
   - A card sale stays open until `payment_intent.succeeded` arrives; then it posts like a cash sale, debiting Stripe clearing.
   - `charge.refunded` (full refunds only) reverses the sale.

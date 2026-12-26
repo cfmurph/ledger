@@ -162,7 +162,7 @@ export function Book() {
               {fmtDate(booked.date)} at {fmtTime(booked.time)}
             </strong>
           </p>
-          <p className="muted">We'll email you a reminder the day before. Need to change it? Open My visits.</p>
+          <p className="muted">{booked.date > localDay(1) && "We'll email you a reminder the day before. "}Need to change it? Open My visits.</p>
           <button className="button" onClick={() => setView('visits')}>
             See my visits
           </button>

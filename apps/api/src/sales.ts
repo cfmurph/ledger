@@ -6,6 +6,7 @@ import type { DB } from './db-types.js';
 import { createEntry, date, id } from './entries.js';
 import { SHOP_ACCOUNTS, type ShopAccount } from './shop/accounts.js';
 import { commissionFor, fromUnits, nonZero, priceSale, saleEntry, toUnits, type Method, type Pay } from './shop/post.js';
+import type Stripe from 'stripe';
 import { on, stripe } from './stripe-client.js';
 
 type Trx = Transaction<DB>;
@@ -178,6 +179,23 @@ export async function completeSale(trx: Trx, saleId: string) {
   return trx.updateTable('sales').set({ status: 'paid', entry_id: entry.id, commission: paidCommission }).where('id', '=', saleId).returningAll().executeTakeFirstOrThrow();
 }
 
+/**
+ * Refunds a card sale at Stripe. Interac debit can only be refunded with the customer's card on the reader, so that one is
+ * started there and finishes later, by the charge.refunded webhook; returns true if so.
+ */
+async function refundAtStripe(sale: { id: string; tenant_id: string; stripe_pi: string; stripe_account_id: string | null }, readerId: string | null) {
+  const options = on(sale.stripe_account_id);
+  const charge = (await stripe().paymentIntents.retrieve(sale.stripe_pi, { expand: ['latest_charge'] }, options)).latest_charge as Stripe.Charge | string | null;
+  const interac = charge && typeof charge === 'object' && charge.payment_method_details?.type === 'interac_present';
+  if (!interac) {
+    await stripe().refunds.create({ payment_intent: sale.stripe_pi }, { idempotencyKey: `refund:${sale.tenant_id}:${sale.id}`, ...options });
+    return false;
+  }
+  if (!readerId) throw httpError(400, 'debit is refunded on the card reader, with the customer there; connect a reader in Settings first');
+  await stripe().terminal.readers.refundPayment(readerId, { payment_intent: sale.stripe_pi }, options);
+  return true;
+}
+
 /** Reverses a paid sale's entry and puts its products back in stock. */
 export async function refundSale(trx: Trx, saleId: string) {
   const sale = await trx.selectFrom('sales').selectAll().where('id', '=', saleId).forUpdate().executeTakeFirst();
@@ -238,8 +256,10 @@ export function salesRoutes(app: FastifyInstance) {
   app.post('/sales/:id/refund', async (req) => {
     const { id: saleId } = IdParams.parse(req.params);
     const sale = await run(req, (trx) => trx.selectFrom('sales').select(['tenant_id', 'status', 'stripe_pi', 'stripe_account_id']).where('id', '=', saleId).executeTakeFirst());
-    if (sale?.status === 'paid' && sale.stripe_pi)
-      await stripe().refunds.create({ payment_intent: sale.stripe_pi }, { idempotencyKey: `refund:${sale.tenant_id}:${saleId}`, ...on(sale.stripe_account_id) });
+    if (sale?.status === 'paid' && sale.stripe_pi) {
+      const { stripe_reader_id } = await run(req, (trx) => trx.selectFrom('tenants').select('stripe_reader_id').executeTakeFirstOrThrow());
+      if (await refundAtStripe({ ...sale, id: saleId, stripe_pi: sale.stripe_pi }, stripe_reader_id)) return { id: saleId, status: 'waiting' }; // for the card, on the reader
+    }
     return run(req, (trx) => refundSale(trx, saleId));
   });
 
