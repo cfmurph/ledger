@@ -39,6 +39,30 @@ export type Company = {
   locked_through: string | null; // no entries on or before this date
   pay_period_start: string | null; // staff are paid every 2 weeks from this day; null: no schedule
 };
+export type Bill = {
+  id: string;
+  vendor: string;
+  memo: string | null;
+  account: string;
+  amount: string;
+  gst: string;
+  total: string;
+  bill_date: string;
+  due_date: string;
+  status: 'open' | 'paid' | 'void';
+  paid_on: string | null;
+  overdue: boolean;
+};
+type MonthTotals = { month: string; income: string; expenses: string; net: string };
+/** The owner's overview from GET /books. */
+export type Books = {
+  this_month: MonthTotals;
+  last_month: MonthTotals;
+  cash: string;
+  on_the_way: string;
+  owes: { bills: string; gst: string; staff: string; payroll: string; total: string };
+  left: string;
+};
 /** Card payments: `account` is the shop's own Stripe account, which must be ready before a reader or the app can charge. */
 export type CardStatus = { configured: boolean; testMode: boolean; account: 'none' | 'pending' | 'ready'; reader: string | null };
 export type PayType = 'commission' | 'booth_rent' | 'hourly';

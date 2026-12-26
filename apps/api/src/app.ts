@@ -6,6 +6,7 @@ import { sql } from 'kysely';
 import { z, ZodError } from 'zod';
 import { authRoutes, httpError, run, sessionOf, ShopType, validZone } from './auth.js';
 import { createEntry, date, EntryBody, id } from './entries.js';
+import { billRoutes } from './bills.js';
 import { bookingRoutes } from './book.js';
 import { customerRoutes } from './customers.js';
 import { payRoutes } from './pay.js';
@@ -89,6 +90,7 @@ export function buildApp(opts: { logger?: boolean; web?: string; trustProxy?: bo
     stripeRoutes(app);
     payRoutes(app);
     taxRoutes(app);
+    billRoutes(app);
 
     app.get('/me', (req) => ({ ...req.session }));
 

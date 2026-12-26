@@ -68,6 +68,27 @@ export interface AuditLog {
   tenant_id: Int8;
 }
 
+export interface Bills {
+  account_id: Int8;
+  amount: Numeric;
+  bill_date: string;
+  created_at: Generated<Timestamp>;
+  due_date: string;
+  entry_id: Int8;
+  gst: Generated<Numeric>;
+  id: Generated<Int8>;
+  memo: string | null;
+  paid_entry_id: Int8 | null;
+  tenant_id: Generated<Int8>;
+  vendor: string;
+}
+
+export interface BillStatus {
+  bill_id: Int8 | null;
+  paid_on: string | null;
+  status: string | null;
+}
+
 export interface CustomerCodes {
   attempts: Generated<number>;
   code_hash: string;
@@ -317,6 +338,8 @@ export interface DB {
   accounts: Accounts;
   appointments: Appointments;
   audit_log: AuditLog;
+  bill_status: BillStatus;
+  bills: Bills;
   customer_codes: CustomerCodes;
   customer_sessions: CustomerSessions;
   customer_shops: CustomerShops;

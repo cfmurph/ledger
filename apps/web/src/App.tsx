@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Accounts } from './Accounts';
 import { api, type Company, type Me } from './api';
 import { BarberPay } from './BarberPay';
+import { BillForm, Books } from './Books';
 import { Calendar } from './Calendar';
 import { Products, Services } from './Catalog';
 import { Checkout } from './Checkout';
@@ -29,6 +30,7 @@ const nav = [
   { href: '#/team', label: 'Team', icon: Icon.Team },
   { href: '#/services', label: 'Services', icon: Icon.Scissors, barber: true },
   { href: '#/products', label: 'Products', icon: Icon.Box, barber: true },
+  { href: '#/books', label: 'Books', icon: Icon.Reports },
   { href: '#/journal', label: 'Journal', icon: Icon.Journal },
   { href: '#/reports', label: 'Reports', icon: Icon.Reports },
   { href: '#/accounts', label: 'Chart of accounts', icon: Icon.Accounts },
@@ -38,7 +40,7 @@ const nav = [
 // Items without a backend yet stay visible but disabled, so the menu keeps its full shape.
 const newMenu: { group: string; items: { label: string; href?: string }[] }[] = [
   { group: 'Customers', items: [{ label: 'Invoice' }, { label: 'Receive payment' }] },
-  { group: 'Vendors', items: [{ label: 'Bill' }, { label: 'Expense', href: '#/expense' }] },
+  { group: 'Vendors', items: [{ label: 'Bill', href: '#/bill' }, { label: 'Expense', href: '#/expense' }] },
   { group: 'Other', items: [{ label: 'Journal entry', href: '#/journal/new' }] },
 ];
 
@@ -96,6 +98,8 @@ export function App() {
         <JournalList account={params.get('account')} q={params.get('q') ?? ''} />
       ),
     reports: sub === 'gst' ? companyRow && <Gst company={companyRow} /> : sub === 'tax-pack' ? <TaxPack /> : sub ? <ReportView name={sub} company={company} /> : <ReportList />,
+    books: <Books />,
+    bill: companyRow && <BillForm company={companyRow} />,
     expense: companyRow && <Expense company={companyRow} />,
     import: <Import tenant={tenant} />,
     settings: companyRow && me && <Settings company={companyRow} me={me} onSaved={load} />,

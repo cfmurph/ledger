@@ -14,6 +14,7 @@ vi.hoisted(() => {
 
 const { Accounts } = await import('./Accounts');
 const { BarberPay } = await import('./BarberPay');
+const { BillForm, Books } = await import('./Books');
 const { Calendar } = await import('./Calendar');
 const { Products, Services } = await import('./Catalog');
 const { Checkout } = await import('./Checkout');
@@ -40,6 +41,8 @@ const screens: Record<string, ReactElement> = {
   accounts: <Accounts />,
   'barber pay (owner)': <BarberPay me={owner} />,
   'barber pay (barber)': <BarberPay me={barber} />,
+  books: <Books />,
+  'new bill': <BillForm company={company} />,
   calendar: <Calendar me={owner} company={company} date="2026-12-08" />,
   services: <Services />,
   'services (read only)': <Services readOnly />,
