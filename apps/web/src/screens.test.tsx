@@ -60,7 +60,7 @@ const screens: Record<string, ReactElement> = {
   login: <Login onDone={() => {}} />,
   receipts: <Receipts />,
   'EI for renters': <RenterEi onChange={() => {}} />,
-  reports: <ReportList />,
+  reports: <ReportList me={owner} />,
   'profit and loss': <ReportView name="pnl" company="Bow River Barbers" />,
   security: <Security />,
   settings: <Settings company={company} me={owner} onSaved={() => {}} />,
