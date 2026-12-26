@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { hashPassword, httpError, run } from './auth.js';
+import { checkStaffLimit } from './billing.js';
 import { db } from './db.js';
 import { id } from './entries.js';
 
@@ -56,10 +57,12 @@ export function shopRoutes(app: FastifyInstance) {
     const { hours, ...b } = StaffBody.parse(req.body);
     if (new Set(hours.map((h) => h.weekday)).size < hours.length) throw httpError(400, 'one shift per weekday');
     return run(req, async (trx) => {
+      const before = staffId && (await trx.selectFrom('staff').select('active').where('id', '=', staffId).executeTakeFirst());
       const row = staffId
         ? await trx.updateTable('staff').set(b).where('id', '=', staffId).returningAll().executeTakeFirst()
         : await trx.insertInto('staff').values(b).returningAll().executeTakeFirstOrThrow();
       if (!row) throw httpError(404, `staff ${staffId} not found`);
+      if (row.active && !(before && before.active)) await checkStaffLimit(trx);
       await trx.deleteFrom('staff_hours').where('staff_id', '=', row.id).execute();
       if (hours.length) await trx.insertInto('staff_hours').values(hours.map((h) => ({ ...h, staff_id: row.id }))).execute();
       return { ...row, hours };

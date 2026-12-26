@@ -63,6 +63,18 @@ export type Books = {
   owes: { bills: string; gst: string; staff: string; payroll: string; total: string };
   left: string;
 };
+/** What the shop pays for Ledger, from GET /billing. Off until the platform has set up its plans. */
+export type Billing =
+  | { on: false }
+  | {
+      on: true;
+      state: 'exempt' | 'paid' | 'trial' | 'grace' | 'read_only';
+      plan: 'solo' | 'shop' | null;
+      subscribed: boolean;
+      trial_ends_at: string;
+      read_only_on: string | null;
+      plans: { plan: 'solo' | 'shop'; label: string; staff: number; amount: string; currency: string }[];
+    };
 /** Card payments: `account` is the shop's own Stripe account, which must be ready before a reader or the app can charge. */
 export type CardStatus = { configured: boolean; testMode: boolean; account: 'none' | 'pending' | 'ready'; reader: string | null };
 export type PayType = 'commission' | 'booth_rent' | 'hourly';
