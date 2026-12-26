@@ -5,7 +5,7 @@ import { fmtDate, fmtDay, fmtTime } from '../dates';
 import { money } from '../money';
 
 /** The signed-in customer's bills and visits at every shop. A visit is moved on its own shop's page. */
-export function Visits({ slug, onMove }: { slug: string; onMove: (v: Visit) => void }) {
+export function Visits({ slug, onMove, onAgain }: { slug: string; onMove: (v: Visit) => void; onAgain: (v: Visit) => void }) {
   const [visits, setVisits] = useState<Visit[]>();
   const [sales, setSales] = useState<SaleRow[]>([]);
   const [paying, setPaying] = useState<string>();
@@ -37,10 +37,10 @@ export function Visits({ slug, onMove }: { slug: string; onMove: (v: Visit) => v
   );
 
   return (
-    <section className="card book-card">
+    <>
       {error && <p role="alert">{error}</p>}
       {bills.map((b) => (
-        <div key={b.id} className="pay-bill">
+        <section key={b.id} className="card book-card pay-bill">
           <h2>Your bill at {b.shop}</h2>
           <p className="muted">
             {fmtDate(b.date)} · {b.barber} · {money(b.subtotal)} + GST {money(b.tax)}
@@ -52,48 +52,63 @@ export function Visits({ slug, onMove }: { slug: string; onMove: (v: Visit) => v
               Add a tip and pay
             </button>
           )}
-        </div>
+        </section>
       ))}
 
-      <h2>Upcoming visits</h2>
-      {!upcoming.length && <p className="muted">No upcoming visits.</p>}
-      <ul className="visits">
-        {upcoming.map((v) => (
-          <li key={v.id}>
-            {line(v)}
-            {v.billed ? (
-              <span className="muted">Checked out</span>
-            ) : (
-              <span className="visit-actions">
-                {v.slug === slug ? (
-                  <button className="link" onClick={() => onMove(v)}>
-                    Move
+      <section className="card book-card">
+        <h2>Upcoming visits</h2>
+        {!upcoming.length && <p className="muted">No upcoming visits.</p>}
+        <ul className="visits">
+          {upcoming.map((v) => (
+            <li key={v.id}>
+              {line(v)}
+              {v.billed ? (
+                <span className="muted">Checked out</span>
+              ) : (
+                <span className="visit-actions">
+                  {v.slug === slug ? (
+                    <button className="button" onClick={() => onMove(v)}>
+                      Move
+                    </button>
+                  ) : (
+                    <a className="button" href={`book.html?shop=${v.slug}&visits=1`}>
+                      Move
+                    </a>
+                  )}
+                  <button className="button" onClick={() => cancel(v)}>
+                    Cancel
                   </button>
-                ) : (
-                  <a href={`book.html?shop=${v.slug}&visits=1`}>Move</a>
-                )}
-                <button className="link" onClick={() => cancel(v)}>
-                  Cancel
-                </button>
-              </span>
-            )}
-          </li>
-        ))}
-      </ul>
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      </section>
 
       {past.length > 0 && (
-        <>
+        <section className="card book-card">
           <h2>Past visits</h2>
           <ul className="visits">
             {past.map((v) => (
-              <li key={v.id}>{line(v)}</li>
+              <li key={v.id}>
+                {line(v)}
+                {v.slug === slug ? (
+                  <button className="button" aria-label={`Book again: ${v.service} with ${v.barber}`} onClick={() => onAgain(v)}>
+                    Book again
+                  </button>
+                ) : (
+                  <a className="button" href={`book.html?shop=${v.slug}`}>
+                    Book again
+                  </a>
+                )}
+              </li>
             ))}
           </ul>
-        </>
+        </section>
       )}
 
       {receipts.length > 0 && (
-        <>
+        <section className="card book-card">
           <h2>Receipts</h2>
           <ul className="visits">
             {receipts.map((x) => (
@@ -114,9 +129,9 @@ export function Visits({ slug, onMove }: { slug: string; onMove: (v: Visit) => v
               </li>
             ))}
           </ul>
-        </>
+        </section>
       )}
-    </section>
+    </>
   );
 }
 

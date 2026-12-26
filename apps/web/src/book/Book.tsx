@@ -4,6 +4,7 @@ import { api } from '../api';
 import { fmtDay, fmtTime } from '../dates';
 import { money } from '../money';
 import { Icon } from '../ui';
+import { Account } from './Account';
 import { Visits } from './Visits';
 
 // A shop's booking link and QR code: book.html?shop=<slug> (older links: book.html#<slug>). With the app installed the
@@ -25,7 +26,7 @@ type Details = { name: string; phone: string; text_ok: boolean };
 export function Book() {
   const [info, setInfo] = useState<ShopInfo>();
   const [me, setMe] = useState<Customer | null>(); // null when signed out
-  const [view, setView] = useState<'book' | 'visits'>(params.has('visits') || !slug ? 'visits' : 'book');
+  const [view, setView] = useState<'book' | 'visits' | 'account'>(params.has('visits') || !slug ? 'visits' : 'book');
   const [service, setService] = useState<ShopInfo['services'][number]>();
   const [who, setWho] = useState<string>(); // '' = anyone
   const [day, setDay] = useState(days[0]);
@@ -87,17 +88,22 @@ export function Book() {
     setError('');
     setView('book');
   }
-  function move(v: Visit) {
+  /** Picks a time for the same service and barber: to move the visit, or to book it again. */
+  function again(v: Visit, moving = false) {
     const same = info?.services.find((x) => x.id === v.service_id);
-    if (!same) return setError(`${v.service} can't be booked online any more; call the shop to move this visit.`);
+    if (!same) return setError(`${v.service} can't be booked online any more; call the shop${moving ? ' to move this visit' : ''}.`);
     startOver();
-    setMoving(v);
     setService(same);
-    setWho(v.staff_id);
-    setDay(v.date);
+    if (moving) (setMoving(v), setWho(v.staff_id), setDay(v.date));
+    else if (name(v.staff_id)) setWho(v.staff_id); // else they choose: that barber can't be booked now
   }
 
   const name = (id: string) => info?.staff.find((s) => s.id === id)?.name;
+  const tab = (id: typeof view, label: string, open = () => setView(id)) => (
+    <button aria-current={view === id ? 'page' : undefined} onClick={() => (setError(''), open())}>
+      {label}
+    </button>
+  );
   const back = (fn: () => void, label = 'Back') => (
     <button className="link back" onClick={() => (fn(), setError(''))}>
       ← {label}
@@ -118,33 +124,25 @@ export function Book() {
       <header className="book-head">
         <Icon.Scissors />
         <h1>{info?.shop.name ?? 'Book a visit'}</h1>
-        <nav className="book-account" aria-label="Your account">
-          {view === 'visits' && slug && (
-            <button className="link" onClick={startOver}>
-              Book
-            </button>
-          )}
-          {view === 'book' && (
-            <button className="link" onClick={() => (setView('visits'), setError(''))}>
-              My visits
-            </button>
-          )}
-          {me && (
-            <button className="link" onClick={() => api('/customer/logout', {}).then(() => setMe(null))}>
-              Sign out
-            </button>
-          )}
-        </nav>
       </header>
+      <nav className="tabs" aria-label="Your booking">
+        {slug && tab('book', 'Book', startOver)}
+        {tab('visits', me === null ? 'Sign in' : 'My visits')}
+        {me && tab('account', 'Account')}
+      </nav>
       {error && <p role="alert">{error}</p>}
 
-      {view === 'visits' ? (
+      {view !== 'book' ? (
         me ? (
-          <Visits slug={slug} onMove={move} />
+          view === 'account' ? (
+            <Account me={me} onChanged={(c) => (setMe(c), c || setView('visits'))} />
+          ) : (
+            <Visits slug={slug} onMove={(v) => again(v, true)} onAgain={(v) => again(v)} />
+          )
         ) : (
           me === null && (
             <section className="card book-card">
-              <h2>My visits</h2>
+              <h2>Sign in</h2>
               <EmailCode why="See, move or cancel your visits, and pay your bill." onDone={loadMe} />
             </section>
           )

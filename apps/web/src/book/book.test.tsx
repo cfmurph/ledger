@@ -65,15 +65,37 @@ it('books a new customer with an emailed code, then moves and cancels the visit'
   await see(`Booking as ${email}`);
   await press('Book it');
   await see("You're booked");
+  await press('Account');
+  await see(`Signed in as ${email}`);
+  await fill('Phone', '403-555-0188');
+  await press('Save');
+  await see('Saved.');
   await press('Sign out');
-  await gone('Sign out');
+  await gone('Account');
+  await see('Sign in');
+});
+
+it('books a past visit again, and deletes the account', async () => {
+  const s = await newShop();
+  const pat = await newCustomer();
+  const v = await newVisit(s, { email: pat.email });
+  await call('POST', `/appointments/${v.id}/status`, { status: 'no_show' });
+  await call('POST', '/customer/code', { email: pat.email });
+  await vi.waitFor(async () => call('POST', '/customer/verify', { email: pat.email, code: await codeFor(pat.email), web: true }));
+  await open(`?shop=${s.slug}&visits=1`);
+  await press(/^Book again/);
+  await see('Skin fade with Ana');
+  await press('Account');
+  await press('Delete my account');
+  await see('See, move or cancel your visits');
+  await expect(pat.as('GET', '/customer/me')).rejects.toThrow();
 });
 
 it('shows a shop that is not there, and one with nothing to book', async () => {
   signOut();
   await open('?shop=no-such-shop');
   await see("We couldn't find that shop");
-  await press('My visits');
+  await press('Sign in');
   await fill('Email', newEmail('x'));
   await press('Email me a code');
   await press(/^Use a different email/);

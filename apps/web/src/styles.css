@@ -434,7 +434,8 @@ main {
   color: var(--text-2);
   font-weight: 500;
 }
-.tabs button[aria-selected='true'] {
+.tabs button[aria-selected='true'],
+.tabs button[aria-current='page'] {
   background: var(--surface);
   color: var(--text);
   box-shadow: var(--shadow);
@@ -1402,13 +1403,15 @@ code.secret { font-size: 18px; letter-spacing: 1px; user-select: all; }
 }
 
 /* ---------- Customer booking page (mostly on phones) ---------- */
-.book-account { margin-left: auto; display: flex; gap: 14px; }
 .book-card .back { align-self: flex-start; }
 .choices { display: grid; gap: 8px; }
 .choices .tile { flex-direction: row; justify-content: space-between; align-items: center; padding: 16px; }
 .visits { list-style: none; padding: 0; margin: 0; }
 .visits li { padding: 12px 0; border-bottom: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 6px 12px; justify-content: space-between; align-items: center; }
+.visits li:last-child { border-bottom: 0; padding-bottom: 0; }
 .visit-actions { display: flex; gap: 14px; }
+.book .tabs { margin-bottom: 14px; }
+.book .tabs button { flex: 1; min-height: 44px; }
 .receipt { width: 100%; }
 .receipt td { padding: 3px 0; }
 .pay-bill { display: grid; gap: 12px; padding-bottom: 16px; border-bottom: 1px solid var(--border); }
@@ -1442,7 +1445,6 @@ code.secret { font-size: 18px; letter-spacing: 1px; user-select: all; }
 .cart-bar { display: none; }
 .checkout-pick .card { margin: 0; }
 p a { text-decoration: underline; }
-.book-account { white-space: nowrap; }
 .book-card .button { justify-content: center; }
 button.appt { border-width: 0 0 0 3px; border-style: solid; text-align: left; font-family: inherit; color: inherit; cursor: pointer; }
 button.appt:hover { box-shadow: 0 0 0 1px var(--accent); }
@@ -1481,7 +1483,6 @@ button.appt:hover { box-shadow: 0 0 0 1px var(--accent); }
   .card.flush { padding: 0; }
   .page-header .field.inline { flex-direction: column; align-items: flex-start; gap: 4px; }
   .book-head h1 { font-size: 19px; }
-  .book-account { gap: 12px; }
   .settings-form { max-width: none; }
   .settings-form .button, form.row .button { width: 100%; justify-content: center; }
   form.row > .field { flex: 1 1 140px; min-width: 0; }
