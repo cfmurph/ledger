@@ -82,7 +82,7 @@ export const SUGGESTED_ACCOUNTS: Suggested[] = [
   { key: 'ownerOut', code: '3200', name: 'Money the owner took out', type: 'equity', hint: 'Your draws; not a wage and not a cost', ask: true, also: ["owner's draw", 'owner draw', 'owner draws', "owner's drawings", 'drawings'] },
 ];
 
-type Existing = { id: string; code: string; name: string; type: string };
+type Existing = { id: string; code: string; name: string; type: AccountType };
 const plain = (s: string) => s.trim().toLowerCase().replaceAll('’', "'").replaceAll('&', 'and');
 /** The account a shop already has for a suggestion: the same kind, by any of its names. */
 export const findSuggested = (s: Suggested, accounts: Existing[]) => accounts.find((a) => a.type === s.type && [s.name, ...(s.also ?? [])].some((n) => plain(n) === plain(a.name)));

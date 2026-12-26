@@ -61,10 +61,10 @@ export function Costs() {
           </section>
           <section className="card">
             <h2>Ask your accountant about these</h2>
-            <p className="muted">They have their own tax rules. You'd use them in journal entries and when importing bank files.</p>
+            <p className="muted">They have their own tax rules. Most are used in journal entries and when importing bank files.</p>
             {boxes(list.filter((s) => s.ask))}
           </section>
-          <div className="row">
+          <div className="sticky-footer">
             <button className="button primary" onClick={save} disabled={busy || !picked.size}>
               {picked.size ? `Add ${picked.size}` : 'Nothing to add'}
             </button>
