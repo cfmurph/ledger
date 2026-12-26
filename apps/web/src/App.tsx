@@ -14,6 +14,7 @@ import { Home } from './Home';
 import { Import } from './import/Import';
 import { JournalForm, JournalList } from './Journal';
 import { Login } from './Login';
+import { Receipts } from './Receipts';
 import { ReportList, ReportView } from './Reports';
 import { Security } from './Security';
 import { Expense, Gst, TaxPack } from './Tax';
@@ -115,6 +116,7 @@ export function App() {
       ),
     reports: sub === 'gst' ? companyRow && <Gst company={companyRow} /> : sub === 'tax-pack' ? <TaxPack /> : sub ? <ReportView name={sub} company={company} /> : <ReportList />,
     books: <Books />,
+    receipts: <Receipts />,
     bill: companyRow && <BillForm company={companyRow} />,
     expense: companyRow && <Expense company={companyRow} />,
     import: <Import tenant={tenant} />,
@@ -136,7 +138,7 @@ export function App() {
   const barber = me.role === 'barber';
   const groups = nav.map((g) => ({ ...g, items: g.items.filter((n) => !barber || n.barber) })).filter((g) => g.items.length);
   const tabs = groups.flatMap((g) => g.items).filter((n) => n.tab || barber);
-  const current = `#/${{ bill: 'books', expense: 'books', costs: 'accounts', '': barber ? 'calendar' : '' }[section] ?? section}`;
+  const current = `#/${{ bill: 'books', expense: 'books', receipts: 'books', costs: 'accounts', '': barber ? 'calendar' : '' }[section] ?? section}`;
   const link = ({ href, label, icon: I }: NavItem) => (
     <a key={href} href={href} aria-current={current === href ? 'page' : undefined}>
       <I /> <span>{label}</span>

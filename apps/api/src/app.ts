@@ -17,6 +17,7 @@ import { taxRoutes } from './tax.js';
 import { salesRoutes, shopToday } from './sales.js';
 import { shopRoutes } from './shop.js';
 import { stripeRoutes } from './stripe.js';
+import { receiptRoutes } from './receipts.js';
 import { textsOn } from './text.js';
 
 const AccountBody = z.object({
@@ -100,6 +101,7 @@ export function buildApp(opts: { logger?: boolean; web?: string; trustProxy?: bo
     billingRoutes(app);
     suggestedRoutes(app);
     connectionRoutes(app);
+    receiptRoutes(app);
 
     app.get('/me', (req) => ({ ...req.session }));
 

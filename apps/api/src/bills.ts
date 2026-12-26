@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { httpError, run } from './auth.js';
 import type { DB } from './db-types.js';
 import { createEntry, date, id } from './entries.js';
+import { saveSupplierGst, SupplierGst } from './receipts.js';
 import { balances, shopAccounts, shopToday } from './sales.js';
 import { BOOKS_CODES, booksSummary } from './shop/books.js';
 import { fromUnits, nonZero, toUnits } from './shop/post.js';
@@ -19,6 +20,7 @@ const BillBody = z
     account_id: id,
     amount: cents,
     gst: cents.default('0'),
+    supplier_gst: SupplierGst.optional(),
     bill_date: date,
     due_date: date,
     key: z.uuid(), // one key per bill, so a double click or retry records it once
@@ -67,7 +69,8 @@ export function billRoutes(app: FastifyInstance) {
         { accountId: acct.payable, amount: fromUnits(-(toUnits(b.amount) + toUnits(b.gst))), description: `Owed to ${b.vendor}` },
       ]);
       const entry = await createEntry(trx, { date: b.bill_date, memo: `Bill: ${b.vendor}${b.memo ? ` · ${b.memo}` : ''}`, externalId, source: 'shop', lines }, true);
-      const { key: _, memo, ...row } = b;
+      if (b.supplier_gst) await saveSupplierGst(trx, entry.id, b.supplier_gst);
+      const { key: _, supplier_gst: __, memo, ...row } = b;
       return trx.insertInto('bills').values({ ...row, memo: memo || null, entry_id: entry.id }).returningAll().executeTakeFirstOrThrow();
     });
     return reply.code(201).send(bill);

@@ -3,6 +3,7 @@ import { api, type Bill, type Books as Summary, type Company } from './api';
 import { CostSelect, costAccount } from './Costs';
 import { fmtDate, today } from './dates';
 import { money, timesRate, toUnits } from './money';
+import { addReceiptAfter, ReceiptFields, ReceiptsNote } from './Receipts';
 import { Empty, Menu, PageHeader, toast } from './ui';
 
 const monthName = (ym: string) => new Date(Number(ym.slice(0, 4)), Number(ym.slice(5)) - 1, 1).toLocaleDateString(undefined, { month: 'long' });
@@ -92,6 +93,8 @@ export function Books() {
         </>
       )}
 
+      <ReceiptsNote />
+
       <section className="card flush">
         {bills && !bills.length ? (
           <Empty title="No bills yet">
@@ -171,11 +174,13 @@ export function BillForm({ company }: { company: Company }) {
 
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
+    const form = new FormData(e.currentTarget);
+    const f = Object.fromEntries(form) as Record<string, string>;
+    const file = form.get('receipt') as File;
     setBusy(true);
     try {
-      await api('/bills', { vendor: f.vendor, memo: f.memo, account_id: await costAccount(f.account), amount, gst: (gst ?? autoGst) || '0', bill_date: f.bill_date, due_date: f.due_date, key });
-      toast('Bill added.');
+      const { entry_id } = await api<{ entry_id: string }>('/bills', { vendor: f.vendor, memo: f.memo, account_id: await costAccount(f.account), amount, gst: (gst ?? autoGst) || '0', bill_date: f.bill_date, due_date: f.due_date, supplier_gst: f.supplier_gst || undefined, key });
+      await addReceiptAfter(entry_id, file, 'Bill added.');
       location.hash = '#/books';
     } catch (err) {
       setError((err as Error).message);
@@ -207,6 +212,7 @@ export function BillForm({ company }: { company: Company }) {
             GST on the bill
             <input inputMode="decimal" pattern="\d+(\.\d{1,2})?" value={gst ?? autoGst} onChange={(e) => setGst(e.target.value)} placeholder="0.00" />
           </label>
+          <ReceiptFields amount={amount} gst={gst ?? autoGst} />
           <label className="field">
             Bill date
             <input name="bill_date" type="date" required defaultValue={today()} max={today()} />

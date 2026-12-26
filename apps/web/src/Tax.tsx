@@ -3,6 +3,7 @@ import { api, type Company } from './api';
 import { CostSelect, costAccount } from './Costs';
 import { fmtDate, period, today } from './dates';
 import { fmt, timesRate, toUnits } from './money';
+import { addReceiptAfter, ReceiptFields } from './Receipts';
 import { PageHeader, toast } from './ui';
 
 type GstReturn = {
@@ -111,19 +112,23 @@ export function Expense({ company }: { company: Company }) {
 
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
+    const form = new FormData(e.currentTarget);
+    const f = Object.fromEntries(form) as Record<string, string>;
+    const file = form.get('receipt') as File;
     setBusy(true);
     try {
-      await api('/expenses', {
+      const { id } = await api<{ id: string }>('/expenses', {
         account_id: await costAccount(f.account),
         amount,
         gst: (gst ?? autoGst) || '0',
         paid_from: f.paid_from,
         memo: f.memo,
+        supplier: f.supplier,
+        supplier_gst: f.supplier_gst || undefined,
         date: f.date,
         key,
       });
-      toast('Expense recorded.');
+      await addReceiptAfter(id, file, 'Expense recorded.');
       location.hash = '#/journal';
     } catch (err) {
       setError((err as Error).message);
@@ -137,6 +142,10 @@ export function Expense({ company }: { company: Company }) {
       <section className="card">
         <form className="settings-form" onSubmit={save}>
           <label className="field">
+            Who you paid
+            <input name="supplier" maxLength={100} />
+          </label>
+          <label className="field">
             What it's for
             <CostSelect />
           </label>
@@ -148,6 +157,7 @@ export function Expense({ company }: { company: Company }) {
             GST paid
             <input inputMode="decimal" pattern="\d+(\.\d{1,2})?" value={gst ?? autoGst} onChange={(e) => setGst(e.target.value)} placeholder="0.00" />
           </label>
+          <ReceiptFields amount={amount} gst={gst ?? autoGst} />
           <label className="field">
             Paid from
             <select name="paid_from">
