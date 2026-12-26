@@ -12,7 +12,11 @@ const fake = vi.hoisted(() => ({
       const id = `pi_${p.allowed_payment_method_types ? 'reader' : 'online'}_${Math.random()}`;
       return { id, client_secret: `${id}_secret`, payment_method_types: p.allowed_payment_method_types ?? ['card'] };
     }),
-    retrieve: vi.fn(async (id: string) => ({ id, payment_method_types: id.startsWith('pi_reader') ? ['card_present'] : ['card'] })),
+    retrieve: vi.fn(async (id: string) => ({
+      id,
+      payment_method_types: id.startsWith('pi_reader') ? ['card_present', 'interac_present'] : ['card'],
+      latest_charge: { payment_method_details: { type: 'card_present' } },
+    })),
     update: vi.fn(async (id: string, p: { amount: number }) => ({ id, client_secret: `${id}_secret`, amount: p.amount })),
     cancel: vi.fn(async (id: string) => ({ id, status: 'canceled' })),
   },
@@ -26,7 +30,7 @@ const fake = vi.hoisted(() => ({
   refunds: { create: vi.fn(async () => ({ id: 're_1' })) },
   terminal: {
     locations: { create: vi.fn(async (_params: object) => ({ id: 'tml_1' })) },
-    readers: { create: vi.fn(async () => ({ id: 'tmr_1', label: 'Shop' })), processPaymentIntent: vi.fn(async () => ({})) },
+    readers: { create: vi.fn(async () => ({ id: 'tmr_1', label: 'Shop' })), processPaymentIntent: vi.fn(async () => ({})), refundPayment: vi.fn(async () => ({})) },
   },
   testHelpers: { terminal: { readers: { presentPaymentMethod: vi.fn(async () => ({})) } } },
   balanceTransactions: { list: vi.fn() },
@@ -69,7 +73,7 @@ describe('Stripe API calls', () => {
     const again = (await call('POST', `/sales/${sale.id}/charge`)).body; // reader timed out; try again
     expect(again.payment_intent).toBe(first.payment_intent);
     expect(fake.paymentIntents.create).toHaveBeenCalledTimes(1);
-    expect(fake.paymentIntents.create.mock.lastCall).toMatchObject([{ amount: 4500, currency: 'cad' }, { idempotencyKey: expect.stringMatching(/^sale:/), stripeAccount: account }]);
+    expect(fake.paymentIntents.create.mock.lastCall).toMatchObject([{ amount: 4500, currency: 'cad', allowed_payment_method_types: ['card_present', 'interac_present'] }, { idempotencyKey: expect.stringMatching(/^sale:/), stripeAccount: account }]);
     expect(fake.terminal.readers.processPaymentIntent).toHaveBeenCalledTimes(2);
 
     expect((await call('POST', '/stripe/simulate-tap')).body).toEqual({ tapped: true });
@@ -128,6 +132,26 @@ describe('Stripe API calls', () => {
     expect((await call('POST', `/sales/${sale.id}/refund`)).status).toBe(200);
     expect(fake.refunds.create).toHaveBeenCalledWith({ payment_intent: pi }, { idempotencyKey: expect.stringMatching(/^refund:/), stripeAccount: account });
     expect((await call('GET', `/sales/${sale.id}`)).body.status).toBe('refunded');
+  });
+
+  it('refunds Interac debit on the reader, and in the books once Stripe says it went through', async () => {
+    const { call, sale, account } = await shopWithCardSale();
+    await call('POST', '/stripe/reader', { registration_code: 'x', line1: 'a', city: 'b', postal_code: 'c' });
+    const pi = (await call('POST', `/sales/${sale.id}/charge`)).body.payment_intent;
+    await call('POST', '/stripe/simulate-tap', { debit: true });
+    expect(fake.testHelpers.terminal.readers.presentPaymentMethod).toHaveBeenLastCalledWith('tmr_1', { type: 'interac_present' }, { stripeAccount: account });
+    await handleEvent({ type: 'payment_intent.succeeded', account, data: { object: { id: pi, amount_received: 4500 } } } as never);
+
+    fake.paymentIntents.retrieve.mockImplementationOnce(async (id) => ({ id, payment_method_types: [], latest_charge: { payment_method_details: { type: 'interac_present' } } }));
+    const refunds = fake.refunds.create.mock.calls.length;
+    expect((await call('POST', `/sales/${sale.id}/refund`)).body.status).toBe('waiting');
+    expect(fake.terminal.readers.refundPayment).toHaveBeenCalledWith('tmr_1', { payment_intent: pi }, { stripeAccount: account });
+    expect(fake.refunds.create.mock.calls.length).toBe(refunds); // Stripe refuses these through the API
+    const status = async () => (await call('GET', `/sales/${sale.id}`)).body.status;
+    expect(await status()).toBe('paid'); // the customer hasn't tapped yet
+
+    await handleEvent({ type: 'charge.refunded', account, data: { object: { payment_intent: pi, amount: 4500, amount_refunded: 4500 } } } as never);
+    expect(await status()).toBe('refunded');
   });
 
   it("books a paid-out payout from Stripe's balance transactions", async () => {
