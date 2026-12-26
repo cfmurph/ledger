@@ -102,7 +102,7 @@ export function App() {
   }, []);
 
   const screens: Record<string, ReactNode> = {
-    '': me?.role === 'barber' && companyRow ? <Calendar me={me} company={companyRow} /> : <Home company={company} />,
+    '': me?.role === 'barber' ? companyRow && <Calendar me={me} company={companyRow} /> : <Home company={company} />,
     calendar: me && companyRow && <Calendar me={me} company={companyRow} date={params.get('date') ?? undefined} />,
     accounts: <Accounts />,
     journal:

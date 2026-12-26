@@ -6,7 +6,7 @@
   --border-strong: #d1d5db;
   --text: #111827;
   --text-2: #4b5563;
-  --muted: #6b7280;
+  --muted: #596171;
   --accent: #4f46e5;
   --accent-hover: #4338ca;
   --accent-soft: #eef2ff;
@@ -314,6 +314,7 @@ main {
 .page-header .actions {
   margin-left: auto;
   display: flex;
+  align-items: center;
   gap: 8px;
 }
 .crumb {
@@ -632,7 +633,9 @@ table.compact tr:last-child td {
   border-radius: 999px;
   font-size: 12px;
   font-weight: 550;
-  text-transform: capitalize;
+}
+.pill::first-letter {
+  text-transform: uppercase;
 }
 .pill.draft {
   background: #fef3c7;
@@ -1428,6 +1431,10 @@ code.secret { font-size: 18px; letter-spacing: 1px; user-select: all; }
 .pay-buttons p { flex-basis: 100%; }
 .pay-buttons .button { min-height: 48px; }
 .cart-bar { display: none; }
+.checkout-pick .card { margin: 0; }
+p a { text-decoration: underline; }
+.book-account { white-space: nowrap; }
+.book-card .button { justify-content: center; }
 button.appt { border-width: 0 0 0 3px; border-style: solid; text-align: left; font-family: inherit; color: inherit; cursor: pointer; }
 button.appt:hover { box-shadow: 0 0 0 1px var(--accent); }
 .appt-line { max-width: 100%; }
@@ -1455,7 +1462,7 @@ button.appt:hover { box-shadow: 0 0 0 1px var(--accent); }
   .topbar { height: auto; min-height: 56px; padding: 8px 16px; flex-wrap: wrap; justify-content: space-between; }
   .search { display: none; }
   .search.here { display: block; order: 3; flex-basis: 100%; max-width: none; }
-  .page-header { flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
+  .page-header { flex-wrap: wrap; gap: 12px; margin-bottom: 16px; justify-content: space-between; }
   .page-header .actions { margin-left: 0; flex-wrap: wrap; align-items: center; }
   .button, .icon-button, .segmented button { min-height: 44px; }
   .icon-button { width: 44px; height: 44px; }
@@ -1463,7 +1470,9 @@ button.appt:hover { box-shadow: 0 0 0 1px var(--accent); }
   .check { min-height: 44px; }
   .card { padding: 16px; margin-bottom: 16px; }
   .card.flush { padding: 0; }
-  .field.inline { flex-wrap: wrap; }
+  .page-header .field.inline { flex-direction: column; align-items: flex-start; gap: 4px; }
+  .book-head h1 { font-size: 19px; }
+  .book-account { gap: 12px; }
   .settings-form { max-width: none; }
   .settings-form .button, form.row .button { width: 100%; justify-content: center; }
   form.row > .field { flex: 1 1 140px; min-width: 0; }
@@ -1488,16 +1497,23 @@ button.appt:hover { box-shadow: 0 0 0 1px var(--accent); }
   .stack > thead { display: none; }
   .stack > tbody > tr { display: flex; flex-direction: column; gap: 6px; position: relative; padding: 14px 16px; border-bottom: 1px solid var(--border); }
   .stack > tbody > tr:last-child { border-bottom: 0; }
-  .stack > tbody > tr > td { display: block; padding: 0; border: 0; text-align: left; white-space: normal; max-width: none; }
-  .stack > tbody > tr > td.main { order: -1; padding-right: 48px; font-size: 16px; font-weight: 600; }
+  .stack > tbody > tr > td { display: block; padding: 0 !important; border: 0; text-align: left; white-space: normal; max-width: none; }
+  .stack > tbody > tr > td.main { order: -2; padding-right: 48px !important; font-size: 16px; font-weight: 600; }
   .stack > tbody > tr > td.main .muted { font-size: 14px; font-weight: 400; }
   .stack > tbody > tr > td[data-label] { display: flex; justify-content: space-between; gap: 16px; text-align: right; }
   .stack > tbody > tr > td[data-label]::before { content: attr(data-label); flex-shrink: 0; color: var(--muted); }
   .stack > tbody > tr > td.act { position: absolute; top: 5px; right: 6px; }
   .stack > tbody > tr > td.act > .link { min-height: 44px; padding: 0 10px; color: var(--accent); }
   .stack > tbody > tr > td.none, .stack > tbody > tr > td:empty { display: none; }
+  .stack > tbody > tr > td[data-label='Owed now'] { order: -1; }
+  .stack.tight > tbody > tr { flex-flow: row wrap; gap: 4px 16px; }
+  .stack.tight > tbody > tr > td.main { flex-basis: 100%; }
+  .stack.tight > tbody > tr > td[data-label] { gap: 5px; }
+  .stack.journal > tbody > tr > td.status:has(.posted) { display: none; }
+  .list-table:not(.stack) th, .list-table:not(.stack) td { padding-left: 8px; padding-right: 8px; }
+  .list-table .c-code { width: 64px; }
   .stack.journal > tbody > tr:not(.detail) { display: grid; grid-template-columns: 1fr auto; padding-right: 56px; }
-  .stack.journal > tbody > tr > td.main { grid-column: 1 / -1; padding-right: 0; }
+  .stack.journal > tbody > tr > td.main { grid-column: 1 / -1; padding-right: 0 !important; }
   .stack.journal > tbody > tr > td.num { text-align: right; }
 
   .entry-grid, .entry-grid tbody, .entry-grid tfoot { display: block; }

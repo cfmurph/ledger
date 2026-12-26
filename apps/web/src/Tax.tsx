@@ -437,7 +437,7 @@ export function TaxPack() {
       {pack.renters.length > 0 && (
         <section className="card">
           <h2>Booth renters</h2>
-          <table className="list-table">
+          <table className="list-table stack">
             <thead>
               <tr>
                 <th>Renter</th>
@@ -448,9 +448,13 @@ export function TaxPack() {
             <tbody>
               {pack.renters.map((r) => (
                 <tr key={r.name}>
-                  <td>{r.name}</td>
-                  <td className="num">{fmt(r.rent_charged)}</td>
-                  <td className="num">{fmt(r.paid_out)}</td>
+                  <td className="main">{r.name}</td>
+                  <td className="num" data-label="Rent charged, with GST">
+                    {fmt(r.rent_charged)}
+                  </td>
+                  <td className="num" data-label="Paid out to them">
+                    {fmt(r.paid_out)}
+                  </td>
                 </tr>
               ))}
             </tbody>

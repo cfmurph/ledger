@@ -60,7 +60,7 @@ function CatalogPage<T extends Row>(p: {
         {rows && !rows.length ? (
           <Empty title={`No ${p.noun}s yet`} />
         ) : (
-          <table className="list-table stack">
+          <table className="list-table stack tight">
             <thead>
               <tr>
                 {p.columns.map((c) => (

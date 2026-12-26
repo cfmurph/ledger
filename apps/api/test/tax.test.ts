@@ -98,7 +98,7 @@ describe('year-end tax pack', () => {
     expect(pack.t4).toEqual([{ name: 'Ana', box14: '30.0000', box16: '1.0000', box16a: '0.0000', box18: '0.5000', box22: '0.0000', box24: '30.0000', box26: '30.0000', employer_cpp: '1.0000', employer_ei: '0.7000' }]);
     expect(pack.renters).toEqual([{ name: 'Bo', rent_charged: '800.0000', paid_out: '0.0000' }]);
     expect(pack.checks).toEqual([
-      '3.20 of payroll deductions was still owing to CRA at year end.',
+      '$3.20 of payroll deductions was still owing to CRA at year end.',
       'No stock count in December: count stock so closing inventory is right.',
       `Profit before ${year}-07-01 went to "Owner" because no shares were set before then; set shares from ${year}-01-01.`,
       "This is a partnership: each partner reports their share on their own T2125. A T5013 return is needed only above CRA's size thresholds.",
