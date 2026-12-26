@@ -6,7 +6,7 @@ import { sql } from 'kysely';
 import { z, ZodError } from 'zod';
 import { authRoutes, httpError, run, sessionOf, ShopType, validZone } from './auth.js';
 import { connectionRoutes } from './connections.js';
-import { createEntry, date, EntryBody, id } from './entries.js';
+import { createEntry, date, EntryBody, id, inForce } from './entries.js';
 import { billingRoutes, checkNotReadOnly } from './billing.js';
 import { billRoutes } from './bills.js';
 import { bookingRoutes } from './book.js';
@@ -49,7 +49,7 @@ const pgStatus: Record<string, number> = { P0002: 404, '23505': 409, '42501': 40
 /**
  * `web`: in production, also serve the built web app (apps/web/dist) on the same domain: /api/* is the API, as Vite's dev
  * proxy has it, and every other path a file. One domain keeps cookies, booking links and the app-link files simple.
- * `trustProxy`: behind a proxy, so rate limits see each client's address, not the proxy's. Best given as the
+ * `trustProxy`: behind a proxy, so rate limits see each client's address, not the proxy's. Give the
  * proxy's addresses (10.0.0.0/23): `true` also believes an address the client made up, when the proxy passes it along (Amazon's does).
  */
 export function buildApp(opts: { logger?: boolean; web?: string; trustProxy?: boolean | string } = {}) {
@@ -86,7 +86,7 @@ export function buildApp(opts: { logger?: boolean; web?: string; trustProxy?: bo
     return reply.code(500).send({ error: 'something went wrong' });
   });
 
-  // shortcut: limits count per process (one machine on Fly); add a shared store before running more than one.
+  // shortcut: limits count per process (one copy on AWS); add a shared store before running more than one.
   app.register(rateLimit, { max: 300, timeWindow: '1 minute' });
   // Routes load after the limiter so it sees every one of them.
   app.register(async (app) => {
@@ -176,10 +176,29 @@ export function buildApp(opts: { logger?: boolean; web?: string; trustProxy?: bo
       return reply.code(201).send(row);
     });
 
-    // shortcut: newest 100 entries only; add paging when a company outgrows it.
-    app.get('/entries', (req) =>
-      run(req, async (trx) => {
-        const entries = await trx.selectFrom('journal_entries').selectAll().orderBy('date', 'desc').orderBy('id', 'desc').limit(100).execute();
+    // Newest first, 100 at a time. q matches the memo, a line's description or account, or an exact amount ("1250.5", "$1,250.50").
+    app.get('/entries', (req) => {
+      const f = z
+        .object({ account: id.optional(), status: z.enum(['draft', 'posted']).optional(), q: z.string().trim().toLowerCase().max(200).default(''), offset: z.coerce.number().int().min(0).default(0) })
+        .parse(req.query);
+      const amount = /^-?(\d{1,15}(\.\d{1,4})?)$/.exec(f.q.replace(/[$,]/g, ''))?.[1] ?? null;
+      return run(req, async (trx) => {
+        const entries = await trx
+          .selectFrom('journal_entries as e')
+          .selectAll('e')
+          .select(sql<boolean>`not ${inForce('e')}`.as('reversed'))
+          .$if(!!f.status, (qb) => qb.where('e.status', '=', f.status!))
+          .$if(!!f.account, (qb) => qb.where(sql<boolean>`exists (select 1 from journal_lines l where l.entry_id = e.id and l.account_id = ${f.account})`))
+          .$if(!!f.q, (qb) =>
+            qb.where(sql<boolean>`(strpos(lower(e.memo), ${f.q}) > 0 or exists (
+              select 1 from journal_lines l join accounts a on a.id = l.account_id
+              where l.entry_id = e.id and (strpos(lower(l.description), ${f.q}) > 0 or strpos(lower(a.name), ${f.q}) > 0 or abs(l.amount) = ${amount}::numeric)))`),
+          )
+          .orderBy('e.date', 'desc')
+          .orderBy('e.id', 'desc')
+          .limit(100)
+          .offset(f.offset)
+          .execute();
         if (!entries.length) return [];
         // A second query, not json_agg: JSON would turn numeric amounts into floats.
         const lines = await trx
@@ -193,8 +212,8 @@ export function buildApp(opts: { logger?: boolean; web?: string; trustProxy?: bo
           .orderBy('id')
           .execute();
         return entries.map((e) => ({ ...e, lines: lines.filter((l) => l.entry_id === e.id) }));
-      }),
-    );
+      });
+    });
 
     app.post('/entries', async (req, reply) => {
       const b = EntryBody.parse(req.body);

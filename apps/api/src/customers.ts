@@ -15,6 +15,7 @@ const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 const email = z.string().trim().toLowerCase().pipe(z.email());
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 const MAX_TRIES = 5;
+const CODES_AN_HOUR = 5; // per email, whatever address they're asked for from
 
 async function signedIn(req: FastifyRequest) {
   const c = await customerOf(req);
@@ -75,11 +76,25 @@ export function customerRoutes(app: FastifyInstance) {
   app.post('/customer/code', { config: { rateLimit: tight } }, async (req) => {
     const b = z.object({ email }).parse(req.body);
     const code = String(randomInt(1_000_000)).padStart(6, '0');
-    await db
+    const stale = sql<boolean>`customer_codes.window_start < now() - interval '1 hour'`;
+    const saved = await db
       .insertInto('customer_codes')
-      .values({ email: b.email, code_hash: sha256(code), expires_at: sql`now() + interval '10 minutes'`, attempts: 0 })
-      .onConflict((oc) => oc.column('email').doUpdateSet({ code_hash: sha256(code), expires_at: sql`now() + interval '10 minutes'`, attempts: 0 })) // only the newest code works
-      .execute();
+      .values({ email: b.email, code_hash: sha256(code), expires_at: sql`now() + interval '10 minutes'` })
+      .onConflict((oc) =>
+        oc
+          .column('email')
+          .doUpdateSet({
+            code_hash: sha256(code), // only the newest code works
+            expires_at: sql`now() + interval '10 minutes'`,
+            attempts: 0,
+            sent: sql`case when ${stale} then 1 else customer_codes.sent + 1 end`,
+            window_start: sql`case when ${stale} then now() else customer_codes.window_start end`,
+          })
+          .where(sql<boolean>`(${stale} or customer_codes.sent < ${CODES_AN_HOUR})`),
+      )
+      .returning('email')
+      .executeTakeFirst();
+    if (!saved) throw httpError(429, 'too many codes for this email; use the newest one, or try again in an hour');
     // Not awaited: waiting on the mail service would reveal nothing here, but would make the reply slow.
     sendEmail(req.log, b.email, `Your sign-in code: ${code}`, `Your sign-in code is ${code}. It works for 10 minutes.\n\nIf you didn't ask for it, ignore this email.`).catch(
       (err) => req.log.error(err),

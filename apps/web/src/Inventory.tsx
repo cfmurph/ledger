@@ -1,25 +1,25 @@
 import { useRef, useState, type FormEvent } from 'react';
-import { api, type Product } from './api';
+import { api, newKey, type Product } from './api';
 import { Products } from './Catalog';
 import { money, fromUnits, toUnits } from './money';
 import { toast } from './ui';
 
-type Mode = { product: Product; kind: 'receive' | 'count'; reload: () => void };
+type Mode = { product: Product; kind: 'receive' | 'count'; reload: () => void; key?: string };
 
 /** Products with stock: receive deliveries (moves average cost) and record counts (books shrinkage). */
 export function Inventory() {
   const [mode, setMode] = useState<Mode | null>(null);
   const [error, setError] = useState('');
   const panel = useRef<HTMLDialogElement>(null);
-  const open = (m: Mode) => (setMode(m), setError(''), panel.current?.showModal());
+  const open = (m: Mode) => (setMode({ ...m, key: newKey() }), setError(''), panel.current?.showModal());
 
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
-    const { product, kind, reload } = mode!;
+    const { product, kind, reload, key } = mode!;
     try {
       if (kind === 'receive') {
-        await api(`/products/${product.id}/receive`, { qty: Number(f.qty), unit_cost: f.unit_cost, gst: f.gst || '0', paid_from: f.paid_from });
+        await api(`/products/${product.id}/receive`, { qty: Number(f.qty), unit_cost: f.unit_cost, gst: f.gst || '0', paid_from: f.paid_from, key });
         toast(`Received ${f.qty} × ${product.name}.`);
       } else {
         const r = await api<{ diff: number }>(`/products/${product.id}/count`, { counted: Number(f.counted) });

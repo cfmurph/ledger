@@ -43,7 +43,7 @@ const daysFromNow = (n: number) => new Date(Date.now() + n * 86400000).toISOStri
 async function shop() {
   const s = await signup(app);
   const owner = caller(app, s.cookie);
-  await owner('PUT', '/settings', { name: `Shop ${ips}`, timezone: 'America/Edmonton', salesTaxRate: '0.05' });
+  await owner('PUT', '/settings', { name: `Shop ${ips}`, timezone: 'America/Edmonton', salesTaxRate: '0.05', gstNumber: '123456789RT0001' });
   const ana = (await owner('POST', '/staff', { name: 'Ana', pay_type: 'commission', commission_pct: '40', hours: allWeek })).body.id;
   const bo = (await owner('POST', '/staff', { name: 'Bo', pay_type: 'commission', commission_pct: '40', hours: allWeek })).body.id;
   const cut = (await owner('POST', '/services', { name: 'Cut', minutes: 30, price: '40' })).body.id;
@@ -92,6 +92,16 @@ describe('customer sign-in', () => {
     const wrong = code === '000000' ? '111111' : '000000';
     await Promise.all(Array.from({ length: 6 }, () => send('POST', '/customer/verify', { email, code: wrong })));
     expect((await send('POST', '/customer/verify', { email, code })).body.error).toBe('that code has expired or had too many tries; ask for a new one');
+  });
+
+  it('sends an email address only 5 codes an hour, wherever they are asked for from', async () => {
+    const email = `flood${Date.now()}@test.dev`;
+    const ask = async () => (await send('POST', '/customer/code', { email })).status;
+    for (let i = 0; i < 5; i++) expect(await ask()).toBe(200);
+    expect(await ask()).toBe(429);
+    await db.updateTable('customer_codes').set({ window_start: new Date(Date.now() - 61 * 60000) }).where('email', '=', email).execute();
+    expect(await ask()).toBe(200);
+    expect(await ask()).toBe(200);
   });
 
   it('expires a code after 10 minutes', async () => {

@@ -65,7 +65,7 @@ let realms = 1000;
 async function shop() {
   const s = await signup(app);
   const call = caller(app, s.cookie);
-  await call('PUT', '/settings', { name: 'QB Co', timezone: 'UTC', salesTaxRate: '0.05' });
+  await call('PUT', '/settings', { name: 'QB Co', timezone: 'UTC', salesTaxRate: '0.05', gstNumber: '123456789RT0001' });
   const accts = (await call('GET', '/accounts')).body as { id: string; code: string }[];
   const acct = (code: string) => accts.find((a) => a.code === code)!.id;
   const post = async (date: string, amount: string) => {

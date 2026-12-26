@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { api, type Company } from './api';
+import { api, newKey, type Company } from './api';
 import { CostSelect, costAccount } from './Costs';
 import { fmtDate, period, today } from './dates';
 import { fmt, timesRate, toUnits } from './money';
@@ -55,7 +55,7 @@ export function Gst({ company }: { company: Company }) {
         </label>
       </PageHeader>
       {error && <p role="alert">{error}</p>}
-      {!company.gst_number && <p className="muted">Add your GST registration number in Settings to charge GST on booth rent.</p>}
+      {!company.gst_number && <p className="muted">Add your GST registration number in Settings to charge GST on sales and booth rent.</p>}
       {r && (
         <section className="card report-sheet">
           <h2>
@@ -105,7 +105,7 @@ export function Gst({ company }: { company: Company }) {
 export function Expense({ company }: { company: Company }) {
   const [amount, setAmount] = useState('');
   const [gst, setGst] = useState<string>(); // undefined = work it out from the amount
-  const [key] = useState(() => crypto.randomUUID()); // one expense, however many clicks
+  const [key] = useState(newKey); // one expense, however many clicks
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const autoGst = company.gst_number && toUnits(amount) ? timesRate(amount, company.sales_tax_rate).replace(/(\.\d\d)00$/, '$1') : '';

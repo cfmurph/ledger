@@ -25,6 +25,7 @@ export const SaleBody = z.object({
   tip: price.default('0'),
   method: z.enum(['cash', 'card', 'etransfer']), // cash and e-transfer are paid on the spot; card waits for Stripe
   appointment_id: id.optional(), // checking out a booking marks it done
+  key: z.uuid().optional(), // one per sale: a retry after a lost reply gets the sale already made
 });
 
 /** The shop's account ids by role; adds any standard account the shop doesn't have yet (shops made before it existed). */
@@ -59,7 +60,7 @@ export const shopToday = async (trx: Trx) =>
   (await sql<{ d: string }>`select (now() at time zone timezone)::date::text as d from tenants`.execute(trx)).rows[0].d;
 
 /** Adds stock and moves the product's average cost: (on hand × avg + qty × cost) / (on hand + qty). */
-async function addStock(trx: Trx, m: { productId: string; qty: number; unitCost: string; kind: 'receive' | 'refund'; date: string; saleId?: string }) {
+async function addStock(trx: Trx, m: { productId: string; qty: number; unitCost: string; kind: 'receive' | 'refund'; date: string; saleId?: string; key?: string }) {
   const p = await trx.selectFrom('products').select('id').where('id', '=', m.productId).forUpdate().executeTakeFirst();
   if (!p) throw httpError(404, `product ${m.productId} not found`);
   // Negative stock (oversold) counts as zero so a later receipt isn't priced off a phantom.
@@ -68,7 +69,7 @@ async function addStock(trx: Trx, m: { productId: string; qty: number; unitCost:
     from product_stock s where s.product_id = p.id and p.id = ${m.productId}`.execute(trx);
   return trx
     .insertInto('stock_moves')
-    .values({ product_id: m.productId, qty: m.qty, unit_cost: m.unitCost, kind: m.kind, date: m.date, sale_id: m.saleId ?? null })
+    .values({ product_id: m.productId, qty: m.qty, unit_cost: m.unitCost, kind: m.kind, date: m.date, sale_id: m.saleId ?? null, key: m.key ?? null })
     .returning('id')
     .executeTakeFirstOrThrow();
 }
@@ -99,8 +100,9 @@ export async function createSale(trx: Trx, b: z.infer<typeof SaleBody>, s: Pick<
     };
   });
 
-  const { sales_tax_rate } = await trx.selectFrom('tenants').select('sales_tax_rate').executeTakeFirstOrThrow();
-  const totals = priceSale(lines, sales_tax_rate, b.tip);
+  // Only a GST-registered shop may charge GST.
+  const t = await trx.selectFrom('tenants').select(['gst_number', 'sales_tax_rate']).executeTakeFirstOrThrow();
+  const totals = priceSale(lines, t.gst_number ? t.sales_tax_rate : '0', b.tip);
   if (toUnits(totals.total) <= 0n) throw httpError(400, 'nothing to charge');
   let customerId: string | null = null;
   if (b.appointment_id) {
@@ -119,17 +121,33 @@ export async function createSale(trx: Trx, b: z.infer<typeof SaleBody>, s: Pick<
 
   const sale = await trx
     .insertInto('sales')
-    .values({ ...totals, date: await shopToday(trx), staff_id: staffId, customer: b.customer || null, method: b.method, appointment_id: b.appointment_id ?? null, customer_id: customerId, kind })
+    .values({ ...totals, date: await shopToday(trx), staff_id: staffId, customer: b.customer || null, method: b.method, appointment_id: b.appointment_id ?? null, customer_id: customerId, kind, key: b.key ?? null })
     .returningAll()
     .executeTakeFirstOrThrow();
   await trx.insertInto('sale_lines').values(lines.map((l) => ({ ...l, sale_id: sale.id }))).execute();
   return sale;
 }
 
-/**
- * Calls off a visit's unfinished payments, at Stripe first, so a customer can't also pay a bill that was replaced or cancelled.
- * `staffId`: only if the visit is theirs.
- */
+type OpenSale = { id: string; stripe_pi: string | null; stripe_account_id: string | null };
+/** Calls off an unpaid sale, at Stripe first, so the customer can't still pay it. */
+async function voidSale(tenantId: string, actor: string, s: OpenSale) {
+  if (s.stripe_pi) {
+    const { stripe_reader_id: reader } = await withTenant(tenantId, actor, (trx) => trx.selectFrom('tenants').select('stripe_reader_id').executeTakeFirstOrThrow());
+    const options = on(s.stripe_account_id);
+    try {
+      // Clear the card reader too, if it's this sale it's asking for.
+      const showing = reader && (await stripe().terminal.readers.retrieve(reader, {}, options));
+      if (showing && !('deleted' in showing) && showing.action?.process_payment_intent?.payment_intent === s.stripe_pi && showing.action.status === 'in_progress')
+        await stripe().terminal.readers.cancelAction(reader, {}, options);
+      await stripe().paymentIntents.cancel(s.stripe_pi, {}, options);
+    } catch {
+      throw httpError(409, "the card payment couldn't be cancelled; it may be going through, so check again in a minute");
+    }
+  }
+  await withTenant(tenantId, actor, (trx) => trx.updateTable('sales').set({ status: 'void' }).where('id', '=', s.id).where('status', '=', 'open').execute());
+}
+
+/** Calls off a visit's unfinished payments, before it's rung up again or cancelled. `staffId`: only if the visit is theirs. */
 export async function voidOpenSales(tenantId: string, actor: string, apptId: string, staffId?: string) {
   const open = await withTenant(tenantId, actor, (trx) =>
     trx
@@ -141,15 +159,7 @@ export async function voidOpenSales(tenantId: string, actor: string, apptId: str
       .$if(!!staffId, (qb) => qb.where('staff_id', '=', staffId!))
       .execute(),
   );
-  for (const s of open) {
-    if (s.stripe_pi)
-      await stripe()
-        .paymentIntents.cancel(s.stripe_pi, {}, on(s.stripe_account_id))
-        .catch(() => {
-          throw httpError(409, 'a card payment for this visit is still going through; try again in a minute');
-        });
-    await withTenant(tenantId, actor, (trx) => trx.updateTable('sales').set({ status: 'void' }).where('id', '=', s.id).where('status', '=', 'open').execute());
-  }
+  for (const s of open) await voidSale(tenantId, actor, s);
 }
 
 /** Marks an open sale paid, today: posts its journal entry and takes products out of stock. A paid sale is left alone. */
@@ -248,6 +258,11 @@ export function salesRoutes(app: FastifyInstance) {
   app.post('/sales', async (req, reply) => {
     const b = SaleBody.parse(req.body);
     const s = req.session!;
+    const made = b.key && (await run(req, async (trx) => {
+      const prior = await trx.selectFrom('sales').selectAll().where('key', '=', b.key!).executeTakeFirst();
+      return prior && saleWithLines(trx, prior);
+    }, ['owner', 'barber']));
+    if (made) return reply.code(201).send(made);
     if (b.appointment_id) await voidOpenSales(s.tenantId, `user:${s.userId}`, b.appointment_id, s.role === 'barber' ? (s.staffId ?? '0') : undefined); // rung up again, or paid another way
     const sale = await run(
       req,
@@ -283,6 +298,27 @@ export function salesRoutes(app: FastifyInstance) {
     );
   });
 
+  // Cancels a sale that's still waiting for its card payment.
+  app.post('/sales/:id/void', async (req) => {
+    const { id: saleId } = IdParams.parse(req.params);
+    const s = req.session!;
+    const sale = await run(
+      req,
+      (trx) =>
+        trx
+          .selectFrom('sales')
+          .select(['id', 'status', 'stripe_pi', 'stripe_account_id'])
+          .where('id', '=', saleId)
+          .$if(s.role === 'barber', (qb) => qb.where('staff_id', '=', s.staffId ?? '0'))
+          .executeTakeFirst(),
+      ['owner', 'barber'],
+    );
+    if (!sale) throw httpError(404, `sale ${saleId} not found`);
+    if (sale.status !== 'open') throw httpError(400, `this sale is already ${sale.status}`);
+    await voidSale(s.tenantId, `user:${s.userId}`, sale);
+    return { id: saleId, status: 'void' };
+  });
+
   // A card sale is refunded at Stripe first (once, by idempotency key), then in the books. Stripe's charge.refunded webhook is then a no-op.
   app.post('/sales/:id/refund', async (req) => {
     const { id: saleId } = IdParams.parse(req.params);
@@ -296,10 +332,11 @@ export function salesRoutes(app: FastifyInstance) {
 
   app.post('/products/:id/receive', async (req, reply) => {
     const { id: productId } = IdParams.parse(req.params);
-    const b = z.object({ qty: z.number().int().min(1).max(100000), unit_cost: price, gst: price.default('0'), paid_from: z.enum(['checking', 'cash']) }).parse(req.body);
+    const b = z.object({ qty: z.number().int().min(1).max(100000), unit_cost: price, gst: price.default('0'), paid_from: z.enum(['checking', 'cash']), key: z.uuid().optional() }).parse(req.body); // key: one per delivery, so a retry is refused
     const result = await run(req, async (trx) => {
       const today = await shopToday(trx);
-      const move = await addStock(trx, { productId, qty: b.qty, unitCost: b.unit_cost, kind: 'receive', date: today });
+      if (b.key && (await trx.selectFrom('stock_moves').select('id').where('key', '=', b.key).executeTakeFirst())) throw httpError(409, 'this delivery is already recorded');
+      const move = await addStock(trx, { productId, qty: b.qty, unitCost: b.unit_cost, kind: 'receive', date: today, key: b.key });
       const amount = fromUnits(toUnits(b.unit_cost) * BigInt(b.qty));
       const acct = await shopAccounts(trx);
       const paid = fromUnits(toUnits(amount) + toUnits(b.gst));

@@ -95,6 +95,8 @@ export interface CustomerCodes {
   code_hash: string;
   email: string;
   expires_at: Timestamp;
+  sent: Generated<number>;
+  window_start: Generated<Timestamp>;
 }
 
 export interface Customers {
@@ -327,6 +329,7 @@ export interface Sales {
   date: string;
   entry_id: Int8 | null;
   id: Generated<Int8>;
+  key: string | null;
   kind: Generated<string>;
   method: string;
   refund_entry_id: Int8 | null;
@@ -387,6 +390,7 @@ export interface StockMoves {
   created_at: Generated<Timestamp>;
   date: string;
   id: Generated<Int8>;
+  key: string | null;
   kind: string;
   product_id: Int8;
   qty: number;

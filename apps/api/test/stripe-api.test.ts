@@ -31,7 +31,7 @@ const fake = vi.hoisted(() => ({
   refunds: { create: vi.fn(async () => ({ id: 're_1' })) },
   terminal: {
     locations: { create: vi.fn(async (_params: object) => ({ id: 'tml_1' })) },
-    readers: { create: vi.fn(async () => ({ id: 'tmr_1', label: 'Shop' })), processPaymentIntent: vi.fn(async () => ({})), refundPayment: vi.fn(async () => ({})) },
+    readers: { create: vi.fn(async () => ({ id: 'tmr_1', label: 'Shop' })), processPaymentIntent: vi.fn(async () => ({})), refundPayment: vi.fn(async () => ({})), retrieve: vi.fn(async (): Promise<object> => ({ action: null })), cancelAction: vi.fn(async () => ({})) },
   },
   testHelpers: { terminal: { readers: { presentPaymentMethod: vi.fn(async () => ({})) } } },
   balanceTransactions: { list: vi.fn() },
@@ -79,6 +79,23 @@ describe('Stripe API calls', () => {
 
     expect((await call('POST', '/stripe/simulate-tap')).body).toEqual({ tapped: true });
     expect(fake.testHelpers.terminal.readers.presentPaymentMethod).toHaveBeenCalledWith('tmr_1', {}, { stripeAccount: account });
+  });
+
+  it('cancels a card sale: clears the reader if it is showing that sale, and stops the payment', async () => {
+    const { call, sale, account } = await shopWithCardSale();
+    await call('POST', '/stripe/reader', { registration_code: 'x', line1: 'a', city: 'b', postal_code: 'c' });
+    const pi = (await call('POST', `/sales/${sale.id}/charge`)).body.payment_intent;
+    const showing = (payment_intent: string) => fake.terminal.readers.retrieve.mockResolvedValueOnce({ action: { status: 'in_progress', process_payment_intent: { payment_intent } } });
+    showing('pi_of_another_sale');
+    fake.paymentIntents.cancel.mockRejectedValueOnce(new Error('already paid'));
+    expect((await call('POST', `/sales/${sale.id}/void`)).status).toBe(409);
+    expect(fake.terminal.readers.cancelAction).not.toHaveBeenCalled();
+    expect((await call('GET', `/sales/${sale.id}`)).body.status).toBe('open');
+    showing(pi);
+    expect((await call('POST', `/sales/${sale.id}/void`)).body.status).toBe('void');
+    expect(fake.terminal.readers.cancelAction).toHaveBeenCalledWith('tmr_1', {}, { stripeAccount: account });
+    expect(fake.paymentIntents.cancel).toHaveBeenLastCalledWith(pi, {}, { stripeAccount: account });
+    expect((await call('POST', `/sales/${sale.id}/void`)).status).toBe(400);
   });
 
   it("keeps each shop's payments in its own Stripe account", async () => {
@@ -173,7 +190,7 @@ describe('Stripe API calls', () => {
   it('lets a signed-in customer add a tip and pay their bill on their phone', async () => {
     const s = await signup(app);
     const owner = caller(app, s.cookie);
-    await owner('PUT', '/settings', { name: 'Phone Pay', timezone: 'America/Edmonton', salesTaxRate: '0.05' });
+    await owner('PUT', '/settings', { name: 'Phone Pay', timezone: 'America/Edmonton', salesTaxRate: '0.05', gstNumber: '123456789RT0001' });
     const hours = [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({ weekday, start_time: '09:00', end_time: '17:00' }));
     const ana = (await owner('POST', '/staff', { name: 'Ana', pay_type: 'commission', commission_pct: '40', hours })).body.id;
     const cut = (await owner('POST', '/services', { name: 'Cut', minutes: 30, price: '40' })).body.id;
@@ -235,7 +252,7 @@ describe('Stripe API calls', () => {
   it('prepays a visit in the app, keeps it with its barber, refunds it when cancelled, and takes a tip after the cut', async () => {
     const s = await signup(app);
     const owner = caller(app, s.cookie);
-    await owner('PUT', '/settings', { name: 'Prepay', timezone: 'America/Edmonton', salesTaxRate: '0.05' });
+    await owner('PUT', '/settings', { name: 'Prepay', timezone: 'America/Edmonton', salesTaxRate: '0.05', gstNumber: '123456789RT0001' });
     const hours = [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({ weekday, start_time: '09:00', end_time: '17:00' }));
     const ana = (await owner('POST', '/staff', { name: 'Ana', pay_type: 'commission', commission_pct: '40', hours })).body.id;
     const bo = (await owner('POST', '/staff', { name: 'Bo', pay_type: 'hourly', hours })).body.id;

@@ -67,7 +67,7 @@ describe('team and catalog', () => {
 describe('checkout and inventory', () => {
   async function setup() {
     const s = await shop();
-    await s.call('PUT', '/settings', { name: 'test', timezone: 'America/Chicago', salesTaxRate: '0.0825' });
+    await s.call('PUT', '/settings', { name: 'test', timezone: 'America/Chicago', salesTaxRate: '0.0825', gstNumber: '123456789RT0001' });
     const ana = (await s.call('POST', '/staff', { name: 'Ana', pay_type: 'commission', commission_pct: '45' })).body.id;
     const bo = (await s.call('POST', '/staff', { name: 'Bo', pay_type: 'booth_rent', rent_amount: '900' })).body.id;
     const cut = (await s.call('POST', '/services', { name: 'Cut', minutes: 30, price: '40', taxable: false })).body.id;
@@ -130,6 +130,29 @@ describe('checkout and inventory', () => {
     expect(card.body).toMatchObject({ status: 'open', entry_id: null });
     expect((await s.call('POST', `/sales/${card.body.id}/refund`)).status).toBe(400);
     expect((await s.call('GET', '/sales')).body).toHaveLength(2);
+  });
+
+  it('charges no GST until the shop has a GST number', async () => {
+    const s = await shop(); // new shops start at 5%
+    const ana = (await s.call('POST', '/staff', { name: 'Ana', pay_type: 'hourly' })).body.id;
+    const cut = (await s.call('POST', '/services', { name: 'Cut', minutes: 30, price: '40' })).body.id;
+    const sell = async () => (await s.call('POST', '/sales', { staff_id: ana, items: [{ service_id: cut }], method: 'cash' })).body;
+    expect(await sell()).toMatchObject({ tax: '0.0000', total: '40.0000' });
+    await s.call('PUT', '/settings', { name: 'test', timezone: 'America/Edmonton', salesTaxRate: '0.05', gstNumber: '123456789RT0001' });
+    expect(await sell()).toMatchObject({ tax: '2.0000', total: '42.0000' });
+  });
+
+  it('records a sale or a delivery once when it is sent again with the same key', async () => {
+    const s = await setup();
+    const [sale, stock] = [crypto.randomUUID(), crypto.randomUUID()];
+    const receive = () => s.call('POST', `/products/${s.pomade}/receive`, { qty: 10, unit_cost: '9', paid_from: 'checking', key: stock });
+    expect((await receive()).status).toBe(201);
+    expect((await receive()).body.error).toBe('this delivery is already recorded');
+    const sell = () => s.call('POST', '/sales', { staff_id: s.ana, items: [{ product_id: s.pomade }], method: 'cash', key: sale });
+    const first = await sell();
+    expect((await sell()).body).toMatchObject({ id: first.body.id, status: 'paid', lines: [{ name: 'Pomade' }] });
+    expect(await s.onHand()).toBe(9);
+    expect((await s.call('GET', '/sales')).body).toHaveLength(1);
   });
 
   it('refuses empty, unknown or inactive items', async () => {
