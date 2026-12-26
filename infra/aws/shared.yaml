@@ -10,7 +10,7 @@ Parameters:
     Description: Gets an email when AWS spending nears the monthly budget
   MonthlyBudget:
     Type: Number
-    Default: 120
+    Default: 150
     Description: US dollars, for the whole AWS account. A warning only - it doesn't stop anything.
 
 Resources:
