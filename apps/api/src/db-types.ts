@@ -208,6 +208,48 @@ export interface PushTokens {
   updated_at: Generated<Timestamp>;
 }
 
+export interface QboAccounts {
+  account_id: Int8;
+  qbo_id: string;
+  realm_id: string;
+  tenant_id: Int8;
+}
+
+export interface QboBatchEntries {
+  batch_id: Int8;
+  entry_id: Int8;
+  realm_id: string;
+}
+
+export interface QboBatches {
+  created_at: Generated<Timestamp>;
+  date: string;
+  id: Generated<Int8>;
+  qbo_id: string | null;
+  realm_id: string;
+  tenant_id: Int8;
+}
+
+export interface QboConnections {
+  access_expires_at: Timestamp;
+  access_token: string;
+  active: Generated<boolean>;
+  created_at: Generated<Timestamp>;
+  error: string | null;
+  last_sent_at: Timestamp | null;
+  realm_id: string;
+  refresh_token: string;
+  start_date: string;
+  tenant_id: Int8;
+}
+
+export interface QboStates {
+  expires_at: Timestamp;
+  start_date: string;
+  state_hash: string;
+  tenant_id: Int8;
+}
+
 export interface SaleLines {
   amount: Numeric;
   id: Generated<Int8>;
@@ -363,6 +405,11 @@ export interface DB {
   product_stock: ProductStock;
   products: Products;
   push_tokens: PushTokens;
+  qbo_accounts: QboAccounts;
+  qbo_batch_entries: QboBatchEntries;
+  qbo_batches: QboBatches;
+  qbo_connections: QboConnections;
+  qbo_states: QboStates;
   sale_lines: SaleLines;
   sales: Sales;
   schema_migrations: SchemaMigrations;

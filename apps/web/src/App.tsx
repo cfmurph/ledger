@@ -98,7 +98,7 @@ export function App() {
       ) : (
         <JournalList account={params.get('account')} q={params.get('q') ?? ''} />
       ),
-    reports: sub === 'gst' ? companyRow && <Gst company={companyRow} /> : sub === 'tax-pack' ? <TaxPack /> : sub ? <ReportView name={sub} company={company} /> : <ReportList />,
+    reports: sub === 'gst' ? companyRow && <Gst company={companyRow} /> : sub === 'tax-pack' ? <TaxPack /> : sub ? <ReportView name={sub} company={company} /> : me && <ReportList me={me} quickbooks={params.get('quickbooks') ?? undefined} />,
     books: <Books />,
     bill: companyRow && <BillForm company={companyRow} />,
     expense: companyRow && <Expense company={companyRow} />,

@@ -54,7 +54,7 @@ const screens: Record<string, ReactElement> = {
   'new journal entry': <JournalForm />,
   journal: <JournalList account={null} q="" />,
   login: <Login onDone={() => {}} />,
-  reports: <ReportList />,
+  reports: <ReportList me={owner} />,
   'profit and loss': <ReportView name="pnl" company="Bow River Barbers" />,
   security: <Security />,
   settings: <Settings company={company} me={owner} onSaved={() => {}} />,

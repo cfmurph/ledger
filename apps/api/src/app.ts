@@ -12,6 +12,7 @@ import { billRoutes } from './bills.js';
 import { bookingRoutes } from './book.js';
 import { customerRoutes } from './customers.js';
 import { payRoutes } from './pay.js';
+import { qboRoutes } from './qbo.js';
 import { taxRoutes } from './tax.js';
 import { salesRoutes, shopToday } from './sales.js';
 import { shopRoutes } from './shop.js';
@@ -97,6 +98,7 @@ export function buildApp(opts: { logger?: boolean; web?: string; trustProxy?: bo
     billRoutes(app);
     billingRoutes(app);
     connectionRoutes(app);
+    qboRoutes(app);
 
     app.get('/me', (req) => ({ ...req.session }));
 
