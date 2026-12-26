@@ -200,12 +200,34 @@ export interface ProductStock {
   product_id: Int8 | null;
 }
 
+export interface PurchaseDetails {
+  entry_id: Int8;
+  supplier_gst: string;
+  tenant_id: Generated<Int8>;
+}
+
 export interface PushTokens {
   customer_id: Int8;
   platform: string;
   session_hash: string;
   token: string;
   updated_at: Generated<Timestamp>;
+}
+
+export interface ReceiptFiles {
+  data: Buffer;
+  receipt_id: Int8;
+  tenant_id: Generated<Int8>;
+}
+
+export interface Receipts {
+  created_at: Generated<Timestamp>;
+  entry_id: Int8;
+  id: Generated<Int8>;
+  name: string;
+  size: number;
+  tenant_id: Generated<Int8>;
+  type: string;
 }
 
 export interface SaleLines {
@@ -379,7 +401,10 @@ export interface DB {
   period_locks: PeriodLocks;
   product_stock: ProductStock;
   products: Products;
+  purchase_details: PurchaseDetails;
   push_tokens: PushTokens;
+  receipt_files: ReceiptFiles;
+  receipts: Receipts;
   renter_ei: RenterEi;
   sale_lines: SaleLines;
   sales: Sales;

@@ -24,6 +24,7 @@ const { Home } = await import('./Home');
 const { Inventory } = await import('./Inventory');
 const { JournalForm, JournalList } = await import('./Journal');
 const { Login } = await import('./Login');
+const { ReceiptFields, Receipts } = await import('./Receipts');
 const { RenterEi, eiPreview } = await import('./RenterEi');
 const { ReportList, ReportView } = await import('./Reports');
 const { Security } = await import('./Security');
@@ -57,6 +58,7 @@ const screens: Record<string, ReactElement> = {
   'new journal entry': <JournalForm />,
   journal: <JournalList account={null} q="" />,
   login: <Login onDone={() => {}} />,
+  receipts: <Receipts />,
   'EI for renters': <RenterEi onChange={() => {}} />,
   reports: <ReportList />,
   'profit and loss': <ReportView name="pnl" company="Bow River Barbers" />,
@@ -80,6 +82,11 @@ describe('every screen draws', () => {
       expect(salon, name).toMatch(/stylist/i);
       expect(salon.replaceAll('Bow River Barbers', '').replace('Barber shop', '').replace('value="barber"', ''), name).not.toMatch(/barber/i); // the shop's name and the "Kind of shop" option aside
     }
+  });
+
+  it("asks for the supplier's GST number only once the CRA wants it: $100 or more, with GST", () => {
+    const asks = (amount: string, gst: string) => renderToString(<ReceiptFields amount={amount} gst={gst} />).includes('GST number');
+    expect([asks('95.23', '4.76'), asks('95.24', '4.76'), asks('500', ''), asks('', '')]).toEqual([false, true, false, false]);
   });
 
   it("shows the same renter EI the API records", () => {
