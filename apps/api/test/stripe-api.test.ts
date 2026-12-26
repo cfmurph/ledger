@@ -16,6 +16,11 @@ const fake = vi.hoisted(() => ({
     update: vi.fn(async (id: string, p: { amount: number }) => ({ id, client_secret: `${id}_secret`, amount: p.amount })),
     cancel: vi.fn(async (id: string) => ({ id, status: 'canceled' })),
   },
+  accounts: {
+    create: vi.fn(async (_params: object) => ({ id: `acct_${Math.random()}` })),
+    retrieve: vi.fn(async (id: string) => ({ id, charges_enabled: true })),
+  },
+  accountLinks: { create: vi.fn(async (p: { account: string }) => ({ url: `https://connect.stripe.test/${p.account}` })) },
   customers: { create: vi.fn(async () => ({ id: 'cus_1' })) },
   customerSessions: { create: vi.fn(async () => ({ client_secret: 'cuss_1' })) },
   refunds: { create: vi.fn(async () => ({ id: 're_1' })) },
@@ -34,6 +39,13 @@ afterAll(async () => {
   await db.destroy();
 });
 
+/** Connects the shop's own Stripe account and returns its id. */
+async function connectStripe(call: ReturnType<typeof caller>) {
+  const { url } = (await call('POST', '/stripe/connect', {})).body;
+  expect((await call('GET', '/stripe/status')).body.account).toBe('ready'); // back from Stripe: checked and saved
+  return (url as string).split('/').pop()!;
+}
+
 async function shopWithCardSale() {
   const s = await signup(app);
   const call = caller(app, s.cookie);
@@ -41,12 +53,12 @@ async function shopWithCardSale() {
   const ana = (await call('POST', '/staff', { name: 'Ana', pay_type: 'hourly' })).body.id;
   const cut = (await call('POST', '/services', { name: 'Cut', minutes: 30, price: '40' })).body.id;
   const sale = (await call('POST', '/sales', { staff_id: ana, items: [{ service_id: cut }], tip: '5', method: 'card' })).body;
-  return { call, sale };
+  return { call, sale, account: await connectStripe(call) };
 }
 
 describe('Stripe API calls', () => {
   it('connects a reader, charges a card sale in Canadian dollars once, and taps a test card', async () => {
-    const { call, sale } = await shopWithCardSale();
+    const { call, sale, account } = await shopWithCardSale();
     expect((await call('POST', `/sales/${sale.id}/charge`)).body.error).toBe('connect a card reader in Settings first');
 
     expect((await call('POST', '/stripe/reader', { registration_code: 'simulated-wpe', line1: '1 Main St', city: 'Calgary', state: 'AB', postal_code: 'T2P 1J9' })).body).toEqual({ reader: 'tmr_1', label: 'Shop' });
@@ -57,32 +69,77 @@ describe('Stripe API calls', () => {
     const again = (await call('POST', `/sales/${sale.id}/charge`)).body; // reader timed out; try again
     expect(again.payment_intent).toBe(first.payment_intent);
     expect(fake.paymentIntents.create).toHaveBeenCalledTimes(1);
-    expect(fake.paymentIntents.create.mock.lastCall).toMatchObject([{ amount: 4500, currency: 'cad' }, { idempotencyKey: expect.stringMatching(/^sale:/) }]);
+    expect(fake.paymentIntents.create.mock.lastCall).toMatchObject([{ amount: 4500, currency: 'cad' }, { idempotencyKey: expect.stringMatching(/^sale:/), stripeAccount: account }]);
     expect(fake.terminal.readers.processPaymentIntent).toHaveBeenCalledTimes(2);
 
     expect((await call('POST', '/stripe/simulate-tap')).body).toEqual({ tapped: true });
-    expect(fake.testHelpers.terminal.readers.presentPaymentMethod).toHaveBeenCalledWith('tmr_1');
+    expect(fake.testHelpers.terminal.readers.presentPaymentMethod).toHaveBeenCalledWith('tmr_1', {}, { stripeAccount: account });
+  });
+
+  it("keeps each shop's payments in its own Stripe account", async () => {
+    const a = await shopWithCardSale();
+    const b = await shopWithCardSale();
+    expect(a.account).not.toBe(b.account);
+    const reader = { registration_code: 'x', line1: 'a', city: 'b', postal_code: 'c' };
+    await a.call('POST', '/stripe/reader', reader);
+    const pi = (await a.call('POST', `/sales/${a.sale.id}/charge`)).body.payment_intent;
+    const status = async () => (await a.call('GET', `/sales/${a.sale.id}`)).body.status;
+    const paid = (account?: string) => handleEvent({ type: 'payment_intent.succeeded', account, data: { object: { id: pi, amount_received: 4500 } } } as never);
+    await paid(b.account); // another shop's account says it was paid
+    await paid(); // so does the platform's
+    expect(await status()).toBe('open');
+    await paid(a.account);
+    expect(await status()).toBe('paid');
+  });
+
+  it("won't take cards until the owner has connected Stripe and Stripe approves", async () => {
+    const s = await signup(app);
+    const call = caller(app, s.cookie);
+    const reader = { registration_code: 'x', line1: 'a', city: 'b', postal_code: 'c' };
+    expect((await call('GET', '/stripe/status')).body.account).toBe('none');
+    expect((await call('POST', '/stripe/reader', reader)).body.error).toBe('connect Stripe in Settings first');
+
+    fake.accounts.retrieve.mockImplementationOnce(async (id) => ({ id, charges_enabled: false }));
+    const first = (await call('POST', '/stripe/connect', {})).body.url as string;
+    expect((await call('GET', '/stripe/status')).body.account).toBe('pending');
+    expect((await call('POST', '/stripe/reader', reader)).status).toBe(400);
+    expect((await call('POST', '/stripe/connect', {})).body.url).toBe(first); // finishing later: the same account
+
+    const account = first.split('/').pop()!;
+    await handleEvent({ type: 'account.updated', account, data: { object: { id: account, charges_enabled: true } } } as never);
+    expect((await call('POST', '/stripe/reader', reader)).status).toBe(200);
+    await handleEvent({ type: 'account.application.deauthorized', account, data: { object: {} } } as never);
+    expect((await call('GET', '/stripe/status')).body).toMatchObject({ account: 'none', reader: null });
+  });
+
+  it('lets only the owner choose where the money goes, not an admin', async () => {
+    const s = await signup(app);
+    const email = `admin${Date.now()}@test.dev`;
+    await caller(app, s.cookie)('POST', '/users', { email, password: 'correct horse' });
+    const res = await app.inject({ method: 'POST', url: '/login', payload: { email, password: 'correct horse' }, remoteAddress: '10.7.2.1' });
+    const admin = caller(app, String(res.headers['set-cookie']).split(';')[0]);
+    expect((await admin('POST', '/stripe/connect', {})).status).toBe(403);
   });
 
   it('refunds a paid card sale at Stripe before the books', async () => {
-    const { call, sale } = await shopWithCardSale();
+    const { call, sale, account } = await shopWithCardSale();
     const pi = (await call('POST', '/stripe/reader', { registration_code: 'x', line1: 'a', city: 'b', postal_code: 'c' }), (await call('POST', `/sales/${sale.id}/charge`)).body.payment_intent);
-    await handleEvent({ type: 'payment_intent.succeeded', data: { object: { id: pi, amount_received: 4500 } } } as never);
+    await handleEvent({ type: 'payment_intent.succeeded', account, data: { object: { id: pi, amount_received: 4500 } } } as never);
     expect((await call('POST', `/sales/${sale.id}/refund`)).status).toBe(200);
-    expect(fake.refunds.create).toHaveBeenCalledWith({ payment_intent: pi }, { idempotencyKey: expect.stringMatching(/^refund:/) });
+    expect(fake.refunds.create).toHaveBeenCalledWith({ payment_intent: pi }, { idempotencyKey: expect.stringMatching(/^refund:/), stripeAccount: account });
     expect((await call('GET', `/sales/${sale.id}`)).body.status).toBe('refunded');
   });
 
   it("books a paid-out payout from Stripe's balance transactions", async () => {
-    const { call, sale } = await shopWithCardSale();
+    const { call, sale, account } = await shopWithCardSale();
     await call('POST', '/stripe/reader', { registration_code: 'x', line1: 'a', city: 'b', postal_code: 'c' });
     const pi = (await call('POST', `/sales/${sale.id}/charge`)).body.payment_intent;
-    await handleEvent({ type: 'payment_intent.succeeded', data: { object: { id: pi, amount_received: 4500 } } } as never);
+    await handleEvent({ type: 'payment_intent.succeeded', account, data: { object: { id: pi, amount_received: 4500 } } } as never);
     fake.balanceTransactions.list.mockImplementation(async function* () {
       yield { amount: 4500, fee: 160, source: { object: 'charge', payment_intent: pi } };
       yield { amount: -4340, fee: 0, source: 'po_x' }; // the payout itself: no sale
     });
-    await handleEvent({ type: 'payout.paid', data: { object: { id: `po_${Math.random()}`, arrival_date: Math.floor(Date.now() / 1000) } } } as never);
+    await handleEvent({ type: 'payout.paid', account, data: { object: { id: `po_${Math.random()}`, arrival_date: Math.floor(Date.now() / 1000) } } } as never);
     const tb = (await call('GET', '/reports/trial-balance')).body as { code: string; debit: string; credit: string }[];
     expect(tb.find((r) => r.code === '1000')).toMatchObject({ debit: '43.4000' });
     expect(tb.find((r) => r.code === '6100')).toMatchObject({ debit: '1.6000' });
@@ -114,18 +171,21 @@ describe('Stripe API calls', () => {
     vi.stubEnv('STRIPE_SECRET_KEY', 'sk_test_x');
     vi.stubEnv('STRIPE_PUBLISHABLE_KEY', 'pk_test_x');
     expect((await pay(walkIn.id, '5')).error).toBe('bill not found');
+    expect((await pay(sale.id, '5')).error).toBe("this shop can't take payments online yet; pay at the shop"); // no Stripe account of its own
+    const account = await connectStripe(owner);
 
-    expect(await pay(sale.id, '7.5')).toMatchObject({ client_secret: expect.stringMatching(/^pi_online_/), customer: 'cus_1', customer_session: 'cuss_1', total: '49.5000' });
+    expect(await pay(sale.id, '7.5')).toMatchObject({ client_secret: expect.stringMatching(/^pi_online_/), customer: 'cus_1', customer_session: 'cuss_1', stripe_account: account, total: '49.5000' });
     expect(fake.paymentIntents.create.mock.lastCall![0]).toMatchObject({ amount: 4950, currency: 'cad', customer: 'cus_1', setup_future_usage: 'off_session' });
     expect((await pay(sale.id, '10')).total).toBe('52.0000'); // changed their mind: the same payment, new amount
-    expect(fake.paymentIntents.update.mock.lastCall).toEqual([expect.stringMatching(/^pi_online_/), { amount: 5200 }]);
+    expect(fake.paymentIntents.update.mock.lastCall).toEqual([expect.stringMatching(/^pi_online_/), { amount: 5200 }, { stripeAccount: account }]);
+    for (const made of [fake.customers.create, fake.customerSessions.create]) expect((made.mock.lastCall as unknown[])[1]).toMatchObject({ stripeAccount: account });
     expect((await pay(sale.id, '1.234')).error).toBe('invalid request');
     expect((await owner('POST', `/sales/${sale.id}/charge`)).body.error).toBe('connect a card reader in Settings first');
     await owner('POST', '/stripe/reader', { registration_code: 'x', line1: 'a', city: 'b', postal_code: 'c' });
     expect((await owner('POST', `/sales/${sale.id}/charge`)).body.error).toBe('the customer is paying this on their phone');
 
     const pi = (await db.selectFrom('sales').select('stripe_pi').where('id', '=', sale.id).executeTakeFirstOrThrow()).stripe_pi!;
-    await handleEvent({ type: 'payment_intent.succeeded', data: { object: { id: pi, amount_received: 5200 } } } as never);
+    await handleEvent({ type: 'payment_intent.succeeded', account, data: { object: { id: pi, amount_received: 5200 } } } as never);
     expect((await owner('GET', `/sales/${sale.id}`)).body).toMatchObject({ status: 'paid', tip: '10.0000', total: '52.0000' });
     expect((await pay(sale.id, '5')).error).toBe('this bill is already paid');
     const tb = (await owner('GET', '/reports/trial-balance')).body as { code: string; debit: string; credit: string }[];
@@ -142,6 +202,7 @@ describe('Stripe API calls', () => {
     const bo = (await owner('POST', '/staff', { name: 'Bo', pay_type: 'hourly', hours })).body.id;
     const cut = (await owner('POST', '/services', { name: 'Cut', minutes: 30, price: '40' })).body.id;
     const { slug } = (await owner('GET', '/company')).body;
+    const account = await connectStripe(owner);
     const email = `prepay${Date.now()}@test.dev`;
     await app.inject({ method: 'POST', url: '/customer/code', payload: { email }, remoteAddress: '10.7.1.1' });
     await db.updateTable('customer_codes').set({ code_hash: createHash('sha256').update('424242').digest('hex') }).where('email', '=', email).execute();
@@ -153,7 +214,7 @@ describe('Stripe API calls', () => {
     const visit = async (id: string) => ((await as('GET', '/customer/appointments')) as { id: string }[]).find((v) => v.id === id);
     const paid = async (saleId: string, cents: number) => {
       const pi = (await db.selectFrom('sales').select('stripe_pi').where('id', '=', saleId).executeTakeFirstOrThrow()).stripe_pi!;
-      await handleEvent({ type: 'payment_intent.succeeded', data: { object: { id: pi, amount_received: cents } } } as never);
+      await handleEvent({ type: 'payment_intent.succeeded', account, data: { object: { id: pi, amount_received: cents } } } as never);
       return pi;
     };
     vi.stubEnv('STRIPE_SECRET_KEY', 'sk_test_x');
@@ -195,13 +256,13 @@ describe('Stripe API calls', () => {
       const second = await book('13:00');
       const pi = await paid((await as('POST', `/customer/appointments/${second.id}/prepay`)).sale_id, 4200);
       expect(await as('POST', `/customer/appointments/${second.id}/cancel`)).toEqual({ cancelled: true, refunded: true });
-      expect(fake.refunds.create).toHaveBeenLastCalledWith({ payment_intent: pi }, { idempotencyKey: expect.stringMatching(/^refund:/) });
+      expect(fake.refunds.create).toHaveBeenLastCalledWith({ payment_intent: pi }, { idempotencyKey: expect.stringMatching(/^refund:/), stripeAccount: account });
       expect(await visit(second.id)).toMatchObject({ status: 'cancelled', prepaid: false });
 
       const third = await book('14:00');
       const open = await as('POST', `/customer/appointments/${third.id}/prepay`);
       expect(await as('POST', `/customer/appointments/${third.id}/cancel`)).toEqual({ cancelled: true, refunded: false });
-      expect(fake.paymentIntents.cancel).toHaveBeenCalledWith(open.client_secret.replace('_secret', ''));
+      expect(fake.paymentIntents.cancel).toHaveBeenCalledWith(open.client_secret.replace('_secret', ''), {}, { stripeAccount: account });
       expect((await db.selectFrom('sales').select('status').where('id', '=', open.sale_id).executeTakeFirstOrThrow()).status).toBe('void');
     } finally {
       vi.unstubAllEnvs();

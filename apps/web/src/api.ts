@@ -39,6 +39,8 @@ export type Company = {
   locked_through: string | null; // no entries on or before this date
   pay_period_start: string | null; // staff are paid every 2 weeks from this day; null: no schedule
 };
+/** Card payments: `account` is the shop's own Stripe account, which must be ready before a reader or the app can charge. */
+export type CardStatus = { configured: boolean; testMode: boolean; account: 'none' | 'pending' | 'ready'; reader: string | null };
 export type PayType = 'commission' | 'booth_rent' | 'hourly';
 export type Hours = { weekday: number; start_time: string; end_time: string };
 export type Staff = { id: string; name: string; pay_type: PayType; commission_pct: string; commission_cap: string | null; rent_amount: string; hourly_rate: string; active: boolean; hours: Hours[] };

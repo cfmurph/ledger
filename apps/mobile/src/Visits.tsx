@@ -162,7 +162,7 @@ function TipAndPay({ base, owed, shop, start, onPaid }: { base: string; owed: st
       <Field label="Tip" value={tip} onChangeText={setTip} keyboardType="decimal-pad" />
       <ErrorText message={error} />
       <Button kind="primary" title={busy ? 'Paying…' : `Pay ${money(total)}`} onPress={pay} disabled={busy || !/^\d{1,6}(\.\d{1,2})?$/.test(tip) || Number(total) <= 0} />
-      <Text style={{ color: colors.muted, fontSize: 12 }}>Your card is saved with Stripe for next time.</Text>
+      <Text style={{ color: colors.muted, fontSize: 12 }}>Your card is saved with Stripe for next time at {shop}.</Text>
     </View>
   );
 }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, type Company, type Me, type Product, type Sale, type Service, type Staff } from './api';
+import { api, type CardStatus, type Company, type Me, type Product, type Sale, type Service, type Staff } from './api';
 import { fmt, fromUnits, sum, timesRate, toUnits } from './money';
 import { Empty, PageHeader, toast } from './ui';
 import { useWords } from './words';
@@ -21,7 +21,7 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
   const [customTip, setCustomTip] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [card, setCard] = useState<{ configured: boolean; testMode: boolean; reader: string | null }>();
+  const [card, setCard] = useState<CardStatus>();
   const [waiting, setWaiting] = useState<Sale>(); // a card sale on the reader, or on the customer's phone
   const [onPhone, setOnPhone] = useState(false);
   const owner = me.role !== 'barber'; // the owner or an admin
@@ -38,7 +38,7 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
     }, fail);
     api<Product[]>('/products').then((p) => setProducts(p.filter((x) => x.active)), fail);
     loadSales();
-    api<typeof card>('/stripe/status').then(setCard, () => setCard(undefined));
+    api<CardStatus>('/stripe/status').then(setCard, () => setCard(undefined));
   }, []);
 
   // While a card sale is on the reader, check every 2 s whether Stripe has confirmed it.
@@ -257,12 +257,12 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
               <button
                 className="button primary grow"
                 disabled={busy || !cart.length || !tipValid || (owner && !barber) || !card?.reader}
-                title={card?.reader ? undefined : 'Connect a card reader in Settings'}
+                title={card?.reader ? undefined : 'Connect Stripe and a card reader in Settings'}
                 onClick={() => pay('card')}
               >
                 Debit/credit
               </button>
-              {prefill?.appointment && card?.configured && (
+              {prefill?.appointment && card?.account === 'ready' && (
                 <button className="button grow" disabled={busy || !cart.length || (owner && !barber)} onClick={() => pay('phone')} title="For customers who booked signed in">
                   Pay on phone
                 </button>

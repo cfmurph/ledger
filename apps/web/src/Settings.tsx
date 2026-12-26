@@ -1,6 +1,6 @@
 import QRCode from 'qrcode';
 import { useEffect, useState, type FormEvent } from 'react';
-import { api, type Company, type Me } from './api';
+import { api, type CardStatus, type Company, type Me } from './api';
 import { ShopTypeSelect } from './ShopTypeSelect';
 import { PageHeader, toast } from './ui';
 import { useWords } from './words';
@@ -76,7 +76,7 @@ export function Settings({ company, me, onSaved }: { company: Company; me: Me; o
       </section>
       <BookingPoster company={company} />
       <LockBooks company={company} onSaved={onSaved} />
-      <CardReader />
+      <CardPayments me={me} />
       <Logins me={me} />
     </>
   );
@@ -142,12 +142,20 @@ function LockBooks({ company, onSaved }: { company: Company; onSaved: () => void
   );
 }
 
-/** Stripe Terminal: shows whether card payments are set up, and connects the shop's reader. */
-function CardReader() {
-  const [status, setStatus] = useState<{ configured: boolean; testMode: boolean; reader: string | null }>();
+/** Card payments: the owner connects the shop's own Stripe account, then its card reader. */
+function CardPayments({ me }: { me: Me }) {
+  const [status, setStatus] = useState<CardStatus>();
   const [error, setError] = useState('');
-  const load = () => api<typeof status>('/stripe/status').then(setStatus, (e: Error) => setError(e.message));
+  const load = () => api<CardStatus>('/stripe/status').then(setStatus, (e: Error) => setError(e.message));
   useEffect(() => void load(), []);
+
+  async function openStripe() {
+    try {
+      location.href = (await api<{ url: string }>('/stripe/connect', {})).url;
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
 
   async function connect(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -170,6 +178,21 @@ function CardReader() {
       {error && <p role="alert">{error}</p>}
       {!status ? null : !status.configured ? (
         <p className="muted">Card payments use Stripe. Add STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET to the API's environment, then restart it.</p>
+      ) : status.account !== 'ready' ? (
+        <>
+          <p className="muted">
+            {status.account === 'none'
+              ? 'Connect Stripe to take cards. The money goes straight to your own Stripe account, then to your bank.'
+              : "Stripe needs a few more details, or is still checking them. Card payments start once it's done."}
+          </p>
+          {me.role === 'owner' ? (
+            <button className="button primary" onClick={openStripe}>
+              {status.account === 'none' ? 'Connect Stripe' : 'Continue on Stripe'}
+            </button>
+          ) : (
+            <p className="muted">Only the shop owner can do this.</p>
+          )}
+        </>
       ) : status.reader ? (
         <p>
           Reader connected <span className="muted">({status.reader})</span>. Checkout can take cards.

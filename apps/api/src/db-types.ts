@@ -96,6 +96,12 @@ export interface CustomerShops {
   tenant_id: Int8;
 }
 
+export interface CustomerStripe {
+  customer_id: Int8;
+  stripe_account_id: string;
+  stripe_customer_id: string;
+}
+
 export interface JournalEntries {
   date: string;
   external_id: string | null;
@@ -208,6 +214,7 @@ export interface Sales {
   refund_entry_id: Int8 | null;
   staff_id: Int8;
   status: Generated<string>;
+  stripe_account_id: string | null;
   stripe_pi: string | null;
   subtotal: Numeric;
   tax: Numeric;
@@ -277,8 +284,10 @@ export interface Tenants {
   sales_tax_rate: Generated<Numeric>;
   shop_type: Generated<string>;
   slug: string | null;
+  stripe_account_id: string | null;
   stripe_location_id: string | null;
   stripe_reader_id: string | null;
+  stripe_ready: Generated<boolean>;
   timezone: Generated<string>;
 }
 
@@ -311,6 +320,7 @@ export interface DB {
   customer_codes: CustomerCodes;
   customer_sessions: CustomerSessions;
   customer_shops: CustomerShops;
+  customer_stripe: CustomerStripe;
   customers: Customers;
   journal_entries: JournalEntries;
   journal_lines: JournalLines;

@@ -9,7 +9,7 @@ import { sendEmail } from './email.js';
 import { date, id } from './entries.js';
 import { createSale, refundSale, SaleBody, shopToday } from './sales.js';
 import { startOnlinePay, Tip } from './stripe.js';
-import { stripe } from './stripe-client.js';
+import { on, stripe } from './stripe-client.js';
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 const email = z.string().trim().toLowerCase().pipe(z.email());
@@ -68,7 +68,7 @@ const changeable = (customerId: string, apptId: string) =>
 
 /** The visit's prepayment, paid or under way. */
 const prepayOf = (apptId: string) =>
-  db.selectFrom('sales').select(['id', 'status', 'stripe_pi']).where('appointment_id', '=', apptId).where('kind', '=', 'prepay').where('status', 'in', ['open', 'paid']).executeTakeFirst();
+  db.selectFrom('sales').select(['id', 'status', 'stripe_pi', 'stripe_account_id']).where('appointment_id', '=', apptId).where('kind', '=', 'prepay').where('status', 'in', ['open', 'paid']).executeTakeFirst();
 
 export function customerRoutes(app: FastifyInstance) {
   // Emails a 6-digit sign-in code. Answers the same whether or not the email has an account.
@@ -242,12 +242,12 @@ export function customerRoutes(app: FastifyInstance) {
     if (!appt) throw httpError(404, 'visit not found, cancelled, started or already checked out');
     const prepay = await prepayOf(apptId);
     if (prepay?.status === 'paid') {
-      await stripe().refunds.create({ payment_intent: prepay.stripe_pi! }, { idempotencyKey: `refund:${appt.tenant_id}:${prepay.id}` });
+      await stripe().refunds.create({ payment_intent: prepay.stripe_pi! }, { idempotencyKey: `refund:${appt.tenant_id}:${prepay.id}`, ...on(prepay.stripe_account_id) });
       await withTenant(appt.tenant_id, 'customer', (trx) => refundSale(trx, prepay.id));
     } else if (prepay) {
       if (prepay.stripe_pi)
         await stripe()
-          .paymentIntents.cancel(prepay.stripe_pi)
+          .paymentIntents.cancel(prepay.stripe_pi, {}, on(prepay.stripe_account_id))
           .catch(() => {
             throw httpError(409, 'your payment is still going through; try again in a minute');
           });
