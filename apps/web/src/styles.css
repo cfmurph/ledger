@@ -1529,3 +1529,10 @@ button.appt:hover { box-shadow: 0 0 0 1px var(--accent); }
   .sticky-footer .spacer { display: none; }
   .sticky-footer .button { flex: 1; justify-content: center; }
 }
+
+/* ---------- What the shop pays for ---------- */
+.choices-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; margin-top: 12px; }
+.choice { display: flex; gap: 12px; align-items: flex-start; padding: 12px; border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }
+.choice:has(input:checked:not(:disabled)) { border-color: var(--accent); background: var(--accent-soft); }
+.choice:has(input:disabled) { cursor: default; }
+.choice input { width: 18px; height: 18px; min-height: 0; margin: 2px 0 0; flex-shrink: 0; accent-color: var(--accent); }

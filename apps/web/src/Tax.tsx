@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { api, type Account, type Company } from './api';
+import { api, type Company } from './api';
+import { CostSelect, costAccount } from './Costs';
 import { fmtDate, period, today } from './dates';
 import { fmt, timesRate, toUnits } from './money';
 import { PageHeader, toast } from './ui';
@@ -101,13 +102,11 @@ export function Gst({ company }: { company: Company }) {
 
 /** A bill paid on the spot, with the GST on it claimed back. */
 export function Expense({ company }: { company: Company }) {
-  const [accounts, setAccounts] = useState<Account[]>([]);
   const [amount, setAmount] = useState('');
   const [gst, setGst] = useState<string>(); // undefined = work it out from the amount
   const [key] = useState(() => crypto.randomUUID()); // one expense, however many clicks
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  useEffect(() => void api<Account[]>('/accounts').then((a) => setAccounts(a.filter((x) => x.type === 'expense'))), []);
   const autoGst = company.gst_number && toUnits(amount) ? timesRate(amount, company.sales_tax_rate).replace(/(\.\d\d)00$/, '$1') : '';
 
   async function save(e: FormEvent<HTMLFormElement>) {
@@ -116,7 +115,7 @@ export function Expense({ company }: { company: Company }) {
     setBusy(true);
     try {
       await api('/expenses', {
-        account_id: f.account,
+        account_id: await costAccount(f.account),
         amount,
         gst: (gst ?? autoGst) || '0',
         paid_from: f.paid_from,
@@ -138,17 +137,8 @@ export function Expense({ company }: { company: Company }) {
       <section className="card">
         <form className="settings-form" onSubmit={save}>
           <label className="field">
-            Account
-            <select name="account" required defaultValue="">
-              <option value="" disabled>
-                Choose an account
-              </option>
-              {accounts.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.code} {a.name}
-                </option>
-              ))}
-            </select>
+            What it's for
+            <CostSelect />
           </label>
           <label className="field">
             Amount before GST
