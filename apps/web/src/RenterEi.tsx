@@ -61,9 +61,9 @@ export function RenterEi({ onChange }: { onChange: () => void }) {
 
   return (
     <section className="card">
-      <div className="card-head">
+      <div className="card-head wrap">
         <h2>EI for chair renters</h2>
-        <span className="row">
+        <span className="month-step">
           <button className="button" onClick={() => load(step(m.month, -1))} aria-label="Previous month">
             <span aria-hidden>←</span>
           </button>

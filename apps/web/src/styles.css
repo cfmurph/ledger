@@ -399,6 +399,15 @@ main {
   gap: 12px;
   margin-bottom: 14px;
 }
+.card-head.wrap {
+  flex-wrap: wrap;
+}
+.month-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
 .card-toolbar {
   display: flex;
   align-items: center;
