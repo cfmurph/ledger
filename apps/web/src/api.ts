@@ -37,6 +37,8 @@ export type Company = {
   gst_number: string | null;
   gst_period: 'monthly' | 'quarterly' | 'annual';
   locked_through: string | null; // no entries on or before this date
+  text_reminders: boolean;
+  texts_available: boolean; // Twilio is set up on this deployment
   pay_period_start: string | null; // staff are paid every 2 weeks from this day; null: no schedule
 };
 export type Bill = {

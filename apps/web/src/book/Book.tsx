@@ -22,7 +22,7 @@ const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-d
 /** '14:30' → '2:30 p.m.', in the customer's own format. */
 export const fmtTime = (hhmm: string) => clock.format(new Date(2000, 0, 1, Number(hhmm.slice(0, 2)), Number(hhmm.slice(3, 5))));
 
-type Details = { name: string; phone: string };
+type Details = { name: string; phone: string; text_ok: boolean };
 
 /** Customer booking: service → who → time → details → an emailed code the first time → booked. */
 export function Book() {
@@ -250,7 +250,8 @@ export function Book() {
             className="book-form"
             onSubmit={(e) => {
               e.preventDefault();
-              const d = Object.fromEntries(new FormData(e.currentTarget)) as Details;
+              const f = new FormData(e.currentTarget);
+              const d: Details = { name: String(f.get('name')), phone: String(f.get('phone')), text_ok: f.has('text_ok') };
               me ? book(d) : (setDetails(d), setError(''));
             }}
           >
@@ -262,6 +263,11 @@ export function Book() {
               Phone
               <input name="phone" type="tel" required minLength={7} autoComplete="tel" defaultValue={me?.phone ?? ''} />
             </label>
+            {info.shop.texts && (
+              <label className="check">
+                <input type="checkbox" name="text_ok" /> Text me a reminder the day before
+              </label>
+            )}
             {me && <p className="muted">Booking as {me.email}</p>}
             <button className="button primary" disabled={busy || me === undefined}>
               {me === null ? 'Continue' : 'Book it'}

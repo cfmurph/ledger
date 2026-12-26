@@ -7,6 +7,7 @@ import { db, withTenant } from './db.js';
 import type { DB } from './db-types.js';
 import { date, id } from './entries.js';
 import { notifyTip } from './notify.js';
+import { textsOn } from './text.js';
 import { fromMinutes, slots, toMinutes } from './shop/slots.js';
 
 type Trx = Transaction<DB>;
@@ -72,6 +73,7 @@ const Booking = z.object({
   name: z.string().trim().min(1).max(100),
   phone: z.string().trim().regex(/^[\d\s()+.-]{7,30}$/, 'enter a phone number'),
   email: z.union([z.literal(''), z.string().trim().toLowerCase().pipe(z.email())]).optional(),
+  text_ok: z.boolean().default(false), // agreed to a text reminder
 });
 type Slot = z.infer<typeof Booking>;
 
@@ -96,6 +98,7 @@ export async function bookSlot(trx: Trx, b: Slot, customerId: string | null) {
       phone: b.phone,
       email: b.email || null,
       customer_id: customerId,
+      text_ok: b.text_ok,
     })
     .returning(['id', 'starts_at'])
     .executeTakeFirstOrThrow();
@@ -106,7 +109,11 @@ export function bookingRoutes(app: FastifyInstance) {
   app.get('/public/:slug', (req) => {
     const { slug } = z.object({ slug: z.string() }).parse(req.params);
     return asShop(slug, async (trx) => ({
-      shop: await trx.selectFrom('tenants').select(['name', 'timezone']).executeTakeFirstOrThrow(),
+      shop: await trx
+        .selectFrom('tenants')
+        .select(['name', 'timezone', 'text_reminders'])
+        .executeTakeFirstOrThrow()
+        .then(({ text_reminders, ...t }) => ({ ...t, texts: text_reminders && textsOn() })),
       services: await trx.selectFrom('services').select(['id', 'name', 'minutes', 'price']).where('active', '=', true).orderBy('name').execute(),
       staff: await trx
         .selectFrom('staff')

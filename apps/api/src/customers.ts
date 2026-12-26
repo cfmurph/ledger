@@ -56,7 +56,7 @@ const visits = (customerId: string) => sql<{
 const changeable = (customerId: string, apptId: string) =>
   db
     .selectFrom('appointments')
-    .select(['tenant_id', 'service_id', 'staff_id', 'customer_name', 'phone', 'email'])
+    .select(['tenant_id', 'service_id', 'staff_id', 'customer_name', 'phone', 'email', 'text_ok'])
     .where('id', '=', apptId)
     .where('customer_id', '=', customerId)
     .where('status', '=', 'booked')
@@ -274,7 +274,7 @@ export function customerRoutes(app: FastifyInstance) {
     if (prepay && b.staff_id && b.staff_id !== old.staff_id) throw httpError(400, 'a prepaid visit stays with the person you booked; cancel it for a refund and book again');
     return withTenant(old.tenant_id, 'public', async (trx) => {
       await trx.updateTable('appointments').set({ status: 'cancelled' }).where('id', '=', apptId).execute();
-      const slot = { ...b, staff_id: b.staff_id ?? old.staff_id, service_id: old.service_id, name: old.customer_name, phone: old.phone, email: old.email ?? '' };
+      const slot = { ...b, staff_id: b.staff_id ?? old.staff_id, service_id: old.service_id, name: old.customer_name, phone: old.phone, email: old.email ?? '', text_ok: old.text_ok };
       const moved = await bookSlot(trx, slot, c);
       if (prepay) await trx.updateTable('sales').set({ appointment_id: moved.id }).where('id', '=', prepay.id).execute();
       return moved;

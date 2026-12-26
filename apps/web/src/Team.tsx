@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, type PayType, type Staff } from './api';
+import { calendarLink } from './calendarLink';
 import { fmt } from './money';
 import { Empty, Menu, PageHeader, toast } from './ui';
 import { useWords } from './words';
@@ -93,6 +94,9 @@ export function Team() {
                       </button>
                       <button className="link" onClick={() => (setLoginFor(s), setError(''), loginPanel.current?.showModal())}>
                         Give sign-in
+                      </button>
+                      <button className="link" onClick={() => calendarLink(s.id).catch((e: Error) => setError(e.message))}>
+                        Calendar app link
                       </button>
                     </Menu>
                   </td>
