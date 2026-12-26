@@ -437,20 +437,24 @@ export function TaxPack() {
       {pack.renters.length > 0 && (
         <section className="card">
           <h2>Booth renters</h2>
-          <table className="list-table">
+          <table className="list-table stack">
             <thead>
               <tr>
                 <th>Renter</th>
-                <th className="num">Rent charged</th>
+                <th className="num">Rent charged, with GST</th>
                 <th className="num">Paid out to them</th>
               </tr>
             </thead>
             <tbody>
               {pack.renters.map((r) => (
                 <tr key={r.name}>
-                  <td>{r.name}</td>
-                  <td className="num">{fmt(r.rent_charged)}</td>
-                  <td className="num">{fmt(r.paid_out)}</td>
+                  <td className="main">{r.name}</td>
+                  <td className="num" data-label="Rent charged, with GST">
+                    {fmt(r.rent_charged)}
+                  </td>
+                  <td className="num" data-label="Paid out to them">
+                    {fmt(r.paid_out)}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -461,11 +465,11 @@ export function TaxPack() {
 
       <section className="card">
         <h2>Which T2125 line each account goes on</h2>
-        <table className="list-table">
+        <table className="list-table stack">
           <tbody>
             {pack.accounts.map((a) => (
               <tr key={a.id}>
-                <td>
+                <td className="main">
                   {a.code} {a.name}
                 </td>
                 <td>

@@ -27,7 +27,7 @@ const { ReportList, ReportView } = await import('./Reports');
 const { Security } = await import('./Security');
 const { Settings } = await import('./Settings');
 const { Expense, Gst, TaxPack } = await import('./Tax');
-const { Team } = await import('./Team');
+const { Team, hoursText } = await import('./Team');
 const { Book } = await import('./book/Book');
 const { Import } = await import('./import/Import');
 const { ShopTypeContext } = await import('./words');
@@ -76,6 +76,14 @@ describe('every screen draws', () => {
       expect(salon, name).toMatch(/stylist/i);
       expect(salon.replaceAll('Bow River Barbers', '').replace('Barber shop', '').replace('value="barber"', ''), name).not.toMatch(/barber/i); // the shop's name and the "Kind of shop" option aside
     }
+  });
+
+  it('groups days with the same hours', () => {
+    const h = (weekday: number, start_time = '09:00:00', end_time = '18:00:00') => ({ weekday, start_time, end_time });
+    const nine = hoursText([h(3)]).replace('Wed ', '');
+    expect(hoursText([0, 1, 2, 3, 4, 5, 6].map((d) => h(d)))).toBe(`Every day ${nine}`);
+    expect(hoursText([h(1), h(2), h(4)])).toBe(`Mon–Tue ${nine} · Thu ${nine}`);
+    expect(hoursText([])).toBe('No booking hours');
   });
 
   it('shows the sign-in form, and the lock date in settings', () => {

@@ -107,8 +107,8 @@ export function JournalForm() {
           <tbody>
             {rows.map((r, i) => (
               <tr key={i}>
-                <td className="muted">{i + 1}</td>
-                <td>
+                <td className="muted none">{i + 1}</td>
+                <td className="wide">
                   <select aria-label={`Line ${i + 1} account`} value={r.accountId} onChange={(e) => setRow(i, { accountId: e.target.value })}>
                     <option value="">Select account</option>
                     {accounts?.map((a) => (
@@ -119,13 +119,13 @@ export function JournalForm() {
                   </select>
                 </td>
                 <td>
-                  <input aria-label={`Line ${i + 1} debit`} className="num" inputMode="decimal" value={r.debit} onChange={(e) => setRow(i, { debit: e.target.value })} />
+                  <input aria-label={`Line ${i + 1} debit`} placeholder="Debit" className="num" inputMode="decimal" value={r.debit} onChange={(e) => setRow(i, { debit: e.target.value })} />
                 </td>
                 <td>
-                  <input aria-label={`Line ${i + 1} credit`} className="num" inputMode="decimal" value={r.credit} onChange={(e) => setRow(i, { credit: e.target.value })} />
+                  <input aria-label={`Line ${i + 1} credit`} placeholder="Credit" className="num" inputMode="decimal" value={r.credit} onChange={(e) => setRow(i, { credit: e.target.value })} />
                 </td>
-                <td>
-                  <input aria-label={`Line ${i + 1} description`} value={r.description} onChange={(e) => setRow(i, { description: e.target.value })} />
+                <td className="wide">
+                  <input placeholder="Description (optional)" aria-label={`Line ${i + 1} description`} value={r.description} onChange={(e) => setRow(i, { description: e.target.value })} />
                 </td>
                 <td>
                   {rows.length > 2 && (
@@ -260,7 +260,7 @@ export function JournalList({ account, q }: { account: string | null; q: string 
             )}
           </Empty>
         ) : (
-          <table className="list-table">
+          <table className="list-table stack journal">
             <thead>
               <tr>
                 {header('date', 'Date')}
@@ -280,18 +280,18 @@ export function JournalList({ account, q }: { account: string | null; q: string 
                   <Fragment key={e.id}>
                     <tr className={`clickable${isOpen ? ' open' : ''}`} onClick={() => setOpen(isOpen ? undefined : e.id)}>
                       <td className="date">{fmtDate(e.date)}</td>
-                      <td className="muted">{e.id}</td>
-                      <td>
+                      <td className="muted none">{e.id}</td>
+                      <td className="main">
                         <button className="link" aria-expanded={isOpen} onClick={(ev) => (ev.stopPropagation(), setOpen(isOpen ? undefined : e.id))}>
                           {e.memo || 'Journal entry'}
                         </button>
                       </td>
-                      <td className="muted ellipsis">{summary(e)}</td>
+                      <td className="muted ellipsis none">{summary(e)}</td>
                       <td className="num">{fmt(debitTotal(e))}</td>
-                      <td>
+                      <td className="status">
                         <span className={`pill ${status}`}>{status}</span>
                       </td>
-                      <td onClick={(ev) => ev.stopPropagation()}>
+                      <td className="act" onClick={(ev) => ev.stopPropagation()}>
                         {(e.status === 'draft' || (status === 'posted' && !e.reverses_entry_id)) && (
                           <Menu label={`Actions for entry ${e.id}`}>
                             {e.status === 'draft' && <button onClick={() => act(`/entries/${e.id}/post`, `Entry #${e.id} posted.`)}>Post</button>}

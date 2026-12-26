@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { Accounts } from './Accounts';
 import { api, type Company, type Me } from './api';
 import { BarberPay } from './BarberPay';
@@ -18,32 +18,45 @@ import { Security } from './Security';
 import { Expense, Gst, TaxPack } from './Tax';
 import { Settings } from './Settings';
 import { Team } from './Team';
-import { ShopTypeContext, shopTypes } from './words';
+import { ShopTypeContext } from './words';
 import { closeMenu, Empty, Icon, Toasts } from './ui';
 
-// Barbers see only the shop screens; the books are the owner's.
-const nav = [
-  { href: '#/', label: 'Home', icon: Icon.Home },
-  { href: '#/calendar', label: 'Calendar', icon: Icon.Calendar, barber: true },
-  { href: '#/checkout', label: 'Checkout', icon: Icon.Register, barber: true },
-  { href: '#/pay', label: 'Staff pay', icon: Icon.Wallet, barber: true },
-  { href: '#/close', label: 'Close the day', icon: Icon.Register },
-  { href: '#/team', label: 'Team', icon: Icon.Team },
-  { href: '#/services', label: 'Services', icon: Icon.Scissors, barber: true },
-  { href: '#/products', label: 'Products', icon: Icon.Box, barber: true },
-  { href: '#/books', label: 'Books', icon: Icon.Reports },
+// Barbers see only the shop screens; the books are the owner's. `tab`: also in the bar along the bottom on phones.
+type NavItem = { href: string; label: string; icon: () => ReactNode; barber?: boolean; tab?: boolean };
+const nav: { title?: string; items: NavItem[] }[] = [
+  {
+    items: [
+      { href: '#/', label: 'Home', icon: Icon.Home, tab: true },
+      { href: '#/calendar', label: 'Calendar', icon: Icon.Calendar, barber: true, tab: true },
+      { href: '#/checkout', label: 'Checkout', icon: Icon.Register, barber: true, tab: true },
+      { href: '#/pay', label: 'Pay', icon: Icon.Wallet, barber: true, tab: true },
+      { href: '#/close', label: 'Close the day', icon: Icon.Lock },
+    ],
+  },
+  {
+    title: 'Shop',
+    items: [
+      { href: '#/team', label: 'Team', icon: Icon.Team },
+      { href: '#/services', label: 'Services', icon: Icon.Scissors, barber: true },
+      { href: '#/products', label: 'Products', icon: Icon.Box, barber: true },
+      { href: '#/settings', label: 'Settings', icon: Icon.Gear },
+    ],
+  },
+  {
+    title: 'Money',
+    items: [
+      { href: '#/books', label: 'Books', icon: Icon.Journal },
+      { href: '#/reports', label: 'Reports', icon: Icon.Reports },
+    ],
+  },
+];
+// Bookkeeping tools most owners rarely open.
+const accounting: NavItem[] = [
   { href: '#/journal', label: 'Journal', icon: Icon.Journal },
-  { href: '#/reports', label: 'Reports', icon: Icon.Reports },
   { href: '#/accounts', label: 'Chart of accounts', icon: Icon.Accounts },
   { href: '#/import', label: 'Import data', icon: Icon.Import },
 ];
-
-// Items without a backend yet stay visible but disabled, so the menu keeps its full shape.
-const newMenu: { group: string; items: { label: string; href?: string }[] }[] = [
-  { group: 'Customers', items: [{ label: 'Invoice' }, { label: 'Receive payment' }] },
-  { group: 'Vendors', items: [{ label: 'Bill', href: '#/bill' }, { label: 'Expense', href: '#/expense' }] },
-  { group: 'Other', items: [{ label: 'Journal entry', href: '#/journal/new' }] },
-];
+const barberScreens = ['', 'calendar', 'checkout', 'pay', 'services', 'products', 'security'];
 
 /** The part of the URL after '#', e.g. '/journal?account=5'. Back/forward/refresh keep the screen. */
 function useHash() {
@@ -89,7 +102,7 @@ export function App() {
   }, []);
 
   const screens: Record<string, ReactNode> = {
-    '': me?.role === 'barber' && companyRow ? <Calendar me={me} company={companyRow} /> : <Home company={company} />,
+    '': me?.role === 'barber' ? companyRow && <Calendar me={me} company={companyRow} /> : <Home company={company} />,
     calendar: me && companyRow && <Calendar me={me} company={companyRow} date={params.get('date') ?? undefined} />,
     accounts: <Accounts />,
     journal:
@@ -114,10 +127,19 @@ export function App() {
   };
 
   const shopType = companyRow?.shop_type ?? 'barber';
-  const worker = shopTypes[shopType].worker;
 
   if (me === undefined) return null;
   if (me === null) return <Login onDone={load} />;
+
+  const barber = me.role === 'barber';
+  const groups = nav.map((g) => ({ ...g, items: g.items.filter((n) => !barber || n.barber) })).filter((g) => g.items.length);
+  const tabs = groups.flatMap((g) => g.items).filter((n) => n.tab || barber);
+  const current = `#/${{ bill: 'books', expense: 'books', '': barber ? 'calendar' : '' }[section] ?? section}`;
+  const link = ({ href, label, icon: I }: NavItem) => (
+    <a key={href} href={href} aria-current={current === href ? 'page' : undefined}>
+      <I /> <span>{label}</span>
+    </a>
+  );
 
   return (
     <div className="shell">
@@ -126,13 +148,35 @@ export function App() {
           <Icon.Logo /> Ledger
         </a>
         <nav aria-label="Main">
-          {nav.filter((n) => me.role !== 'barber' || n.barber).map(({ href, label, icon: I }) => (
-            <a key={href} href={href} aria-current={`#/${section}` === href ? 'page' : undefined}>
-              <I /> {href === '#/pay' ? `${worker[0].toUpperCase()}${worker.slice(1)} pay` : label}
-            </a>
+          {groups.map((g) => (
+            <Fragment key={g.title ?? 'day'}>
+              {g.title && !barber && <h2 className="nav-title">{g.title}</h2>}
+              {g.items.map(link)}
+            </Fragment>
           ))}
+          {!barber && (
+            <details className="nav-more" open={accounting.some((n) => n.href === current)}>
+              <summary>
+                For your accountant <Icon.Chevron />
+              </summary>
+              {accounting.map(link)}
+            </details>
+          )}
         </nav>
       </aside>
+      <nav className="tab-bar" aria-label="Main, on phones">
+        {tabs.map(link)}
+        {!barber && (
+          <details className="menu">
+            <summary aria-current={tabs.some((n) => n.href === current) ? undefined : 'page'}>
+              <Icon.More /> More
+            </summary>
+            <div className="menu-panel" onClick={closeMenu}>
+              {[...groups.flatMap((g) => g.items).filter((n) => !n.tab), ...accounting].map(link)}
+            </div>
+          </details>
+        )}
+      </nav>
 
       <div className="main-col">
         <header className="topbar">
@@ -141,52 +185,46 @@ export function App() {
               {company} <Icon.Chevron />
             </summary>
             <div className="menu-panel" onClick={closeMenu}>
-              {me.role !== 'barber' && <a href="#/settings">Settings</a>}
               <a href="#/security">Password and two-step</a>
               <button className="link" onClick={() => api('/logout', {}).then(() => setMe(null))}>
                 Sign out
               </button>
             </div>
           </details>
-          <form
-            className="search"
-            role="search"
-            onSubmit={(e) => {
-              e.preventDefault();
-              location.hash = `#/journal?q=${encodeURIComponent(search)}`;
-            }}
-          >
-            <Icon.Search />
-            <input type="search" aria-label="Search transactions" placeholder="Search transactions" value={search} onChange={(e) => setSearch(e.target.value)} />
-          </form>
-          <details className="menu">
-            <summary className="button primary">
-              <Icon.Plus /> New
-            </summary>
-            <div className="menu-panel right new-menu" onClick={closeMenu}>
-              {newMenu.map((g) => (
-                <div key={g.group}>
-                  <h3>{g.group}</h3>
-                  {g.items.map((i) =>
-                    i.href ? (
-                      <a key={i.label} href={i.href}>
-                        {i.label}
-                      </a>
-                    ) : (
-                      <span key={i.label} aria-disabled="true" title="Coming soon">
-                        {i.label}
-                      </span>
-                    ),
-                  )}
+          {!barber && (
+            <>
+              <form
+                className={`search${section === 'journal' ? ' here' : ''}`}
+                role="search"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  location.hash = `#/journal?q=${encodeURIComponent(search)}`;
+                }}
+              >
+                <Icon.Search />
+                <input type="search" aria-label="Search transactions" placeholder="Search transactions" value={search} onChange={(e) => setSearch(e.target.value)} />
+              </form>
+              <details className="menu">
+                <summary className="button primary">
+                  <Icon.Plus /> New
+                </summary>
+                <div className="menu-panel right" onClick={closeMenu}>
+                  <a href="#/expense">Expense</a>
+                  <a href="#/bill">Bill to pay</a>
+                  <a href="#/journal/new">Journal entry</a>
                 </div>
-              ))}
-            </div>
-          </details>
+              </details>
+            </>
+          )}
         </header>
 
         <main>
           {me.role !== 'barber' && <BillingBanner />}
-          {section in screens ? (
+          {barber && section in screens && !barberScreens.includes(section) ? (
+            <Empty title="This page is for the shop owner">
+              <a href="#/calendar">Go to your calendar</a>
+            </Empty>
+          ) : section in screens ? (
             <div key={tenant + hash}>
               <ShopTypeContext value={shopType}>{screens[section]}</ShopTypeContext>
             </div>

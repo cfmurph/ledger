@@ -37,6 +37,17 @@ export function fmtDate(s: string) {
   return dateFmt.format(new Date(y, m - 1, d));
 }
 
+const dayFmt = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+/** '2026-12-04' → 'Fri, Dec 4', for days close to today. */
+export function fmtDay(s: string) {
+  const [y, m, d] = s.split('-').map(Number);
+  return dayFmt.format(new Date(y, m - 1, d));
+}
+
+const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+/** '14:30' → '2:30 p.m.', in the reader's own format. */
+export const fmtTime = (hhmm: string) => clock.format(new Date(2000, 0, 1, Number(hhmm.slice(0, 2)), Number(hhmm.slice(3, 5))));
+
 /** Short month names in the user's locale: ['Jan', 'Feb', …]. */
 export const monthNames = Array.from({ length: 12 }, (_, i) =>
   new Intl.DateTimeFormat(undefined, { month: 'short' }).format(new Date(2000, i, 1)),

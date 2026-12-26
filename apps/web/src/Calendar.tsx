@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, type Appointment, type Company, type Me, type Service, type Staff } from './api';
-import { fmtDate } from './dates';
+import { fmtDay, fmtTime } from './dates';
 import { calendarLink } from './calendarLink';
 import { Empty, PageHeader, toast } from './ui';
 import { useWords } from './words';
@@ -31,9 +31,12 @@ export function Calendar({ me, company, date }: { me: Me; company: Company; date
   }, []);
   const go = (d: string) => (setAppts(undefined), load(d));
   const panel = useRef<HTMLDialogElement>(null);
+  const visit = useRef<HTMLDialogElement>(null);
+  const [picked, setPicked] = useState<Appointment>();
   const [booking, setBooking] = useState(0); // a new form each time the panel opens
 
   async function setStatus(a: Appointment, status: 'no_show' | 'booked' | 'done') {
+    visit.current?.close();
     try {
       await api(`/appointments/${a.id}/status`, { status });
       toast({ no_show: `${a.customer_name} marked as a no-show.`, booked: `${a.customer_name} is booked again.`, done: `${a.customer_name} is done; they can add a tip in the app.` }[status]);
@@ -53,7 +56,7 @@ export function Calendar({ me, company, date }: { me: Me; company: Company; date
 
   return (
     <>
-      <PageHeader title={day ? fmtDate(day) : 'Calendar'}>
+      <PageHeader title={day ? fmtDay(day) : 'Calendar'}>
         <button className="button" onClick={() => go(shiftDay(day, -1))} aria-label="Previous day">
           ←
         </button>
@@ -65,7 +68,7 @@ export function Calendar({ me, company, date }: { me: Me; company: Company; date
         </button>
         {me.role === 'barber' && me.staffId && (
           <button className="button" onClick={() => calendarLink(me.staffId!).catch((e: Error) => setError(e.message))}>
-            Add to my calendar app
+            Phone calendar
           </button>
         )}
         <button className="button primary" onClick={() => (setBooking((n) => n + 1), panel.current?.showModal())} disabled={!staff.length}>
@@ -87,11 +90,54 @@ export function Calendar({ me, company, date }: { me: Me; company: Company; date
         )}
       </dialog>
 
+      <dialog ref={visit} className="side-panel" aria-labelledby="visit-title">
+        {picked && (
+          <div className="visit">
+            <h2 id="visit-title">{picked.customer_name}</h2>
+            <p>
+              {picked.service} with {staff.find((s) => s.id === picked.staff_id)?.name}
+              <br />
+              {fmtDay(day)}, {fmtTime(picked.start)} – {fmtTime(picked.end)}
+            </p>
+            <a className="button" href={`tel:${picked.phone.replace(/[^\d+]/g, '')}`}>
+              Call {picked.phone}
+            </a>
+            {picked.status === 'booked' &&
+              (picked.prepaid ? (
+                <button className="button primary" onClick={() => setStatus(picked, 'done')}>
+                  Mark done (already paid)
+                </button>
+              ) : (
+                <a
+                  className="button primary"
+                  href={`#/checkout?${new URLSearchParams({ staff: picked.staff_id, service: picked.service_id, customer: picked.customer_name, appointment: picked.id })}`}
+                >
+                  Check out
+                </a>
+              ))}
+            {picked.status === 'booked' && (
+              <button className="button" onClick={() => setStatus(picked, 'no_show')}>
+                Mark as a no-show
+              </button>
+            )}
+            {picked.status === 'done' && <p className="muted">Paid.</p>}
+            {picked.status === 'no_show' && (
+              <button className="button" onClick={() => setStatus(picked, 'booked')}>
+                Undo the no-show
+              </button>
+            )}
+            <button className="link" onClick={() => visit.current?.close()}>
+              Close
+            </button>
+          </div>
+        )}
+      </dialog>
+
       {!staff.length ? (
         <Empty title={`No ${workers} yet`}>{me.role !== 'barber' && <a href="#/team">Add your team and their hours</a>}</Empty>
       ) : (
-        <section className="card flush calendar" style={{ gridTemplateColumns: `56px repeat(${staff.length}, minmax(140px, 1fr))` }}>
-          <div className="cal-head" />
+        <section className="card flush calendar" style={{ gridTemplateColumns: `72px repeat(${staff.length}, minmax(120px, 1fr))` }}>
+          <div className="cal-head corner" />
           {staff.map((s) => (
             <div key={s.id} className="cal-head">
               {s.name}
@@ -100,7 +146,7 @@ export function Calendar({ me, company, date }: { me: Me; company: Company; date
           <div className="cal-times" style={{ height: y(to) }}>
             {Array.from({ length: (to - from) / 60 }, (_, i) => (
               <span key={i} style={{ top: y(from + i * 60) }}>
-                {String((from / 60 + i) % 24).padStart(2, '0')}:00
+                {fmtTime(`${String((from / 60 + i) % 24).padStart(2, '0')}:00`)}
               </span>
             ))}
           </div>
@@ -112,43 +158,18 @@ export function Calendar({ me, company, date }: { me: Me; company: Company; date
                 {appts
                   ?.filter((a) => a.staff_id === s.id)
                   .map((a) => {
-                    const checkout = new URLSearchParams({ staff: a.staff_id, service: a.service_id, customer: a.customer_name, appointment: a.id });
+                    const status = a.status === 'done' ? 'Paid' : a.status === 'no_show' ? 'No-show' : a.prepaid ? 'Prepaid' : '';
                     return (
-                      <div key={a.id} className={`appt ${a.status}`} style={{ top: y(min(a.start)), height: Math.max(y(min(a.end)) - y(min(a.start)) - 2, ROW * 2 - 2) }}>
-                        <strong>
-                          {a.customer_name} <span className="muted">{a.start}–{a.end}</span>
-                        </strong>
-                        <span className="appt-line">
-                          {a.service} · {a.phone}
-                        </span>
-                        <span className="appt-actions">
-                          {a.status === 'booked' && a.prepaid && (
-                            <>
-                              <span className="pill posted">Prepaid</span>
-                              <button className="link" onClick={() => setStatus(a, 'done')}>
-                                Mark done
-                              </button>
-                              <button className="link" onClick={() => setStatus(a, 'no_show')}>
-                                No-show
-                              </button>
-                            </>
-                          )}
-                          {a.status === 'booked' && !a.prepaid && (
-                            <>
-                              <a href={`#/checkout?${checkout}`}>Check out</a>
-                              <button className="link" onClick={() => setStatus(a, 'no_show')}>
-                                No-show
-                              </button>
-                            </>
-                          )}
-                          {a.status === 'done' && <span className="pill posted">Paid</span>}
-                          {a.status === 'no_show' && (
-                            <button className="link" onClick={() => setStatus(a, 'booked')}>
-                              No-show · undo
-                            </button>
-                          )}
-                        </span>
-                      </div>
+                      <button
+                        key={a.id}
+                        className={`appt ${a.status}`}
+                        style={{ top: y(min(a.start)), height: Math.max(y(min(a.end)) - y(min(a.start)) - 2, ROW * 2 - 2) }}
+                        onClick={() => (setPicked(a), visit.current?.showModal())}
+                      >
+                        <strong className="appt-line">{a.customer_name}</strong>
+                        <span className="appt-line">{fmtTime(a.start)}</span>
+                        <span className="appt-line muted">{status ? <span className={`pill ${a.status === 'no_show' ? 'reversed' : 'posted'}`}>{status}</span> : a.service}</span>
+                      </button>
                     );
                   })}
               </div>
@@ -187,7 +208,7 @@ function BookCustomer({ slug, texts, staff, day, onClose, onBooked }: { slug: st
     const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
     try {
       const b = await api<{ date: string; time: string; staff: string }>('/appointments', { service_id: service, staff_id: slot!.staff_id, date, time: slot!.time, name: f.name, phone: f.phone, email: f.email, text_ok: !!f.text_ok });
-      toast(`${f.name} is booked with ${b.staff}, ${fmtDate(b.date)} at ${b.time}.`);
+      toast(`${f.name} is booked with ${b.staff}, ${fmtDay(b.date)} at ${fmtTime(b.time)}.`);
       onBooked(date);
     } catch (err) {
       setError((err as Error).message);
@@ -226,14 +247,14 @@ function BookCustomer({ slug, texts, staff, day, onClose, onBooked }: { slug: st
         Day
         <input type="date" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} required />
       </label>
-      {service && (
+      {service && !slot && (
         <div className="slots" role="group" aria-label="Free times">
           {slots === undefined ? (
             <span className="muted">Finding free times…</span>
           ) : slots.length ? (
             slots.map((s) => (
-              <button key={s.time} type="button" className={`button${slot?.time === s.time ? ' primary' : ''}`} aria-pressed={slot?.time === s.time} onClick={() => setSlot(s)}>
-                {s.time}
+              <button key={s.time} type="button" className="button" onClick={() => setSlot(s)}>
+                {fmtTime(s.time)}
               </button>
             ))
           ) : (
@@ -244,11 +265,14 @@ function BookCustomer({ slug, texts, staff, day, onClose, onBooked }: { slug: st
       {slot && (
         <>
           <p className="muted">
-            {fmtDate(date)} at {slot.time} with {name(slot.staff_id)}
+            {fmtDay(date)} at {fmtTime(slot.time)} with {name(slot.staff_id)}.{' '}
+            <button type="button" className="link change" onClick={() => setSlot(undefined)}>
+              Change time
+            </button>
           </p>
           <label className="field">
             Name
-            <input name="name" required autoComplete="off" />
+            <input name="name" required autoComplete="off" autoFocus />
           </label>
           <label className="field">
             Phone

@@ -160,12 +160,16 @@ export function bookingRoutes(app: FastifyInstance) {
     return reply.code(201).send(appt);
   });
 
-  // Staff book phone-ins and walk-ins. An email links the visit to the customer's app account when they sign in.
+  // Staff book phone-ins and walk-ins. An email links the visit to the customer's account: now if they have one (they
+  // proved the email is theirs to get it), or else when they first sign in.
   app.post('/appointments', async (req, reply) => {
     const b = Booking.parse(req.body);
     const s = req.session!;
     if (s.role === 'barber' && b.staff_id !== s.staffId) throw httpError(403, 'barbers book only themselves');
-    return reply.code(201).send(await run(req, (trx) => bookSlot(trx, b, null), ['owner', 'barber']));
+    const customer = b.email ? await db.selectFrom('customers').select('id').where('email', '=', b.email).executeTakeFirst() : undefined;
+    const appt = await run(req, (trx) => bookSlot(trx, b, customer?.id ?? null), ['owner', 'barber']);
+    if (customer) await db.insertInto('customer_shops').values({ customer_id: customer.id, tenant_id: s.tenantId }).onConflict((oc) => oc.doNothing()).execute();
+    return reply.code(201).send(appt);
   });
 
   // Staff calendar: one day of bookings in shop-local times. Barbers see their own.
