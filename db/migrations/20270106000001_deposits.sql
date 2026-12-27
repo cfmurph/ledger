@@ -3,6 +3,7 @@
 alter table services add column deposit numeric(19, 4) not null default 0 check (deposit >= 0 and deposit <= price);
 -- Cancelling at least this many hours before the visit gives the deposit back.
 alter table tenants add column cancel_hours int not null default 24 check (cancel_hours between 0 and 336);
+grant update (cancel_hours) on tenants to ledger_app;
 
 -- The terms the customer booked on, so changing the shop's settings doesn't change them.
 -- hold_until: the time is only held until the deposit is paid; null once it is, or when none was asked for.
