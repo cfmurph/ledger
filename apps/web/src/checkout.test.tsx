@@ -199,6 +199,7 @@ it('takes a deposit off the bill, keeps it for a no-show, and gives it back', as
   await see('$20.00');
   await visit('/settings');
   await fill('Give deposits back', 'at least 12 hours before');
+  (await field('GST rate')).removeAttribute('step'); // the simulated browser gets 5 ÷ 0.001 wrong
   await press('Save');
   await see('Settings saved.');
 
