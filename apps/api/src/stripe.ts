@@ -6,9 +6,9 @@ import { customerOf, httpError, run } from './auth.js';
 import { db, withTenant } from './db.js';
 import { createEntry, id } from './entries.js';
 import { notifyBill } from './notify.js';
-import { completeSale, refundSale, shopAccounts } from './sales.js';
-import { fromUnits, toUnits } from './shop/post.js';
-import { fromCents, on, stripe, testMode, toCents } from './stripe-client.js';
+import { completeSale, refundPaid, refundSale, shopAccounts } from './sales.js';
+import { amountDue, fromUnits, toUnits } from './shop/post.js';
+import { fromCents, on, onlinePayOn, stripe, testMode, toCents } from './stripe-client.js';
 
 const IdParams = z.object({ id });
 
@@ -101,7 +101,7 @@ export const Tip = z.object({ tip: z.string().regex(/^\d{1,6}(\.\d{1,2})?$/, 'en
  * The existing payment_intent.succeeded webhook completes the sale.
  */
 export async function startOnlinePay(customerId: string, saleId: string, tip: string) {
-  if (!process.env.STRIPE_SECRET_KEY || !process.env.STRIPE_PUBLISHABLE_KEY) throw httpError(400, "this shop can't take payments online yet; pay at the shop");
+  if (!onlinePayOn()) throw httpError(400, "this shop can't take payments online yet; pay at the shop");
   const sale = await db.selectFrom('sales').selectAll().where('id', '=', saleId).where('customer_id', '=', customerId).executeTakeFirst();
   if (!sale) throw httpError(404, 'bill not found');
   if (sale.status !== 'open' || sale.method !== 'card') throw httpError(400, 'this bill is already paid');
@@ -113,18 +113,19 @@ export async function startOnlinePay(customerId: string, saleId: string, tip: st
   if (existing?.payment_method_types.includes('card_present')) throw httpError(400, 'this bill is being paid on the card reader at the shop');
   // Paid, but the webhook isn't here yet: changing the total now would make it refuse the payment.
   if (existing && ['processing', 'succeeded'].includes(existing.status)) throw httpError(400, 'this bill is already paid');
-  if (sale.kind === 'prepay' && !(await db.selectFrom('appointments').select('id').where('id', '=', sale.appointment_id!).where('status', '=', 'booked').executeTakeFirst()))
+  if (['prepay', 'deposit'].includes(sale.kind) && !(await db.selectFrom('appointments').select('id').where('id', '=', sale.appointment_id!).where('status', '=', 'booked').executeTakeFirst()))
     throw httpError(400, 'this visit has already happened or been cancelled');
 
   const total = fromUnits(toUnits(sale.subtotal) + toUnits(sale.tax) + toUnits(tip));
-  if (toUnits(total) <= 0n) throw httpError(400, 'nothing to pay');
+  const due = amountDue({ total, deposit: sale.deposit });
+  if (toUnits(due) <= 0n) throw httpError(400, 'nothing to pay');
   // Only while still open: a payment landing between the read and here keeps the total it was paid at.
   const updated = await db.updateTable('sales').set({ tip, total }).where('id', '=', saleId).where('status', '=', 'open').executeTakeFirst();
   if (!updated.numUpdatedRows) throw httpError(400, 'this bill is already paid');
 
   const stripeCustomer = await stripeCustomerIn(account, customerId);
 
-  const amount = toCents(total);
+  const amount = toCents(due);
   const pi = existing
     ? await stripe().paymentIntents.update(existing.id, { amount }, on(account)) // the tip changed
     : await stripe().paymentIntents.create(
@@ -138,7 +139,13 @@ export async function startOnlinePay(customerId: string, saleId: string, tip: st
         },
         { idempotencyKey: `online:${sale.tenant_id}:${sale.id}`, ...on(account) },
       );
-  if (!existing) await db.updateTable('sales').set({ stripe_pi: pi.id, stripe_account_id: account }).where('id', '=', saleId).execute();
+  if (!existing) {
+    const saved = await db.updateTable('sales').set({ stripe_pi: pi.id, stripe_account_id: account }).where('id', '=', saleId).where('status', '=', 'open').executeTakeFirst();
+    if (!saved.numUpdatedRows) {
+      await stripe().paymentIntents.cancel(pi.id, {}, on(account)); // called off while Stripe was answering
+      throw httpError(409, 'this payment was just called off');
+    }
+  }
   // The app's PaymentSheet shows (and can save) the customer's cards through a customer session.
   const session = await stripe().customerSessions.create(
     {
@@ -147,7 +154,7 @@ export async function startOnlinePay(customerId: string, saleId: string, tip: st
     },
     on(account),
   );
-  return { sale_id: sale.id, client_secret: pi.client_secret, customer: stripeCustomer, customer_session: session.client_secret, publishable_key: process.env.STRIPE_PUBLISHABLE_KEY ?? null, stripe_account: account, total };
+  return { sale_id: sale.id, client_secret: pi.client_secret, customer: stripeCustomer, customer_session: session.client_secret, publishable_key: process.env.STRIPE_PUBLISHABLE_KEY ?? null, stripe_account: account, total: due };
 }
 
 export async function handleEvent(event: Stripe.Event) {
@@ -156,8 +163,9 @@ export async function handleEvent(event: Stripe.Event) {
     case 'payment_intent.succeeded': {
       const pi = event.data.object;
       return withSaleOf(pi.id, account, async (trx, saleId) => {
-        const sale = await trx.selectFrom('sales').select('total').where('id', '=', saleId).executeTakeFirstOrThrow();
-        if (pi.amount_received !== toCents(sale.total)) throw new Error(`sale ${saleId}: Stripe received ${pi.amount_received} cents, expected ${sale.total}`);
+        const sale = await trx.selectFrom('sales').select(['total', 'deposit']).where('id', '=', saleId).executeTakeFirstOrThrow();
+        const due = amountDue(sale);
+        if (pi.amount_received !== toCents(due)) throw new Error(`sale ${saleId}: Stripe received ${pi.amount_received} cents, expected ${due}`);
         return completeSale(trx, saleId);
       });
     }
@@ -166,7 +174,10 @@ export async function handleEvent(event: Stripe.Event) {
       // shortcut: full refunds only; a partial refund is left for the owner to book by hand.
       if (!charge.payment_intent || charge.amount_refunded < charge.amount) return;
       const pi = typeof charge.payment_intent === 'string' ? charge.payment_intent : charge.payment_intent.id;
-      return withSaleOf(pi, account, (trx, saleId) => refundSale(trx, saleId));
+      const sale = await withSaleOf(pi, account, (trx, saleId) => refundSale(trx, saleId));
+      // Interac is refunded only from our own Refund button, on the reader; now that it's through, the deposit follows.
+      if (sale?.deposit_sale_id && charge.payment_method_details?.type === 'interac_present') await refundPaid(sale.tenant_id, 'stripe', sale.deposit_sale_id);
+      return sale;
     }
     case 'payout.paid': {
       const payout = event.data.object;
@@ -301,7 +312,7 @@ export function stripeRoutes(app: FastifyInstance) {
       (
         await stripe().paymentIntents.create(
           {
-            amount: toCents(sale.total),
+            amount: toCents(amountDue(sale)),
             currency: process.env.STRIPE_CURRENCY ?? 'cad', // shortcut: one currency per deployment (Canadian shops)
             allowed_payment_method_types: ['card_present', 'interac_present'], // Interac debit is its own type at Stripe
             capture_method: 'automatic',

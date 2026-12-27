@@ -65,7 +65,7 @@ async function statement(trx: Trx, from: string, to: string, staffId?: string) {
     .execute();
   // Takings by how customers paid, and the shop's cut so far in the month of `to` (services less commission).
   const { rows: takings } = await sql<{ staff_id: string; method: string; total: string }>`
-    select staff_id, method, sum(total) as total from sales where status = 'paid' and date between ${from} and ${to} group by staff_id, method`.execute(trx);
+    select staff_id, method, sum(total - deposit) as total from sales where status = 'paid' and date between ${from} and ${to} group by staff_id, method`.execute(trx);
   const { rows: cuts } = await sql<{ staff_id: string; cut: string }>`
     select s.staff_id, sum(coalesce((select sum(amount) from sale_lines where sale_id = s.id and service_id is not null), 0) - s.commission) as cut
     from sales s where s.status = 'paid' and date_trunc('month', s.date) = date_trunc('month', ${to}::date) group by s.staff_id`.execute(trx);

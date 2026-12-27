@@ -185,3 +185,74 @@ it("shows a barber their own calendar, checkout and pay, and not the shop's book
   await visit('/books');
   await see('This page is for the shop owner');
 });
+
+it('takes a deposit off the bill, keeps it for a no-show, and gives it back', async () => {
+  const s = await newShop();
+  await visit('/services');
+  await see('connect Stripe in Settings');
+  await connectCards();
+  await visit('/services');
+  await press('Actions for Skin fade');
+  await press('Edit');
+  await fill('Deposit to book online', '20');
+  await press('Save');
+  await see('$20.00');
+  await visit('/settings');
+  await fill('Give deposits back', 'at least 12 hours before');
+  await press('Save');
+  await see('Settings saved.');
+
+  const pat = await newCustomer();
+  const book = async (time: string) => {
+    const b = await pat.as('POST', `/public/${s.slug}/appointments`, { service_id: s.cut, staff_id: s.ana, date: dayFrom(2), time, name: 'Pat Lee', phone: '403-555-0142' });
+    expect(b.deposit.cancel_hours).toBe(12);
+    await pat.as('POST', `/customer/appointments/${b.id}/deposit`, {});
+    return b.id as string;
+  };
+  const cal = async () => {
+    await visit(`/calendar?date=${dayFrom(2)}`);
+    await press(/^Pat Lee/);
+  };
+  await book('10:00');
+  await cal();
+  await see('Waiting for their $20.00 deposit');
+  await stripeSays(s.slug, 'payment_intent.succeeded');
+  await cal();
+  await see('$20.00 deposit paid. It comes off the bill at checkout.');
+  await press('Check out');
+  await see('Deposit paid-$20.00');
+  await see('Left to pay$22.00');
+  await press('Cash');
+  await see('$22.00 paid in cash');
+  await visit('/checkout');
+  await press('Refund');
+  await see('refunded');
+
+  await book('11:00');
+  await stripeSays(s.slug, 'payment_intent.succeeded');
+  await visit('/books');
+  await see('Customer deposits you hold');
+  await visit(`/calendar?date=${dayFrom(2)}`);
+  await press(/^Pat Lee.*11:00/);
+  await press('Mark as a no-show, keep $20.00');
+  await see('You keep the $20.00 deposit.');
+  await press(/^Pat Lee.*11:00/);
+  await see('You kept their $20.00 deposit.');
+  await press('Refund their deposit');
+  await see('$20.00 refunded to Pat Lee.');
+
+  await book('12:00');
+  await stripeSays(s.slug, 'payment_intent.succeeded');
+  await visit(`/calendar?date=${dayFrom(2)}`);
+  await press(/^Pat Lee.*12:00/);
+  await press('Cancel this visit, refund $20.00');
+  await see("Pat Lee's visit is cancelled.");
+
+  // The deposit covers all of it.
+  await call('PUT', `/services/${s.cut}`, { name: 'Skin fade', minutes: 30, price: '20', deposit: '20', taxable: false });
+  const id = await book('13:00');
+  await stripeSays(s.slug, 'payment_intent.succeeded');
+  await visit(`/checkout?staff=${s.ana}&service=${s.cut}&customer=Pat&appointment=${id}&deposit=20.0000`);
+  await press('Finish: paid by their deposit');
+  await see('paid by their deposit');
+});

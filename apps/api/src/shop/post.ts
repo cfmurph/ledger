@@ -49,15 +49,26 @@ export function priceSale(lines: Pick<PricedLine, 'amount' | 'taxable'>[], taxRa
   return { subtotal: fromUnits(subtotal), tax: fromUnits(tax), tip: fromUnits(t), total: fromUnits(subtotal + tax + t) };
 }
 
+/** What's left to pay on a bill once the deposit is taken off. */
+export const amountDue = (sale: { total: string; deposit: string }) => fromUnits(toUnits(sale.total) - toUnits(sale.deposit));
+
+/** A deposit the shop keeps, split into the fee and the GST already inside it: at 5%, 5/105 of the deposit. */
+export function keptDeposit(total: string, taxRate: string) {
+  const [i, f = ''] = taxRate.split('.');
+  const rate = BigInt(i + f);
+  const tax = divRound(toUnits(total) * rate, (10n ** BigInt(f.length) + rate) * 100n) * 100n;
+  return { net: toUnits(total) - tax, tax };
+}
+
 export type DraftLine = { account: ShopAccount; amount: string; description: string; staff?: boolean };
 
 /**
  * One balanced journal entry for a paid sale (positive = debit):
- * money in; service and product income; sales tax; the barber's tip; cost of goods sold;
+ * money in, now and as a deposit when booking; service and product income; sales tax; the barber's tip; cost of goods sold;
  * a commission barber's cut; a booth renter's services belong to them, not the shop.
  */
 export function saleEntry(
-  sale: { subtotal: string; tax: string; tip: string; total: string },
+  sale: { subtotal: string; tax: string; tip: string; total: string; deposit?: string },
   lines: PricedLine[],
   staff: Pay,
   method: Method,
@@ -72,7 +83,8 @@ export function saleEntry(
   const booth = staff.pay_type === 'booth_rent';
 
   const out: [ShopAccount, bigint, string, boolean?][] = [
-    [{ cash: 'cash', card: 'stripe', etransfer: 'checking' }[method] as ShopAccount, toUnits(sale.total), `Sale (${method === 'etransfer' ? 'e-transfer' : method})`],
+    [{ cash: 'cash', card: 'stripe', etransfer: 'checking' }[method] as ShopAccount, toUnits(sale.total) - toUnits(sale.deposit ?? '0'), `Sale (${method === 'etransfer' ? 'e-transfer' : method})`],
+    ['deposits', toUnits(sale.deposit ?? '0'), 'Deposit paid when booking'],
     [booth ? 'dueToBarbers' : 'services', -services, booth ? `Services by ${staff.name} (booth rent)` : 'Services', booth],
     ['products', -products, 'Products'],
     ['salesTax', -toUnits(sale.tax), 'Sales tax'],

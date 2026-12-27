@@ -126,6 +126,7 @@ export function buildApp(opts: { logger?: boolean; web?: string; trustProxy?: bo
           payPeriodStart: z.iso.date().or(z.literal('')).optional(), // bi-weekly barber pay from this day; '' turns it off
           shopType: ShopType.optional(),
           textReminders: z.boolean().optional(),
+          cancelHours: z.number().int().min(0).max(336).optional(), // cancelling this long before a visit gives the deposit back
         })
         .parse(req.body);
       if (!validZone(b.timezone)) throw httpError(400, 'unknown timezone');
@@ -141,6 +142,7 @@ export function buildApp(opts: { logger?: boolean; web?: string; trustProxy?: bo
             ...(b.payPeriodStart !== undefined && { pay_period_start: b.payPeriodStart || null }),
             ...(b.shopType && { shop_type: b.shopType }),
             ...(b.textReminders !== undefined && { text_reminders: b.textReminders }),
+            ...(b.cancelHours !== undefined && { cancel_hours: b.cancelHours }),
           })
           .returningAll()
           .executeTakeFirstOrThrow(),
@@ -266,7 +268,7 @@ export function buildApp(opts: { logger?: boolean; web?: string; trustProxy?: bo
       const b = z.object({ date }).parse(req.body);
       const { rows } = await run(req, async (trx) => {
         // Reversing only the entry would leave the sale paid, the customer not refunded and the stock wrong.
-        const sale = await trx.selectFrom('sales').select('id').where('entry_id', '=', entryId).executeTakeFirst();
+        const sale = await trx.selectFrom('sales').select('id').where((eb) => eb.or([eb('entry_id', '=', entryId), eb('kept_entry_id', '=', entryId)])).executeTakeFirst();
         if (sale) throw httpError(400, `this entry is sale #${sale.id}; refund it in Checkout instead`);
         return sql<{ id: string }>`select reverse_entry(${entryId}, ${b.date}::date) as id`.execute(trx);
       });

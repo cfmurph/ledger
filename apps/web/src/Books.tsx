@@ -36,6 +36,7 @@ export function Books() {
         ['Bills to pay', s.owes.bills, '#/books'],
         ['GST you hold for CRA', s.owes.gst, '#/reports/gst'],
         ['Tips and commission owed to staff', s.owes.staff, '#/pay'],
+        ...(toUnits(s.owes.deposits) ? [['Customer deposits you hold', s.owes.deposits, '#/calendar'] as [string, string, string]] : []),
         ['Payroll deductions owed to CRA', s.owes.payroll, '#/pay'],
       ]
     : [];

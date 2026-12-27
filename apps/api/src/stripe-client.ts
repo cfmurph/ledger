@@ -13,6 +13,9 @@ export function stripe() {
 /** Request options that make a Stripe call in a shop's own account; null is the platform's (payments from before shops had theirs). */
 export const on = (account: string | null) => (account ? { stripeAccount: account } : {});
 
+/** Whether customers can pay on their own phone or the booking page: both of Stripe's keys are set. */
+export const onlinePayOn = () => !!(process.env.STRIPE_SECRET_KEY && process.env.STRIPE_PUBLISHABLE_KEY);
+
 export const testMode = () => /^[sr]k_test_/.test(process.env.STRIPE_SECRET_KEY ?? '');
 
 /** '95.6300' → 9563 cents. Stripe takes whole cents only. */

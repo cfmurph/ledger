@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { api, type Product, type Service } from './api';
+import { api, type CardStatus, type Product, type Service } from './api';
 import { money as dollars } from './money';
 import { Empty, Menu, PageHeader, toast } from './ui';
 
-type Field = { name: string; label: string; kind: 'text' | 'int' | 'money' | 'check'; required?: boolean; checked?: boolean };
+type Field = { name: string; label: string; hint?: string; kind: 'text' | 'int' | 'money' | 'check'; required?: boolean; checked?: boolean };
 /** '40.0000' → '40', '22.5000' → '22.5', for editing. */
 const plain = (v: unknown) => (String(v).includes('.') ? String(v).replace(/\.?0+$/, '') : String(v ?? ''));
 type Row = { id: string; name: string; active: boolean } & Record<string, unknown>;
@@ -115,6 +115,7 @@ function CatalogPage<T extends Row>(p: {
                   pattern={f.kind === 'money' ? '\\d+(\\.\\d{1,4})?' : f.kind === 'int' ? '\\d+' : undefined}
                   defaultValue={editing && editing[f.name] !== null ? plain(editing[f.name]) : ''}
                 />
+                {f.hint && <span className="muted">{f.hint}</span>}
               </label>
             ),
           )}
@@ -133,6 +134,18 @@ function CatalogPage<T extends Row>(p: {
 
 const money = (v: unknown) => dollars(String(v));
 
+/** Deposits are paid by card online, so they wait until the shop has connected Stripe. */
+function DepositsOff() {
+  const [card, setCard] = useState<CardStatus>();
+  useEffect(() => void api<CardStatus>('/stripe/status').then(setCard, () => {}), []);
+  if (!card || card.account === 'ready') return null;
+  return (
+    <p className="muted">
+      To ask for deposits when customers book online, {card.configured ? <a href="#/settings">connect Stripe in Settings</a> : 'card payments need to be available on this Ledger'}. Until then, they book without one.
+    </p>
+  );
+}
+
 export function Services({ readOnly }: { readOnly?: boolean }) {
   return (
     <CatalogPage<Service & Row>
@@ -140,10 +153,12 @@ export function Services({ readOnly }: { readOnly?: boolean }) {
       noun="service"
       path="/services"
       readOnly={readOnly}
+      extra={() => !readOnly && <DepositsOff />}
       fields={[
         { name: 'name', label: 'Name', kind: 'text', required: true },
         { name: 'minutes', label: 'Length (minutes)', kind: 'int', required: true },
         { name: 'price', label: 'Price', kind: 'money', required: true },
+        { name: 'deposit', label: 'Deposit to book online', kind: 'money', hint: "Comes off the bill. You keep it if they don't show up. Leave it at 0 for none." },
         { name: 'taxable', label: 'Charge GST', kind: 'check', checked: true },
         { name: 'active', label: 'Offered (customers can book it in the app)', kind: 'check', checked: true },
       ]}
@@ -151,6 +166,7 @@ export function Services({ readOnly }: { readOnly?: boolean }) {
         { label: 'Name', cell: (r) => r.name },
         { label: 'Length', cell: (r) => `${r.minutes} min` },
         { label: 'Taxable', cell: (r) => (r.taxable ? 'Yes' : 'No') },
+        { label: 'Deposit', num: true, cell: (r) => (Number(r.deposit) ? money(r.deposit) : 'None') },
         { label: 'Price', num: true, cell: (r) => money(r.price) },
       ]}
     />

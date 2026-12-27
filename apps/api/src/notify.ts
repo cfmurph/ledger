@@ -23,7 +23,7 @@ export async function pushTo(log: FastifyBaseLogger, customerId: string, title: 
 /** Tells a customer their bill is ready to pay on their phone or the booking page. */
 export async function notifyBill(log: FastifyBaseLogger, customerId: string, saleId: string) {
   const { rows } = await sql<{ email: string; shop: string; slug: string; total: string }>`
-    select c.email, t.name as shop, t.slug, s.total from sales s join tenants t on t.id = s.tenant_id join customers c on c.id = s.customer_id
+    select c.email, t.name as shop, t.slug, s.total - s.deposit as total from sales s join tenants t on t.id = s.tenant_id join customers c on c.id = s.customer_id
     where s.id = ${saleId} and c.id = ${customerId}`.execute(db);
   const r = rows[0];
   const amount = `$${Number(r.total).toFixed(2)}`;
@@ -48,7 +48,7 @@ export async function sendReminders(log: FastifyBaseLogger) {
     update appointments a set reminded_at = now()
     from tenants t, staff s, services sv
     where t.id = a.tenant_id and s.id = a.staff_id and sv.id = a.service_id
-      and a.status = 'booked' and a.reminded_at is null
+      and a.status = 'booked' and a.reminded_at is null and a.hold_until is null
       and a.starts_at between now() + interval '23 hours' and now() + interval '25 hours'
     returning a.customer_id, a.email, a.phone, a.text_ok and t.text_reminders as text, t.name as shop, t.slug, sv.name as service, s.name as barber,
               to_char(a.starts_at at time zone t.timezone, 'FMDay, FMMonth FMDD "at" HH24:MI') as at`.execute(db);

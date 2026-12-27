@@ -301,3 +301,42 @@ it('says so when there is no connection', async () => {
   await press('Book');
   await see('no connection');
 });
+
+it('pays a deposit to book, and is told what cancelling costs', async () => {
+  const s = await newShop();
+  await call('PUT', '/settings', { name: 'Bow River Barbers', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, salesTaxRate: '0.05', cancelHours: 72 });
+  await call('PUT', `/services/${s.cut}`, { name: 'Skin fade', minutes: 30, price: '40', deposit: '20' });
+  await signIn();
+  await addShop(s.slug);
+  await see(/\$20\.00 deposit/);
+  await pickTime('10:00');
+  await type('Name', 'Pat Lee');
+  await type('Phone', '403-555-0142');
+  mockPhone.sheet = { error: { code: 'Canceled', message: 'closed' } };
+  await press('Continue to deposit');
+  await see('Pay your deposit to book');
+  await see("We're holding this time for 30 minutes.");
+  mockPhone.sheet = { error: { code: 'Failed', message: 'Your card was declined.' } };
+  await press('Pay the $20.00 deposit');
+  await see('Your card was declined.');
+  await press('See my visits');
+  await see('Not booked until you pay the $20.00 deposit.');
+  mockPhone.sheet = {};
+  mockPhone.onSheet = () => paid(s.slug);
+  await press('Pay deposit');
+  await see(/deposit paid · it comes off your bill/);
+  await press('Cancel');
+  await see('No upcoming visits.');
+  expect((Alert.alert as jest.Mock).mock.lastCall[1]).toContain('so the shop keeps your $20.00 deposit');
+  await press('Prices');
+  await press(/deposit, kept by the shop$/);
+  await see('$19.05');
+
+  await press('Book');
+  await press('Bow River Barbers');
+  await pickTime('11:00');
+  await type('Name', 'Pat Lee');
+  await type('Phone', '403-555-0142');
+  await press('Continue to deposit');
+  await see('Deposit paid. It comes off your bill.');
+});

@@ -9,7 +9,7 @@ it('takes everything owed off the cash, and leaves out card money still on its w
   expect(s).toEqual({
     cash: '5300.0000',
     on_the_way: '420.5000',
-    owes: { bills: '210.0000', gst: '440.0000', staff: '980.2500', payroll: '290.0000', total: '1920.2500' },
+    owes: { bills: '210.0000', gst: '440.0000', staff: '980.2500', deposits: '0.0000', payroll: '290.0000', total: '1920.2500' },
     left: '3379.7500',
   });
 });

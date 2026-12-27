@@ -43,6 +43,7 @@ export type Company = {
   gst_period: 'monthly' | 'quarterly' | 'annual';
   locked_through: string | null; // no entries on or before this date
   text_reminders: boolean;
+  cancel_hours: number; // cancelling this long before a visit gives the deposit back
   texts_available: boolean; // Twilio is set up on this deployment
   pay_period_start: string | null; // staff are paid every 2 weeks from this day; null: no schedule
 };
@@ -67,7 +68,7 @@ export type Books = {
   last_month: MonthTotals;
   cash: string;
   on_the_way: string;
-  owes: { bills: string; gst: string; staff: string; payroll: string; total: string };
+  owes: { bills: string; gst: string; staff: string; deposits: string; payroll: string; total: string };
   left: string;
 };
 /** What the shop pays for Ledger, from GET /billing. Off until the platform has set up its plans. */
@@ -87,7 +88,7 @@ export type CardStatus = { configured: boolean; testMode: boolean; account: 'non
 export type PayType = 'commission' | 'booth_rent' | 'hourly';
 export type Hours = { weekday: number; start_time: string; end_time: string };
 export type Staff = { id: string; name: string; pay_type: PayType; commission_pct: string; commission_cap: string | null; rent_amount: string; hourly_rate: string; ei_applies: boolean; active: boolean; hours: Hours[] };
-export type Service = { id: string; name: string; minutes: number; price: string; taxable: boolean; active: boolean };
+export type Service = { id: string; name: string; minutes: number; price: string; deposit: string; taxable: boolean; active: boolean };
 export type Product = { id: string; sku: string | null; name: string; price: string; taxable: boolean; avg_cost: string; reorder_at: number; active: boolean; on_hand: number };
 type SaleLine = { id: string; name: string; qty: number; amount: string; service_id: string | null; product_id: string | null };
 export type Sale = {
@@ -100,6 +101,10 @@ export type Sale = {
   tax: string;
   tip: string;
   total: string;
+  deposit: string; // paid when booking, and part of the total
+  kind: 'sale' | 'prepay' | 'tip' | 'deposit';
+  deposit_sale_id: string | null;
+  kept_entry_id: string | null; // a deposit the shop is keeping
   method: 'cash' | 'card' | 'etransfer';
   status: 'open' | 'paid' | 'refunded';
   created_at: string;
@@ -116,6 +121,9 @@ export type Appointment = {
   email: string | null;
   sale_id: string | null;
   prepaid: boolean; // paid in the app before the visit: mark it done instead of checking it out
+  deposit: string;
+  deposit_status: 'due' | 'paid' | 'kept' | 'refunded' | null; // due: the time is held until it's paid
+  deposit_sale_id: string | null;
   start: string; // shop-local 'HH:MM'
   end: string;
 };

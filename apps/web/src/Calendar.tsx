@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, type Appointment, type Company, type Me, type Service, type Staff } from './api';
 import { fmtDay, fmtTime } from './dates';
 import { calendarLink } from './calendarLink';
+import { money } from './money';
 import { Empty, PageHeader, toast } from './ui';
 import { useWords } from './words';
 
@@ -38,11 +39,25 @@ export function Calendar({ me, company, date }: { me: Me; company: Company; date
   const [picked, setPicked] = useState<Appointment>();
   const [booking, setBooking] = useState(0); // a new form each time the panel opens
 
-  async function setStatus(a: Appointment, status: 'no_show' | 'booked' | 'done') {
+  async function setStatus(a: Appointment, status: 'no_show' | 'booked' | 'done' | 'cancelled') {
+    const deposit = a.deposit_status === 'paid' ? money(a.deposit) : '';
+    if (status === 'cancelled' && !confirm(`Cancel ${a.customer_name}'s visit?${deposit && ` Their ${deposit} deposit goes back to their card.`} Ledger doesn't tell them, so let them know.`)) return;
     visit.current?.close();
     try {
       await api(`/appointments/${a.id}/status`, { status });
-      toast({ no_show: `${a.customer_name} marked as a no-show.`, booked: `${a.customer_name} is booked again.`, done: `${a.customer_name} is done; they can add a tip in the app.` }[status]);
+      toast({ no_show: `${a.customer_name} marked as a no-show.${deposit && ` You keep the ${deposit} deposit.`}`, cancelled: `${a.customer_name}'s visit is cancelled.${deposit && ` ${deposit} refunded.`}`, booked: `${a.customer_name} is booked again.`, done: `${a.customer_name} is done; they can add a tip in the app.` }[status]);
+      load();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  async function giveBack(a: Appointment) {
+    if (!confirm(`Refund ${a.customer_name}'s ${money(a.deposit)} deposit?`)) return;
+    visit.current?.close();
+    try {
+      await api(`/sales/${a.deposit_sale_id}/refund`, {});
+      toast(`${money(a.deposit)} refunded to ${a.customer_name}.`);
       load();
     } catch (err) {
       setError((err as Error).message);
@@ -105,6 +120,18 @@ export function Calendar({ me, company, date }: { me: Me; company: Company; date
             <a className="button" href={`tel:${picked.phone.replace(/[^\d+]/g, '')}`}>
               Call {picked.phone}
             </a>
+            {picked.deposit_status && (
+              <p className="muted">
+                {
+                  {
+                    due: `Waiting for their ${money(picked.deposit)} deposit. The time is let go if they don't pay it within 30 minutes of booking.`,
+                    paid: picked.status === 'done' ? `Their ${money(picked.deposit)} deposit went toward the bill.` : `${money(picked.deposit)} deposit paid. It comes off the bill at checkout.`,
+                    kept: `You kept their ${money(picked.deposit)} deposit.`,
+                    refunded: 'Their deposit was refunded.',
+                  }[picked.deposit_status]
+                }
+              </p>
+            )}
             {picked.status === 'booked' &&
               (picked.prepaid ? (
                 <button className="button primary" onClick={() => setStatus(picked, 'done')}>
@@ -113,14 +140,24 @@ export function Calendar({ me, company, date }: { me: Me; company: Company; date
               ) : (
                 <a
                   className="button primary"
-                  href={`#/checkout?${new URLSearchParams({ staff: picked.staff_id, service: picked.service_id, customer: picked.customer_name, appointment: picked.id })}`}
+                  href={`#/checkout?${new URLSearchParams({ staff: picked.staff_id, service: picked.service_id, customer: picked.customer_name, appointment: picked.id, ...(picked.deposit_status === 'paid' && { deposit: picked.deposit }) })}`}
                 >
                   Check out
                 </a>
               ))}
             {picked.status === 'booked' && (
               <button className="button" onClick={() => setStatus(picked, 'no_show')}>
-                Mark as a no-show
+                Mark as a no-show{picked.deposit_status === 'paid' && `, keep ${money(picked.deposit)}`}
+              </button>
+            )}
+            {picked.status === 'booked' && !picked.prepaid && (
+              <button className="button" onClick={() => setStatus(picked, 'cancelled')}>
+                Cancel this visit{picked.deposit_status === 'paid' && `, refund ${money(picked.deposit)}`}
+              </button>
+            )}
+            {picked.deposit_status === 'kept' && me.role !== 'barber' && (
+              <button className="button" onClick={() => giveBack(picked)}>
+                Refund their deposit
               </button>
             )}
             {picked.status === 'done' && <p className="muted">Paid.</p>}
@@ -161,7 +198,7 @@ export function Calendar({ me, company, date }: { me: Me; company: Company; date
                 {appts
                   ?.filter((a) => a.staff_id === s.id)
                   .map((a) => {
-                    const status = a.status === 'done' ? 'Paid' : a.status === 'no_show' ? 'No-show' : a.prepaid ? 'Prepaid' : '';
+                    const status = a.status === 'done' ? 'Paid' : a.status === 'no_show' ? 'No-show' : a.prepaid ? 'Prepaid' : a.deposit_status === 'due' ? 'Deposit due' : a.deposit_status === 'paid' ? 'Deposit paid' : '';
                     return (
                       <button
                         key={a.id}
@@ -171,7 +208,7 @@ export function Calendar({ me, company, date }: { me: Me; company: Company; date
                       >
                         <strong className="appt-line">{a.customer_name}</strong>
                         <span className="appt-line">{fmtTime(a.start)}</span>
-                        <span className="appt-line muted">{status ? <span className={`pill ${a.status === 'no_show' ? 'reversed' : 'posted'}`}>{status}</span> : a.service}</span>
+                        <span className="appt-line muted">{status ? <span className={`pill ${a.status === 'no_show' ? 'reversed' : a.deposit_status === 'due' ? 'draft' : 'posted'}`}>{status}</span> : a.service}</span>
                       </button>
                     );
                   })}

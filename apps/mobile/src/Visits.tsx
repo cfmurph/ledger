@@ -1,4 +1,4 @@
-import { tipFor, type PayStart, type Receipt, type SaleRow, type Visit } from '@ledger/customer-api';
+import { cancelNote, losesDeposit, tipFor, type PayStart, type Receipt, type SaleRow, type Visit } from '@ledger/customer-api';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { api } from './api';
@@ -20,15 +20,15 @@ export function Visits({ onMove, refreshKey }: { onMove: (v: Visit) => void; ref
   const cancel = (v: Visit) =>
     Alert.alert(
       'Cancel this visit?',
-      `${v.service} with ${v.barber}, ${fmtDay(v.date)} at ${v.time}${v.prepaid ? `\n\nYou'll get a full refund of ${money(v.prepay_total!)}.` : ''}`,
+      `${v.service} with ${v.barber}, ${fmtDay(v.date)} at ${v.time}\n\n${cancelNote(v, money)}`.trim(),
       [
         { text: 'Keep it', style: 'cancel' },
-        { text: 'Cancel visit', style: 'destructive', onPress: () => api.cancel(v.id).then(load, (e: Error) => setError(e.message)) },
+        { text: 'Cancel visit', style: 'destructive', onPress: () => api.cancel(v.id, losesDeposit(v)).then(load, (e: Error) => load().then(() => setError(e.message))) },
       ],
     );
-  async function prepay(v: Visit) {
+  async function pay(v: Visit) {
     try {
-      if (await payWithSheet(await api.prepay(v.id), v.shop)) load();
+      if (await payWithSheet(await (v.deposit_status === 'due' ? api.deposit(v.id) : api.prepay(v.id)), v.shop)) load();
     } catch (err) {
       setError((err as Error).message);
     }
@@ -48,11 +48,12 @@ export function Visits({ onMove, refreshKey }: { onMove: (v: Visit) => void; ref
           <Title>Your bill at {b.shop}</Title>
           <Muted>
             {fmtDay(b.date)} · {b.barber} · {money(b.subtotal)} + GST {money(b.tax)}
+            {Number(b.deposit) > 0 && `, less your ${money(b.deposit)} deposit`}
           </Muted>
           {paying === b.id ? (
             <TipAndPay
               base={b.subtotal}
-              owed={(Number(b.subtotal) + Number(b.tax)).toFixed(2)}
+              owed={(Number(b.subtotal) + Number(b.tax) - Number(b.deposit)).toFixed(2)}
               shop={b.shop}
               start={(tip) => api.pay(b.id, tip)}
               onPaid={() => (setPaying(undefined), load())}
@@ -89,12 +90,14 @@ export function Visits({ onMove, refreshKey }: { onMove: (v: Visit) => void; ref
               {v.service} with {v.barber} · {v.shop}
             </Muted>
             {v.prepaid && <Muted>Prepaid {money(v.prepay_total!)} · add a tip after your visit</Muted>}
+            {v.deposit_status === 'due' && <Muted>Not booked until you pay the {money(v.deposit)} deposit.</Muted>}
+            {v.deposit_status === 'paid' && <Muted>{money(v.deposit)} deposit paid · it comes off your bill</Muted>}
             {v.billed ? (
               <Muted>Checked out: your bill is above.</Muted>
             ) : (
               <View style={s.row}>
-                {!v.prepaid && <Button kind="primary" title="Pay now" onPress={() => prepay(v)} />}
-                <Button title="Move" onPress={() => onMove(v)} />
+                {v.deposit_status === 'due' ? <Button kind="primary" title="Pay deposit" onPress={() => pay(v)} /> : !v.prepaid && !v.deposit_status && <Button kind="primary" title="Pay now" onPress={() => pay(v)} />}
+                {v.deposit_status !== 'due' && <Button title="Move" onPress={() => onMove(v)} />}
                 <Button title="Cancel" onPress={() => cancel(v)} />
               </View>
             )}
@@ -108,6 +111,7 @@ export function Visits({ onMove, refreshKey }: { onMove: (v: Visit) => void; ref
         <Muted key={v.id}>
           {fmtDay(v.date)} · {v.service} with {v.barber} · {v.shop}
           {v.status === 'no_show' ? ' · missed' : ''}
+          {v.deposit_status === 'kept' ? ' · deposit kept' : ''}
         </Muted>
       ))}
     </ScrollView>
@@ -124,9 +128,11 @@ export function ReceiptLines({ r }: { r: Receipt }) {
   return (
     <View style={{ gap: 4 }}>
       {r.lines.map((l, i) => line(`${l.name}${l.qty > 1 ? ` × ${l.qty}` : ''}`, l.amount, false, `line${i}`))}
+      {r.kind === 'deposit' && line('Deposit', r.subtotal)}
       {line(`GST${r.gst_number ? ` (${r.gst_number})` : ''}`, r.tax)}
       {line('Tip', r.tip)}
       {line('Total', r.total, true)}
+      {Number(r.deposit) > 0 && line('Deposit paid when booking', `-${r.deposit}`)}
     </View>
   );
 }

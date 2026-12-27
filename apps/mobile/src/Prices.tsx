@@ -48,7 +48,7 @@ export function Prices({ refreshKey }: { refreshKey: number }) {
         <Card key={x.id}>
           <Button
             kind="link"
-            title={`${fmtDay(x.date)} · ${x.shop} · ${money(x.total)}${x.kind === 'prepay' ? ' · prepaid' : x.kind === 'tip' ? ' · tip' : ''}${x.status === 'refunded' ? ' · refunded' : ''}`}
+            title={`${fmtDay(x.date)} · ${x.shop} · ${money(x.total)}${x.kind === 'prepay' ? ' · prepaid' : x.kind === 'tip' ? ' · tip' : x.kind === 'deposit' ? (x.kept ? ' · deposit, kept by the shop' : ' · deposit') : ''}${x.status === 'refunded' ? ' · refunded' : ''}`}
             onPress={() => (open?.id === x.id ? setOpen(undefined) : api.receipt(x.id).then(setOpen, (e: Error) => setError(e.message)))}
           />
           {open?.id === x.id && <ReceiptLines r={open} />}
