@@ -1,0 +1,360 @@
+[
+ {
+  "name": "services-no-stripe",
+  "size": "phone",
+  "pageWidth": 390,
+  "viewport": 390,
+  "alerts": "",
+  "axe": []
+ },
+ {
+  "name": "services",
+  "size": "phone",
+  "pageWidth": 390,
+  "viewport": 390,
+  "alerts": "",
+  "axe": []
+ },
+ {
+  "name": "service-edit",
+  "size": "phone",
+  "pageWidth": 390,
+  "viewport": 390,
+  "alerts": "",
+  "axe": []
+ },
+ {
+  "name": "settings",
+  "size": "phone",
+  "pageWidth": 390,
+  "viewport": 390,
+  "alerts": "",
+  "axe": []
+ },
+ {
+  "status": 401,
+  "url": "http://127.0.0.1:5173/api/customer/me"
+ },
+ {
+  "status": 401,
+  "url": "http://127.0.0.1:5173/api/customer/me"
+ },
+ {
+  "name": "book-services",
+  "size": "phone",
+  "pageWidth": 390,
+  "viewport": 390,
+  "alerts": "",
+  "axe": []
+ },
+ {
+  "name": "book-details",
+  "size": "phone",
+  "pageWidth": 390,
+  "viewport": 390,
+  "alerts": "",
+  "axe": []
+ },
+ {
+  "name": "book-deposit",
+  "size": "phone",
+  "pageWidth": 390,
+  "viewport": 390,
+  "alerts": "",
+  "axe": []
+ },
+ {
+  "name": "calendar-due",
+  "size": "phone",
+  "pageWidth": 390,
+  "viewport": 390,
+  "alerts": "",
+  "axe": []
+ },
+ {
+  "name": "book-done",
+  "size": "phone",
+  "pageWidth": 390,
+  "viewport": 390,
+  "alerts": "",
+  "axe": []
+ },
+ {
+  "name": "book-services",
+  "size": "phone",
+  "pageWidth": 390,
+  "viewport": 390,
+  "alerts": "",
+  "axe": []
+ },
+ {
+  "name": "book-deposit-late",
+  "size": "phone",
+  "pageWidth": 390,
+  "viewport": 390,
+  "alerts": "",
+  "axe": []
+ },
+ {
+  "name": "visits-due",
+  "size": "phone",
+  "pageWidth": 390,
+  "viewport": 390,
+  "alerts": "",
+  "axe": []
+ },
+ {
+  "name": "visits-paid",
+  "size": "phone",
+  "pageWidth": 390,
+  "viewport": 390,
+  "alerts": "",
+  "axe": []
+ },
+ {
+  "name": "calendar-paid",
+  "size": "phone",
+  "pageWidth": 390,
+  "viewport": 390,
+  "alerts": "",
+  "axe": []
+ },
+ {
+  "name": "visit-paid",
+  "size": "phone",
+  "pageWidth": 390,
+  "viewport": 390,
+  "alerts": "",
+  "axe": []
+ },
+ {
+  "name": "checkout",
+  "size": "phone",
+  "pageWidth": 390,
+  "viewport": 390,
+  "alerts": "",
+  "axe": []
+ },
+ {
+  "name": "no-show-toast",
+  "size": "phone",
+  "pageWidth": 390,
+  "viewport": 390,
+  "alerts": "",
+  "axe": [
+   "color-contrast: <span class=\"pill reversed\">No-show</span>"
+  ]
+ },
+ {
+  "name": "visit-kept",
+  "size": "phone",
+  "pageWidth": 390,
+  "viewport": 390,
+  "alerts": "",
+  "axe": []
+ },
+ {
+  "name": "books",
+  "size": "phone",
+  "pageWidth": 390,
+  "viewport": 390,
+  "alerts": "",
+  "axe": []
+ },
+ {
+  "name": "visits-after",
+  "size": "phone",
+  "pageWidth": 390,
+  "viewport": 390,
+  "alerts": "",
+  "axe": []
+ },
+ {
+  "asked": "Cancel Skin fade on Thu, Dec 31 at 10:00 a.m.? You'll get your $20.00 deposit back."
+ },
+ {
+  "name": "visits-cancelled",
+  "size": "phone",
+  "pageWidth": 390,
+  "viewport": 390,
+  "alerts": "",
+  "axe": []
+ },
+ {
+  "name": "services",
+  "size": "desktop",
+  "pageWidth": 1280,
+  "viewport": 1280,
+  "alerts": "",
+  "axe": [
+   "empty-table-header: <th class=\"c-del\"></th>"
+  ]
+ },
+ {
+  "name": "service-edit",
+  "size": "desktop",
+  "pageWidth": 1280,
+  "viewport": 1280,
+  "alerts": "",
+  "axe": []
+ },
+ {
+  "name": "settings",
+  "size": "desktop",
+  "pageWidth": 1280,
+  "viewport": 1280,
+  "alerts": "",
+  "axe": []
+ },
+ {
+  "status": 401,
+  "url": "http://127.0.0.1:5173/api/customer/me"
+ },
+ {
+  "status": 401,
+  "url": "http://127.0.0.1:5173/api/customer/me"
+ },
+ {
+  "name": "book-services",
+  "size": "desktop",
+  "pageWidth": 1280,
+  "viewport": 1280,
+  "alerts": "",
+  "axe": []
+ },
+ {
+  "name": "book-details",
+  "size": "desktop",
+  "pageWidth": 1280,
+  "viewport": 1280,
+  "alerts": "",
+  "axe": []
+ },
+ {
+  "name": "book-deposit",
+  "size": "desktop",
+  "pageWidth": 1280,
+  "viewport": 1280,
+  "alerts": "",
+  "axe": []
+ },
+ {
+  "name": "calendar-due",
+  "size": "desktop",
+  "pageWidth": 1280,
+  "viewport": 1280,
+  "alerts": "",
+  "axe": []
+ },
+ {
+  "name": "book-done",
+  "size": "desktop",
+  "pageWidth": 1280,
+  "viewport": 1280,
+  "alerts": "",
+  "axe": []
+ },
+ {
+  "name": "book-services",
+  "size": "desktop",
+  "pageWidth": 1280,
+  "viewport": 1280,
+  "alerts": "",
+  "axe": []
+ },
+ {
+  "name": "book-deposit-late",
+  "size": "desktop",
+  "pageWidth": 1280,
+  "viewport": 1280,
+  "alerts": "",
+  "axe": []
+ },
+ {
+  "name": "visits-due",
+  "size": "desktop",
+  "pageWidth": 1280,
+  "viewport": 1280,
+  "alerts": "",
+  "axe": []
+ },
+ {
+  "name": "visits-paid",
+  "size": "desktop",
+  "pageWidth": 1280,
+  "viewport": 1280,
+  "alerts": "",
+  "axe": []
+ },
+ {
+  "name": "calendar-paid",
+  "size": "desktop",
+  "pageWidth": 1280,
+  "viewport": 1280,
+  "alerts": "",
+  "axe": []
+ },
+ {
+  "name": "visit-paid",
+  "size": "desktop",
+  "pageWidth": 1280,
+  "viewport": 1280,
+  "alerts": "",
+  "axe": []
+ },
+ {
+  "name": "checkout",
+  "size": "desktop",
+  "pageWidth": 1280,
+  "viewport": 1280,
+  "alerts": "",
+  "axe": [
+   "empty-table-header: <th class=\"c-del\"></th>"
+  ]
+ },
+ {
+  "name": "no-show-toast",
+  "size": "desktop",
+  "pageWidth": 1280,
+  "viewport": 1280,
+  "alerts": "",
+  "axe": [
+   "color-contrast: <span class=\"pill reversed\">No-show</span>"
+  ]
+ },
+ {
+  "name": "visit-kept",
+  "size": "desktop",
+  "pageWidth": 1280,
+  "viewport": 1280,
+  "alerts": "",
+  "axe": []
+ },
+ {
+  "name": "books",
+  "size": "desktop",
+  "pageWidth": 1280,
+  "viewport": 1280,
+  "alerts": "",
+  "axe": []
+ },
+ {
+  "name": "visits-after",
+  "size": "desktop",
+  "pageWidth": 1280,
+  "viewport": 1280,
+  "alerts": "",
+  "axe": []
+ },
+ {
+  "asked": "Cancel Skin fade on Thu, Dec 31 at 11:00 a.m.? You'll get your $20.00 deposit back."
+ },
+ {
+  "name": "visits-cancelled",
+  "size": "desktop",
+  "pageWidth": 1280,
+  "viewport": 1280,
+  "alerts": "",
+  "axe": []
+ }
+]
