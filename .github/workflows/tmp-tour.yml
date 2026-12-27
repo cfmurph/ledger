@@ -1,0 +1,23 @@
+name: Screen tour (temporary)
+on:
+  push:
+    branches: [tmp-screen-tour]
+permissions: { contents: write }
+jobs:
+  tour:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: corepack enable && pnpm install --frozen-lockfile
+        env: { COREPACK_ENABLE_DOWNLOAD_PROMPT: 0 }
+      - run: pnpm db:types; git diff --stat -- apps/api/src/db-types.ts && git diff -- apps/api/src/db-types.ts | grep '^[+-]' | head -40
+      - run: mkdir /tmp/t && cd /tmp/t && npm init -y >/dev/null && npm i playwright @axe-core/playwright >/dev/null && npx playwright install --with-deps chromium >/dev/null && cp $GITHUB_WORKSPACE/scripts/tour.mjs /tmp/t/
+      - run: node scripts/pglite.mjs memory:// 5436 "pnpm db:migrate && cd apps/web && node ../../scripts/with-api.mjs 3000 sh $GITHUB_WORKSPACE/scripts/tour.sh"
+      - if: always()
+        run: tail -20 /tmp/vite.log || true
+      - if: always()
+        run: |
+          mkdir /tmp/o && cp -r shots /tmp/o/ && cd /tmp/o && git init -q -b tmp-screen-tour-shots && git add . && git -c user.name=tour -c user.email=tour@users.noreply.github.com commit -qm "Temporary screenshots" && git push -qf https://x-access-token:${{ github.token }}@github.com/${{ github.repository }} tmp-screen-tour-shots
