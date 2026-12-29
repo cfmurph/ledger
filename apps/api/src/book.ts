@@ -5,9 +5,11 @@ import { customerOf, httpError, run } from './auth.js';
 import { isReadOnly } from './billing.js';
 import { db, withTenant } from './db.js';
 import type { DB } from './db-types.js';
+import { depositStatus, HOLD_MINUTES, keepDeposit, releaseHold, returnDeposit, unkeepDeposit } from './deposits.js';
 import { date, id } from './entries.js';
 import { notifyTip } from './notify.js';
 import { voidOpenSales } from './sales.js';
+import { onlinePayOn } from './stripe-client.js';
 import { textsOn } from './text.js';
 import { fromMinutes, slots, toMinutes } from './shop/slots.js';
 
@@ -78,8 +80,17 @@ const Booking = z.object({
 });
 type Slot = z.infer<typeof Booking>;
 
-/** Books a free time for a barber, inside the shop's transaction: customers in the app, staff for phone-ins, and moved visits. */
-export async function bookSlot(trx: Trx, b: Slot, customerId: string | null) {
+/** Shops can ask for a deposit once Stripe has approved them to take cards; until then their services book without one. */
+const asksDeposits = (t: { stripe_ready: boolean }) => t.stripe_ready && onlinePayOn();
+
+/** The deposit a visit carries, and how many hours before it a customer can still cancel and get it back. */
+type Terms = { deposit: string; cancel_hours: number };
+
+/**
+ * Books a free time for a barber, inside the shop's transaction: customers in the app, staff for phone-ins, and moved visits.
+ * `terms`: 'ask' holds the time until the service's deposit is paid; a moved visit brings its own, already paid.
+ */
+export async function bookSlot(trx: Trx, b: Slot, customerId: string | null, terms?: 'ask' | Terms) {
   await checkDay(trx, b.date);
   // Locking the barber serializes bookings for them: two customers racing for one slot can't both get it.
   const staff = await trx.selectFrom('staff').select(['id', 'name']).where('id', '=', b.staff_id).where('active', '=', true).forUpdate().executeTakeFirst();
@@ -87,6 +98,12 @@ export async function bookSlot(trx: Trx, b: Slot, customerId: string | null) {
   if (!staff || !service) throw httpError(404, 'barber or service not found');
   const free = (await freeSlots(trx, [staff.id], b.date, service.minutes)).get(staff.id)!;
   if (!free.includes(toMinutes(b.time))) throw httpError(409, 'that time was just taken; pick another');
+  let deposit: Terms = { deposit: '0', cancel_hours: 0 };
+  if (terms === 'ask') {
+    const t = await trx.selectFrom('tenants').select(['stripe_ready', 'cancel_hours']).executeTakeFirstOrThrow();
+    if (asksDeposits(t)) deposit = { deposit: service.deposit, cancel_hours: t.cancel_hours };
+  } else if (terms) deposit = { deposit: terms.deposit, cancel_hours: terms.cancel_hours };
+  const hold = terms === 'ask' && Number(deposit.deposit) > 0;
   const start = sql<string>`((${b.date}::date + ${b.time}::time) at time zone (select timezone from tenants))`;
   const row = await trx
     .insertInto('appointments')
@@ -100,30 +117,37 @@ export async function bookSlot(trx: Trx, b: Slot, customerId: string | null) {
       email: b.email || null,
       customer_id: customerId,
       text_ok: b.text_ok,
+      ...(Number(deposit.deposit) > 0 && deposit),
+      ...(hold && { hold_until: sql<string>`now() + make_interval(mins => ${HOLD_MINUTES})` }),
     })
     .returning(['id', 'starts_at'])
+    .returning(sql<boolean>`starts_at - make_interval(hours => cancel_hours) > now()`.as('refundable'))
     .executeTakeFirstOrThrow();
-  return { ...row, date: b.date, time: b.time, staff: staff.name, service: service.name };
+  const { refundable, ...made } = row;
+  return { ...made, ...(hold && { deposit: { amount: deposit.deposit, minutes: HOLD_MINUTES, cancel_hours: deposit.cancel_hours, refundable } }), date: b.date, time: b.time, staff: staff.name, service: service.name };
 }
 
 export function bookingRoutes(app: FastifyInstance) {
   app.get('/public/:slug', (req) => {
     const { slug } = z.object({ slug: z.string() }).parse(req.params);
-    return asShop(slug, async (trx) => ({
-      shop: await trx
-        .selectFrom('tenants')
-        .select(['name', 'timezone', 'text_reminders'])
-        .executeTakeFirstOrThrow()
-        .then(({ text_reminders, ...t }) => ({ ...t, texts: text_reminders && textsOn() })),
-      services: await trx.selectFrom('services').select(['id', 'name', 'minutes', 'price']).where('active', '=', true).orderBy('name').execute(),
-      staff: await trx
-        .selectFrom('staff')
-        .select(['id', 'name'])
-        .where('active', '=', true)
-        .where('id', 'in', (qb) => qb.selectFrom('staff_hours').select('staff_id'))
-        .orderBy('name')
-        .execute(),
-    }));
+    return asShop(slug, async (trx) => {
+      const deposits = asksDeposits(await trx.selectFrom('tenants').select('stripe_ready').executeTakeFirstOrThrow());
+      return {
+        shop: await trx
+          .selectFrom('tenants')
+          .select(['name', 'timezone', 'text_reminders', 'cancel_hours'])
+          .executeTakeFirstOrThrow()
+          .then(({ text_reminders, ...t }) => ({ ...t, texts: text_reminders && textsOn() })),
+        services: (await trx.selectFrom('services').select(['id', 'name', 'minutes', 'price', 'deposit']).where('active', '=', true).orderBy('name').execute()).map((s) => ({ ...s, deposit: deposits ? s.deposit : '0' })),
+        staff: await trx
+          .selectFrom('staff')
+          .select(['id', 'name'])
+          .where('active', '=', true)
+          .where('id', 'in', (qb) => qb.selectFrom('staff_hours').select('staff_id'))
+          .orderBy('name')
+          .execute(),
+      };
+    });
   });
 
   // Without a barber: each time goes to the first barber free then ("anyone").
@@ -151,7 +175,12 @@ export function bookingRoutes(app: FastifyInstance) {
     b.email ||= (await db.selectFrom('customers').select('email').where('id', '=', customerId).executeTakeFirstOrThrow()).email;
     const shop = await db.selectFrom('tenants').select('id').where('slug', '=', slug).executeTakeFirst();
     if (shop && (await isReadOnly(shop.id))) throw httpError(400, "this shop isn't taking bookings online right now; call them to book");
-    const appt = await asShop(slug, (trx) => bookSlot(trx, b, customerId));
+    // They went back to change something: let go of the time they were about to pay a deposit for, unless that's going through.
+    if (shop) {
+      const unpaid = await db.selectFrom('appointments').select('id').where('tenant_id', '=', shop.id).where('customer_id', '=', customerId).where('status', '=', 'booked').where('hold_until', 'is not', null).execute();
+      for (const a of unpaid) await releaseHold(shop.id, a.id).catch((err) => req.log.error(err));
+    }
+    const appt = await asShop(slug, (trx) => bookSlot(trx, b, customerId, 'ask'));
     await db
       .updateTable('customers')
       .set({ name: sql`coalesce(name, ${b.name})`, phone: sql`coalesce(phone, ${b.phone})` })
@@ -184,6 +213,9 @@ export function bookingRoutes(app: FastifyInstance) {
         const { rows } = await sql`
           select a.id, a.staff_id, a.service_id, a.status, a.customer_name, a.phone, a.email, a.sale_id,
                  exists (select 1 from sales where appointment_id = a.id and kind = 'prepay' and status = 'paid') as prepaid,
+                 a.deposit,
+                 ${depositStatus} as deposit_status,
+                 (select max(d.id) from sales d where d.appointment_id = a.id and d.kind = 'deposit' and d.status = 'paid') as deposit_sale_id,
                  sv.name as service, to_char(a.starts_at at time zone t.timezone, 'HH24:MI') as start,
                  to_char(a.ends_at at time zone t.timezone, 'HH24:MI') as end
           from appointments a join services sv on sv.id = a.service_id cross join tenants t
@@ -198,12 +230,18 @@ export function bookingRoutes(app: FastifyInstance) {
     );
   });
 
-  // Staff mark no-shows (and undo them), cancel, or mark a visit prepaid in the app done; other visits are done by checking them out.
+  // Staff mark no-shows (and undo them), which keeps the deposit; cancel, which gives it back, as it's the shop's doing;
+  // or mark a visit prepaid in the app done. Other visits are done by checking them out.
   app.post('/appointments/:id/status', async (req) => {
     const { id: apptId } = z.object({ id }).parse(req.params);
     const { status } = z.object({ status: z.enum(['no_show', 'cancelled', 'booked', 'done']) }).parse(req.body);
     const s = req.session!;
-    if (status === 'cancelled') await voidOpenSales(s.tenantId, `user:${s.userId}`, apptId, s.role === 'barber' ? (s.staffId ?? '0') : undefined);
+    if (status === 'cancelled' || status === 'no_show') {
+      const theirs = await run(req, (trx) => trx.selectFrom('appointments').select('id').where('id', '=', apptId).where('status', '<>', 'done').$if(s.role === 'barber', (qb) => qb.where('staff_id', '=', s.staffId ?? '0')).executeTakeFirst(), ['owner', 'barber']);
+      if (!theirs) throw httpError(404, `appointment ${apptId} not found or already checked out`);
+      await voidOpenSales(s.tenantId, `user:${s.userId}`, apptId);
+      if (status === 'cancelled') await returnDeposit(s.tenantId, `user:${s.userId}`, apptId);
+    }
     const row = await run(
       req,
       async (trx) => {
@@ -212,13 +250,15 @@ export function bookingRoutes(app: FastifyInstance) {
         if (status === 'cancelled' && prepay) throw httpError(400, 'this visit is prepaid; refund the sale first, or the customer can cancel it in the app for a refund');
         const row = await trx
           .updateTable('appointments')
-          .set({ status, ...(status === 'done' && { sale_id: prepay!.id }) })
+          .set({ status, hold_until: null, ...(status === 'done' && { sale_id: prepay!.id }) })
           .where('id', '=', apptId)
           .where('status', '<>', 'done')
           .$if(s.role === 'barber', (qb) => qb.where('staff_id', '=', s.staffId ?? '0'))
           .returning(['id', 'status', 'customer_id'])
           .executeTakeFirst();
         if (!row) throw httpError(404, `appointment ${apptId} not found or already checked out`);
+        if (status === 'no_show') await keepDeposit(trx, apptId);
+        if (status === 'booked') await unkeepDeposit(trx, apptId);
         return row;
       },
       ['owner', 'barber'],

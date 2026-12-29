@@ -17,7 +17,7 @@ export function Settings({ company, me, onSaved }: { company: Company; me: Me; o
     const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
     try {
       // A setting, not money: float percent → 5-place fraction is exact enough (8.25 → 0.08250).
-      await api('/settings', { name: f.name, timezone: f.timezone, salesTaxRate: (Number(f.tax) / 100).toFixed(5), gstNumber: f.gstNumber, gstPeriod: f.gstPeriod, payPeriodStart: f.payPeriodStart, shopType: f.shopType, ...(company.texts_available && { textReminders: !!f.textReminders }) }, 'PUT');
+      await api('/settings', { name: f.name, timezone: f.timezone, salesTaxRate: (Number(f.tax) / 100).toFixed(5), gstNumber: f.gstNumber, gstPeriod: f.gstPeriod, payPeriodStart: f.payPeriodStart, cancelHours: Number(f.cancelHours), shopType: f.shopType, ...(company.texts_available && { textReminders: !!f.textReminders }) }, 'PUT');
       setError('');
       toast('Settings saved.');
       onSaved();
@@ -69,6 +69,19 @@ export function Settings({ company, me, onSaved }: { company: Company; me: Me; o
             <input name="payPeriodStart" type="date" defaultValue={company.pay_period_start ?? ''} />
           </label>
           <p className="muted">The first day of any pay period; payday is the day after each period ends. Leave it empty to pay whenever you choose.</p>
+          <label className="field">
+            Give deposits back if a visit is cancelled
+            <select name="cancelHours" defaultValue={company.cancel_hours}>
+              {[...new Set([0, 2, 12, 24, 48, 72, company.cancel_hours])].sort((a, b) => a - b).map((h) => (
+                <option key={h} value={h}>
+                  {h ? `at least ${h} hours before` : 'any time before it starts'}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="muted">
+            After that, or if the customer doesn't show up, you keep the deposit. Visits already booked keep the terms they were booked on. Choose which <a href="#/services">services</a> need a deposit.
+          </p>
           {company.texts_available && (
             <label className="check">
               <input type="checkbox" name="textReminders" defaultChecked={company.text_reminders} /> Text a reminder the day before, to customers who say yes

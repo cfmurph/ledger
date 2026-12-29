@@ -40,12 +40,15 @@ export interface Accounts {
 }
 
 export interface Appointments {
+  cancel_hours: Generated<number>;
   cancel_token_hash: string | null;
   created_at: Generated<Timestamp>;
   customer_id: Int8 | null;
   customer_name: string;
+  deposit: Generated<Numeric>;
   email: string | null;
   ends_at: Timestamp;
+  hold_until: Timestamp | null;
   id: Generated<Int8>;
   phone: string;
   reminded_at: Timestamp | null;
@@ -327,8 +330,11 @@ export interface Sales {
   customer: string | null;
   customer_id: Int8 | null;
   date: string;
+  deposit: Generated<Numeric>;
+  deposit_sale_id: Int8 | null;
   entry_id: Int8 | null;
   id: Generated<Int8>;
+  kept_entry_id: Int8 | null;
   key: string | null;
   kind: Generated<string>;
   method: string;
@@ -350,6 +356,7 @@ export interface SchemaMigrations {
 
 export interface Services {
   active: Generated<boolean>;
+  deposit: Generated<Numeric>;
   id: Generated<Int8>;
   minutes: number;
   name: string;
@@ -405,6 +412,7 @@ export interface Tenants {
   billing_plan: string | null;
   billing_problem_since: Timestamp | null;
   billing_status: string | null;
+  cancel_hours: Generated<number>;
   gst_number: string | null;
   gst_period: Generated<string>;
   id: Generated<Int8>;

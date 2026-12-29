@@ -48,9 +48,9 @@ app.get('/public/_test/mail', (req) => mail.filter((m) => m.to === (req.query as
 /** What Stripe would tell us: the shop's newest card sale was paid (`debit`: by Interac), or refunded. */
 app.post('/public/_test/stripe', async (req) => {
   const { slug, type, debit } = req.body as { slug: string; type: string; debit?: boolean };
-  const sale = await db.selectFrom('sales').innerJoin('tenants', 'tenants.id', 'sales.tenant_id').select(['stripe_pi', 'sales.stripe_account_id', 'total']).where('slug', '=', slug).where('stripe_pi', 'is not', null).orderBy('sales.id', 'desc').executeTakeFirstOrThrow();
+  const sale = await db.selectFrom('sales').innerJoin('tenants', 'tenants.id', 'sales.tenant_id').select(['stripe_pi', 'sales.stripe_account_id', 'total', 'deposit']).where('slug', '=', slug).where('stripe_pi', 'is not', null).orderBy('sales.id', 'desc').executeTakeFirstOrThrow();
   if (debit) kind.set(sale.stripe_pi!, 'interac_present');
-  const cents = Math.round(Number(sale.total) * 100);
+  const cents = Math.round((Number(sale.total) - Number(sale.deposit)) * 100);
   const object = type === 'charge.refunded' ? { payment_intent: sale.stripe_pi, amount: cents, amount_refunded: cents } : { id: sale.stripe_pi, amount_received: cents };
   await handleEvent({ type, account: sale.stripe_account_id, data: { object } } as unknown as Parameters<typeof handleEvent>[0]);
   return {};

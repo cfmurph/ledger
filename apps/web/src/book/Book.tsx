@@ -1,11 +1,11 @@
-import type { Booked, Customer, ShopInfo, Slot, Visit } from '@ledger/customer-api';
+import { depositTerms, type Booked, type Customer, type PayStart, type ShopInfo, type Slot, type Visit } from '@ledger/customer-api';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { fmtDay, fmtTime } from '../dates';
 import { money } from '../money';
 import { Icon } from '../ui';
 import { Account } from './Account';
-import { Visits } from './Visits';
+import { CardForm, Visits } from './Visits';
 
 // A shop's booking link and QR code: book.html?shop=<slug> (older links: book.html#<slug>). With the app installed the
 // link opens the app on that shop; everyone else books here. Adding &visits=1 opens My visits (from emails).
@@ -22,7 +22,7 @@ const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'short' });
 
 type Details = { name: string; phone: string; text_ok: boolean };
 
-/** Customer booking: service → who → time → details → an emailed code the first time → booked. */
+/** Customer booking: service → who → time → details → an emailed code the first time → a deposit if the service needs one → booked. */
 export function Book() {
   const [info, setInfo] = useState<ShopInfo>();
   const [me, setMe] = useState<Customer | null>(); // null when signed out
@@ -147,6 +147,22 @@ export function Book() {
             </section>
           )
         )
+      ) : booked?.deposit ? (
+        <section className="card book-card">
+          <h2>Pay your deposit to book</h2>
+          <p>
+            {booked.service} with {booked.staff}
+            <br />
+            <strong>
+              {fmtDay(booked.date)} at {fmtTime(booked.time)}
+            </strong>
+          </p>
+          <p>
+            <strong>{money(booked.deposit.amount)} deposit.</strong> {depositTerms(booked.deposit.cancel_hours, !booked.deposit.refundable)}
+          </p>
+          <p className="muted">We're holding this time for {booked.deposit.minutes} minutes.</p>
+          <CardForm start={() => api<PayStart>(`/customer/appointments/${booked.id}/deposit`, {})} onPaid={() => setBooked({ ...booked, deposit: undefined })} />
+        </section>
       ) : booked ? (
         <section className="card book-card">
           <h2>You're booked</h2>
@@ -173,6 +189,7 @@ export function Book() {
                 <span>{s.name}</span>
                 <span className="muted">
                   {s.minutes} min · {money(s.price)}
+                  {Number(s.deposit) > 0 && ` · ${money(s.deposit)} deposit`}
                 </span>
               </button>
             ))}
@@ -234,7 +251,7 @@ export function Book() {
           {back(() => setDetails(undefined))}
           <h2>Confirm it's you</h2>
           {summary}
-          <EmailCode why="No password needed. We'll email you a code, and your booking is made once you enter it." onDone={() => loadMe().then(() => book(details))} />
+          <EmailCode why={`No password needed. We'll email you a code, and ${Number(service.deposit) > 0 ? 'you pay the deposit' : 'your booking is made'} once you enter it.`} onDone={() => loadMe().then(() => book(details))} />
         </section>
       ) : (
         <section className="card book-card">
@@ -263,9 +280,14 @@ export function Book() {
                 <input type="checkbox" name="text_ok" /> Text me a reminder the day before
               </label>
             )}
+            {Number(service.deposit) > 0 && (
+              <p>
+                <strong>{money(service.deposit)} deposit to book.</strong> {depositTerms(info.shop.cancel_hours)}
+              </p>
+            )}
             {me && <p className="muted">Booking as {me.email}</p>}
             <button className="button primary" disabled={busy || me === undefined}>
-              {me === null ? 'Continue' : 'Book it'}
+              {me === null ? 'Continue' : Number(service.deposit) > 0 ? 'Continue to deposit' : 'Book it'}
             </button>
           </form>
         </section>

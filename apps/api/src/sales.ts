@@ -6,7 +6,7 @@ import type { DB } from './db-types.js';
 import { createEntry, date, id } from './entries.js';
 import { withTenant } from './db.js';
 import { SHOP_ACCOUNTS, type ShopAccount } from './shop/accounts.js';
-import { commissionFor, fromUnits, nonZero, priceSale, saleEntry, toUnits, type Method, type Pay } from './shop/post.js';
+import { amountDue, commissionFor, fromUnits, nonZero, priceSale, saleEntry, toUnits, type Method, type Pay } from './shop/post.js';
 import type Stripe from 'stripe';
 import { on, stripe } from './stripe-client.js';
 
@@ -118,10 +118,14 @@ export async function createSale(trx: Trx, b: z.infer<typeof SaleBody>, s: Pick<
     if (prepaid) throw httpError(400, 'this visit is already prepaid in the app; mark it done on the calendar');
     customerId = booked.customer_id; // the receipt shows up in the customer's account
   }
+  // A deposit paid when booking comes off this bill, unless the shop has already kept it.
+  const held = b.appointment_id && kind === 'sale' ? await trx.selectFrom('sales').select(['id', 'total']).where('appointment_id', '=', b.appointment_id).where('kind', '=', 'deposit').where('status', '=', 'paid').where('kept_entry_id', 'is', null).executeTakeFirst() : undefined;
+  if (held && toUnits(held.total) > toUnits(totals.total)) throw httpError(400, `this comes to less than the $${Number(held.total).toFixed(2)} deposit; refund the deposit on the calendar, then check out`);
+  if (b.appointment_id) await trx.updateTable('appointments').set({ hold_until: null }).where('id', '=', b.appointment_id).execute(); // they came: don't let the time go
 
   const sale = await trx
     .insertInto('sales')
-    .values({ ...totals, date: await shopToday(trx), staff_id: staffId, customer: b.customer || null, method: b.method, appointment_id: b.appointment_id ?? null, customer_id: customerId, kind, key: b.key ?? null })
+    .values({ ...totals, date: await shopToday(trx), staff_id: staffId, customer: b.customer || null, method: b.method, appointment_id: b.appointment_id ?? null, customer_id: customerId, kind, key: b.key ?? null, ...(held && { deposit: held.total, deposit_sale_id: held.id }) })
     .returningAll()
     .executeTakeFirstOrThrow();
   await trx.insertInto('sale_lines').values(lines.map((l) => ({ ...l, sale_id: sale.id }))).execute();
@@ -144,7 +148,11 @@ async function voidSale(tenantId: string, actor: string, s: OpenSale) {
       throw httpError(409, "the card payment couldn't be cancelled; it may be going through, so check again in a minute");
     }
   }
-  await withTenant(tenantId, actor, (trx) => trx.updateTable('sales').set({ status: 'void' }).where('id', '=', s.id).where('status', '=', 'open').execute());
+  const { numUpdatedRows } = await withTenant(tenantId, actor, (trx) =>
+    trx.updateTable('sales').set({ status: 'void' }).where('id', '=', s.id).where('status', '=', 'open').where('stripe_pi', 'is not distinct from', s.stripe_pi).executeTakeFirst(),
+  );
+  // Paid, or a payment was started, since it was read: calling it off now would leave that payment live.
+  if (!numUpdatedRows) throw httpError(409, 'the customer is paying this right now; check again in a minute');
 }
 
 /** Calls off a visit's unfinished payments, before it's rung up again or cancelled. `staffId`: only if the visit is theirs. */
@@ -162,11 +170,25 @@ export async function voidOpenSales(tenantId: string, actor: string, apptId: str
   for (const s of open) await voidSale(tenantId, actor, s);
 }
 
+/** A deposit has been paid: it's the customer's money until their visit, so there's no income or GST yet (Excise Tax Act, s. 168(9)). */
+async function completeDeposit(trx: Trx, sale: { id: string; customer: string | null; total: string; appointment_id: string | null }) {
+  const acct = await shopAccounts(trx);
+  const today = await shopToday(trx);
+  const entry = await createEntry(
+    trx,
+    { date: today, memo: `Deposit #${sale.id}${sale.customer ? ` · ${sale.customer}` : ''}`, externalId: `sale:${sale.id}`, source: 'shop', lines: [{ accountId: acct.stripe, amount: sale.total, description: 'Deposit (card)' }, { accountId: acct.deposits, amount: `-${sale.total}` }] },
+    true,
+  );
+  await trx.updateTable('appointments').set({ hold_until: null }).where('id', '=', sale.appointment_id!).execute(); // the time is theirs
+  return trx.updateTable('sales').set({ status: 'paid', date: today, entry_id: entry.id }).where('id', '=', sale.id).returningAll().executeTakeFirstOrThrow();
+}
+
 /** Marks an open sale paid, today: posts its journal entry and takes products out of stock. A paid sale is left alone. */
 export async function completeSale(trx: Trx, saleId: string) {
   const sale = await trx.selectFrom('sales').selectAll().where('id', '=', saleId).forUpdate().executeTakeFirst();
   if (!sale) throw httpError(404, `sale ${saleId} not found`);
   if (sale.status !== 'open') return sale;
+  if (sale.kind === 'deposit') return completeDeposit(trx, sale);
   const lines = await trx.selectFrom('sale_lines').selectAll().where('sale_id', '=', saleId).orderBy('id').execute();
   // Locking the barber: two of their sales paid at once can't both use the room left under the shop's cap.
   const staff = await trx.selectFrom('staff').selectAll().where('id', '=', sale.staff_id).forUpdate().executeTakeFirstOrThrow();
@@ -243,9 +265,27 @@ export async function refundSale(trx: Trx, saleId: string) {
   if (sale.status !== 'paid' || !sale.entry_id) throw httpError(400, `sale ${saleId} isn't paid`);
   const today = await shopToday(trx);
   const { rows } = await sql<{ id: string }>`select reverse_entry(${sale.entry_id}, ${today}::date) as id`.execute(trx);
+  // shortcut: a deposit refunded from Stripe's own dashboard after it went toward a bill leaves Customer deposits owing; fix that with a journal entry.
+  if (sale.kept_entry_id) await sql`select reverse_entry(${sale.kept_entry_id}, ${today}::date)`.execute(trx); // a kept deposit, given back after all
+  if (sale.kind === 'deposit') await trx.updateTable('appointments').set({ deposit: '0' }).where('id', '=', sale.appointment_id!).where('status', '=', 'booked').execute(); // the visit goes on without one
   const lines = await trx.selectFrom('sale_lines').selectAll().where('sale_id', '=', saleId).where('product_id', 'is not', null).execute();
   for (const l of lines) await addStock(trx, { productId: l.product_id!, qty: l.qty, unitCost: l.unit_cost!, kind: 'refund', date: today, saleId });
   return trx.updateTable('sales').set({ status: 'refunded', refund_entry_id: rows[0].id }).where('id', '=', saleId).returningAll().executeTakeFirstOrThrow();
+}
+
+/**
+ * Refunds a paid sale: a card one at Stripe first (once, by idempotency key), then in the books. Stripe's charge.refunded webhook is then a no-op.
+ * A deposit that went toward it goes back too. An Interac debit answers 'waiting', and finishes by webhook once the card is on the reader.
+ */
+export async function refundPaid(tenantId: string, actor: string, saleId: string): Promise<{ id: string; status: string }> {
+  const { sale, reader } = await withTenant(tenantId, actor, async (trx) => ({
+    sale: await trx.selectFrom('sales').select(['id', 'tenant_id', 'status', 'stripe_pi', 'stripe_account_id', 'deposit_sale_id']).where('id', '=', saleId).executeTakeFirst(),
+    reader: (await trx.selectFrom('tenants').select('stripe_reader_id').executeTakeFirstOrThrow()).stripe_reader_id,
+  }));
+  if (sale?.status === 'paid' && sale.stripe_pi && (await refundAtStripe({ ...sale, stripe_pi: sale.stripe_pi }, reader))) return { id: saleId, status: 'waiting' };
+  const done = await withTenant(tenantId, actor, (trx) => refundSale(trx, saleId));
+  if (sale?.deposit_sale_id) await refundPaid(tenantId, actor, sale.deposit_sale_id);
+  return done;
 }
 
 const saleWithLines = async (trx: Trx, sale: { id: string }) => ({
@@ -268,7 +308,7 @@ export function salesRoutes(app: FastifyInstance) {
       req,
       async (trx) => {
         const made = await createSale(trx, b, s);
-        return saleWithLines(trx, b.method !== 'card' ? await completeSale(trx, made.id) : made);
+        return saleWithLines(trx, b.method !== 'card' || toUnits(amountDue(made)) === 0n ? await completeSale(trx, made.id) : made);
       },
       ['owner', 'barber'],
     );
@@ -319,15 +359,13 @@ export function salesRoutes(app: FastifyInstance) {
     return { id: saleId, status: 'void' };
   });
 
-  // A card sale is refunded at Stripe first (once, by idempotency key), then in the books. Stripe's charge.refunded webhook is then a no-op.
   app.post('/sales/:id/refund', async (req) => {
     const { id: saleId } = IdParams.parse(req.params);
-    const sale = await run(req, (trx) => trx.selectFrom('sales').select(['tenant_id', 'status', 'stripe_pi', 'stripe_account_id']).where('id', '=', saleId).executeTakeFirst());
-    if (sale?.status === 'paid' && sale.stripe_pi) {
-      const { stripe_reader_id } = await run(req, (trx) => trx.selectFrom('tenants').select('stripe_reader_id').executeTakeFirstOrThrow());
-      if (await refundAtStripe({ ...sale, id: saleId, stripe_pi: sale.stripe_pi }, stripe_reader_id)) return { id: saleId, status: 'waiting' }; // for the card, on the reader
-    }
-    return run(req, (trx) => refundSale(trx, saleId));
+    await run(req, async (trx) => {
+      const used = await trx.selectFrom('sales').select('id').where('deposit_sale_id', '=', saleId).where('status', '=', 'paid').executeTakeFirst();
+      if (used) throw httpError(400, `this deposit went toward sale #${used.id}; refund that sale instead`);
+    });
+    return refundPaid(req.session!.tenantId, `user:${req.session!.userId}`, saleId);
   });
 
   app.post('/products/:id/receive', async (req, reply) => {

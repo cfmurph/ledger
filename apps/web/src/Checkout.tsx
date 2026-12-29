@@ -8,7 +8,7 @@ type Item = { key: string; service_id?: string; product_id?: string; name: strin
 const tipPresets = ['0', '15', '20', '25'];
 
 /** Ring up services and products for one barber, add a tip, take payment. */
-export function Checkout({ me, company, prefill }: { me: Me; company: Company; prefill?: { staff?: string; service?: string; customer?: string; appointment?: string } }) {
+export function Checkout({ me, company, prefill }: { me: Me; company: Company; prefill?: { staff?: string; service?: string; customer?: string; appointment?: string; deposit?: string } }) {
   const { worker, Worker } = useWords();
   const [staff, setStaff] = useState<Staff[]>([]);
   const [services, setServices] = useState<Service[]>([]);
@@ -51,7 +51,7 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
     const t = setInterval(async () => {
       const s = await api<Sale>(`/sales/${waiting.id}`).catch(() => undefined);
       if (s?.status === 'paid') {
-        toast(`Sale #${s.id}: ${money(s.total)} paid by card.`);
+        toast(`Sale #${s.id}: ${money(sum([s.total, `-${s.deposit}`]))} paid by card.`);
         setWaiting(undefined);
         setOnPhone(false);
         done();
@@ -93,6 +93,9 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
   const tip = tipPct === 'custom' ? customTip.trim() || '0' : timesRate(subtotal, String(Number(tipPct) / 100));
   const tipValid = (toUnits(tip) ?? -1n) >= 0n;
   const total = sum([subtotal, tax, tipValid ? tip : '0']);
+  const deposit = cart.length && prefill?.deposit ? prefill.deposit : '0'; // paid when they booked
+  const due = sum([total, `-${deposit}`]);
+  const covered = cart.length > 0 && toUnits(due) === 0n;
 
   async function pay(method: 'cash' | 'etransfer' | 'card' | 'phone') {
     setBusy(true);
@@ -108,18 +111,18 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
       const same = method + JSON.stringify(body);
       if (attempt.current.sale !== same) attempt.current = { sale: same, key: newKey() };
       const sale = await api<Sale>('/sales', { ...body, key: attempt.current.key });
-      if (method === 'phone') {
+      if (method === 'phone' && !covered) {
         await api(`/sales/${sale.id}/send-to-phone`, {});
         setOnPhone(true);
         setWaiting(sale);
         return;
       }
-      if (method === 'card') {
+      if (method === 'card' && !covered) {
         await api(`/sales/${sale.id}/charge`, {});
         setWaiting(sale);
         return;
       }
-      toast(`Sale #${sale.id}: ${money(sale.total)} paid ${method === 'cash' ? 'in cash' : 'by e-transfer'}.`);
+      toast(`Sale #${sale.id}: ${covered ? 'paid by their deposit' : `${money(due)} paid ${method === 'cash' ? 'in cash' : 'by e-transfer'}`}.`);
       done();
     } catch (err) {
       setError((err as Error).message);
@@ -142,7 +145,7 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
   }
 
   async function refund(s: Sale) {
-    if (!confirm(`Refund sale #${s.id} (${money(s.total)})? Its products go back in stock.`)) return;
+    if (!confirm(s.kind === 'deposit' ? `Refund this ${money(s.total)} deposit?` : `Refund sale #${s.id} (${money(s.total)})? Its products go back in stock.${s.deposit_sale_id ? ` That includes their ${money(s.deposit)} deposit, which goes back to their card.` : ''}`)) return;
     try {
       const r = await api<{ status: string }>(`/sales/${s.id}/refund`, {});
       if (r.status === 'waiting') return setRefunding(s);
@@ -187,7 +190,7 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
           </section>
           {cart.length > 0 && (
             <button className="button primary cart-bar" onClick={() => ticket.current?.scrollIntoView({ behavior: 'smooth' })}>
-              {cart.reduce((n, i) => n + i.qty, 0)} in this sale · {money(total)} <span>Take payment</span>
+              {cart.reduce((n, i) => n + i.qty, 0)} in this sale · {money(due)} <span>Take payment</span>
             </button>
           )}
         </div>
@@ -257,8 +260,14 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
             <dd>{money(tax)}</dd>
             <dt>Tip</dt>
             <dd>{tipValid ? money(tip) : '—'}</dd>
-            <dt className="total">Total</dt>
-            <dd className="total">{money(total)}</dd>
+            {toUnits(deposit) !== 0n && (
+              <>
+                <dt>Deposit paid</dt>
+                <dd>{money(`-${deposit}`)}</dd>
+              </>
+            )}
+            <dt className="total">{toUnits(deposit) !== 0n ? 'Left to pay' : 'Total'}</dt>
+            <dd className="total">{money(due)}</dd>
           </dl>
           {waiting ? (
             <div className="waiting" role="status">
@@ -269,7 +278,7 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
                 </>
               ) : (
                 <>
-                  <strong>Waiting for the card… {money(waiting.total)}</strong>
+                  <strong>Waiting for the card… {money(sum([waiting.total, `-${waiting.deposit}`]))}</strong>
                   <span className="muted">Ask the customer to tap, insert or swipe on the reader.</span>
                 </>
               )}
@@ -286,6 +295,10 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
                 Cancel this payment
               </button>
             </div>
+          ) : covered ? (
+            <button className="button primary" disabled={busy || (owner && !barber)} onClick={() => pay('card')}>
+              Finish: paid by their deposit
+            </button>
           ) : (
             <div className="row pay-buttons">
               {cart.length > 0 && owner && !barber && <p className="muted">Choose a {worker} above to take payment.</p>}
@@ -365,7 +378,7 @@ export function Checkout({ me, company, prefill }: { me: Me; company: Company; p
                     #{s.id} {s.customer && <span className="muted">· {s.customer}</span>}
                   </td>
                   <td data-label={Worker}>{s.staff_name}</td>
-                  <td className="muted" data-label="Items">{s.lines.map((l) => (l.qty > 1 ? `${l.qty} × ${l.name}` : l.name)).join(', ')}</td>
+                  <td className="muted" data-label="Items">{s.kind === 'deposit' ? `Deposit${s.kept_entry_id ? ' (kept)' : ''}` : s.lines.map((l) => (l.qty > 1 ? `${l.qty} × ${l.name}` : l.name)).join(', ')}</td>
                   <td data-label="Paid">
                     <span className={`pill ${s.status === 'paid' ? 'posted' : 'draft'}`}>{s.status === 'paid' ? { cash: 'Cash', etransfer: 'E-transfer', card: 'Debit/credit' }[s.method] : s.status}</span>
                   </td>

@@ -168,3 +168,56 @@ it('offers a move on the other shop’s own page, and says when a service is gon
   await see('try again soon');
   await visit('/');
 });
+
+it('holds a time for a deposit, pays it, and says what cancelling costs', async () => {
+  const s = await newShop({ cancelHours: 48 });
+  await connectCards();
+  await call('PUT', `/services/${s.cut}`, { name: 'Skin fade', minutes: 30, price: '40', deposit: '20' });
+  const pat = await newCustomer();
+  signOut();
+  await call('POST', '/customer/code', { email: pat.email });
+  await vi.waitFor(async () => call('POST', '/customer/verify', { email: pat.email, code: await codeFor(pat.email), web: true }));
+  Object.assign(window, { Stripe: () => ({ elements: () => ({ create: () => ({ mount() {} }) }), confirmPayment: async () => (await stripeSays(s.slug, 'payment_intent.succeeded'), {}) }) });
+
+  await open(`?shop=${s.slug}`);
+  await see('$20.00 deposit');
+  await press(/^Skin fade/);
+  await press('Ana');
+  await fill('Or pick a later day', dayFrom(5));
+  await press(/^10:00/);
+  await see('Cancel at least 2 days before and you get it back');
+  await fill('Name', 'Pat Lee');
+  await fill('Phone', '403-555-0142');
+  await press('Continue to deposit');
+  await see('Pay your deposit to book');
+  await see("We're holding this time for 30 minutes.");
+  await press('My visits'); // they wander off, and come back to it
+  await see('not booked until the deposit is paid');
+  await press('Pay deposit');
+  await press('Pay $20.00');
+  await see('$20.00 deposit paid');
+  let asked = '';
+  vi.stubGlobal('confirm', (text: string) => ((asked = text), true));
+  await press('Cancel');
+  await see('No upcoming visits.');
+  expect(asked).toContain("You'll get your $20.00 deposit back.");
+
+  // Tomorrow is inside the 48 hours.
+  await press('Book');
+  await press(/^Skin fade/);
+  await press('Ana');
+  await fill('Or pick a later day', dayFrom(1));
+  await press(/^11:00/);
+  await press('Continue to deposit');
+  await see('so the shop keeps the deposit if you cancel or miss it');
+  await press('Pay $20.00');
+  await see("You're booked");
+  await press('See my visits');
+  await press('Cancel');
+  await see('No upcoming visits.');
+  expect(asked).toContain('so the shop keeps your $20.00 deposit');
+  await see('deposit, kept by the shop');
+  await press(/^Receipt for \$20\.00/);
+  await see('Deposit$19.05GST (123456789RT0001)$0.95');
+  vi.stubGlobal('confirm', () => true);
+});

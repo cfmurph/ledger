@@ -34,7 +34,7 @@ export async function renterT4s(trx: Trx, year: number) {
     select s.name, array_agg(distinct m.month order by m.month) as months
     from staff s
     join (
-      select staff_id, to_char(${saturday(sql`date`)}, 'YYYY-MM') as month from sales where status = 'paid'
+      select staff_id, to_char(${saturday(sql`date`)}, 'YYYY-MM') as month from sales where status = 'paid' and kind <> 'deposit'
       union select split_part(external_id, ':', 2)::bigint, split_part(external_id, ':', 3) from journal_entries where external_id like 'rent:%'
     ) m on m.staff_id = s.id
     where s.pay_type = 'booth_rent' and s.ei_applies and left(m.month, 4) = ${String(year)} and m.month <= ${done}
@@ -55,13 +55,17 @@ export function renterEiRoutes(app: FastifyInstance) {
       const staff = await trx.selectFrom('staff').select(['id', 'name', 'active']).where('pay_type', '=', 'booth_rent').where('ei_applies', '=', true).orderBy('name').execute();
       const { rows: worked } = await sql<{ staff_id: string; week: string; days: number }>`
         select staff_id, ${saturday(sql`day`)}::text as week, count(distinct day)::int as days from (
-          select staff_id, date as day from sales where status in ('paid', 'refunded')
+          select staff_id, date as day from sales where status in ('paid', 'refunded') and kind <> 'deposit'
           union select a.staff_id, (a.starts_at at time zone t.timezone)::date from appointments a join tenants t on t.id = a.tenant_id where a.status = 'done'
         ) d where day between ${from} and ${to} group by 1, 2`.execute(trx);
-      // Services and tips are the renter's; products are the shop's to sell.
+      // Services, tips and deposits kept for no-shows are the renter's; products are the shop's to sell.
       const { rows: took } = await sql<{ staff_id: string; gross: string }>`
-        select s.staff_id, sum(s.tip + coalesce((select sum(l.amount) from sale_lines l where l.sale_id = s.id and l.service_id is not null), 0)) as gross
-        from sales s where s.status = 'paid' and s.date between ${from} and ${to} group by s.staff_id`.execute(trx);
+        select staff_id, sum(amount) as gross from (
+          select s.staff_id, s.tip + coalesce((select sum(l.amount) from sale_lines l where l.sale_id = s.id and l.service_id is not null), 0) as amount
+          from sales s where s.status = 'paid' and s.date between ${from} and ${to}
+          union all
+          select s.staff_id, s.subtotal from sales s join journal_entries e on e.id = s.kept_entry_id where s.status = 'paid' and e.date between ${from} and ${to}
+        ) g group by staff_id`.execute(trx);
       const { rows: recorded } = await sql<{ id: string; staff_id: string; insurable: string; premium: string; employer_premium: string }>`
         select id, staff_id, insurable, premium, employer_premium from renter_ei_active where month = ${month}`.execute(trx);
       const renters = [];

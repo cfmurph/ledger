@@ -1,4 +1,4 @@
-import { slugFrom, type Booked, type Customer, type Shop, type ShopInfo, type Slot, type Visit } from '@ledger/customer-api';
+import { depositTerms, slugFrom, type Booked, type Customer, type Shop, type ShopInfo, type Slot, type Visit } from '@ledger/customer-api';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
@@ -21,6 +21,7 @@ export function Book({ me, shop: start, moving, onDone }: { me: Customer; shop?:
   const [name, setName] = useState(me.name ?? '');
   const [phone, setPhone] = useState(me.phone ?? '');
   const [booked, setBooked] = useState<Booked>();
+  const [held, setHeld] = useState(false); // booked, but the deposit isn't paid yet
   const [prepaid, setPrepaid] = useState<boolean>(); // undefined: paying after the cut
   const [error, setError] = useState('');
   const fail = (e: Error) => setError(e.message);
@@ -46,11 +47,25 @@ export function Book({ me, shop: start, moving, onDone }: { me: Customer; shop?:
       const b = await api.book(slug!, { service_id: service!.id, staff_id: chosen.staff_id, date: day, time: chosen.time, name: name.trim(), phone: phone.trim() });
       setBooked(b);
       setError('');
+      if (b.deposit) {
+        setHeld(true);
+        return await payDeposit(b);
+      }
       if (payNow) setPrepaid(await payWithSheet(await api.prepay(b.id), info!.shop.name).catch((e: Error) => (setError(e.message), false)));
     } catch (err) {
       fail(err as Error);
       setSlot(undefined);
       api.slots(slug!, service!.id, day, barber || undefined).then(setSlots, fail); // the time may be gone
+    }
+  }
+
+  /** Until it's paid the time is only held; closing the sheet leaves a button to try again. */
+  async function payDeposit(b: Booked) {
+    setError('');
+    try {
+      if (await payWithSheet(await api.deposit(b.id), info!.shop.name)) setHeld(false);
+    } catch (err) {
+      fail(err as Error);
     }
   }
 
@@ -66,7 +81,7 @@ export function Book({ me, shop: start, moving, onDone }: { me: Customer; shop?:
   if (booked)
     return (
       <Card>
-        <Title>{moving ? 'Moved' : "You're booked"}</Title>
+        <Title>{moving ? 'Moved' : held ? 'Pay your deposit to book' : "You're booked"}</Title>
         <Text style={{ fontSize: 16 }}>
           {booked.service} with {booked.staff}
           {'\n'}
@@ -74,8 +89,16 @@ export function Book({ me, shop: start, moving, onDone }: { me: Customer; shop?:
         </Text>
         {prepaid === true && <Muted>Paid. Add a tip after your visit, if you like.</Muted>}
         {prepaid === false && <Muted>Not paid yet: you can pay from My visits, or after your visit.</Muted>}
+        {booked.deposit && !held && <Muted>Deposit paid. It comes off your bill.</Muted>}
+        {booked.deposit && held && (
+          <>
+            <Muted>{depositTerms(booked.deposit.cancel_hours, !booked.deposit.refundable)}</Muted>
+            <Muted>We're holding this time for {booked.deposit.minutes} minutes.</Muted>
+          </>
+        )}
         <ErrorText message={error} />
-        <Button kind="primary" title="See my visits" onPress={onDone} />
+        {booked.deposit && held && <Button kind="primary" title={`Pay the ${money(booked.deposit.amount)} deposit`} onPress={() => payDeposit(booked)} />}
+        <Button kind={held ? 'plain' : 'primary'} title="See my visits" onPress={onDone} />
       </Card>
     );
 
@@ -89,7 +112,7 @@ export function Book({ me, shop: start, moving, onDone }: { me: Customer; shop?:
       {!service ? (
         <>
           {!start && back(() => setSlug(undefined))}
-          {info.services.map((x) => choice(x.name, `${x.minutes} min · ${money(x.price)}`, () => setService(x), x.id))}
+          {info.services.map((x) => choice(x.name, `${x.minutes} min · ${money(x.price)}${Number(x.deposit) ? ` · ${money(x.deposit)} deposit` : ''}`, () => setService(x), x.id))}
           {!info.services.length && <Muted>No services are open for booking yet.</Muted>}
         </>
       ) : barber === undefined ? (
@@ -132,8 +155,19 @@ export function Book({ me, shop: start, moving, onDone }: { me: Customer; shop?:
           </Text>
           <Field label="Name" value={name} onChangeText={setName} autoComplete="name" textContentType="name" />
           <Field label="Phone" value={phone} onChangeText={setPhone} keyboardType="phone-pad" autoComplete="tel" textContentType="telephoneNumber" />
-          <Button kind="primary" title={`Book and pay now · ${money(service.price)} + GST`} onPress={() => book(slot, true)} disabled={!name.trim() || phone.trim().length < 7} />
-          <Button title="Book, and pay after your visit" onPress={() => book(slot)} disabled={!name.trim() || phone.trim().length < 7} />
+          {Number(service.deposit) ? (
+            <>
+              <Muted>
+                {money(service.deposit)} deposit to book. {depositTerms(info.shop.cancel_hours)}
+              </Muted>
+              <Button kind="primary" title="Continue to deposit" onPress={() => book(slot)} disabled={!name.trim() || phone.trim().length < 7} />
+            </>
+          ) : (
+            <>
+              <Button kind="primary" title={`Book and pay now · ${money(service.price)} + GST`} onPress={() => book(slot, true)} disabled={!name.trim() || phone.trim().length < 7} />
+              <Button title="Book, and pay after your visit" onPress={() => book(slot)} disabled={!name.trim() || phone.trim().length < 7} />
+            </>
+          )}
         </Card>
       )}
     </ScrollView>

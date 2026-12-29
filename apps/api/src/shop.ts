@@ -26,6 +26,7 @@ const ServiceBody = z.object({
   minutes: z.number().int().min(5).max(600),
   price,
   taxable: z.boolean().default(true), // haircuts carry GST
+  deposit: z.string().regex(/^(\d{1,6}(\.\d{1,2})?)?$/, 'enter the deposit in dollars and cents').default('0').transform((s) => s || '0'), // to book online
   active: z.boolean().default(true),
 });
 const ProductBody = z.object({
@@ -86,6 +87,11 @@ export function shopRoutes(app: FastifyInstance) {
     return reply.code(201).send({ email: b.email });
   });
 
+  /** Stripe won't charge under 50 cents, and a deposit can't come to more than the visit. */
+  const checkDeposit = (b: { price: string; deposit?: string }) => {
+    const d = Number(b.deposit ?? 0);
+    if (d && (d < 1 || d > Number(b.price))) throw httpError(400, 'a deposit is at least $1, and no more than the price');
+  };
   for (const [path, Body] of [
     ['services', ServiceBody],
     ['products', ProductBody],
@@ -95,11 +101,13 @@ export function shopRoutes(app: FastifyInstance) {
     if (path === 'services') app.get(`/${path}`, (req) => run(req, (trx) => trx.selectFrom(table).selectAll().orderBy('name').execute(), [...everyone]));
     app.post(`/${path}`, async (req, reply) => {
       const b = Body.parse(req.body) as z.infer<typeof ServiceBody>;
+      checkDeposit(b);
       return reply.code(201).send(await run(req, (trx) => trx.insertInto(table).values(b).returningAll().executeTakeFirstOrThrow()));
     });
     app.put(`/${path}/:id`, async (req, reply) => {
       const { id: rowId } = IdParams.parse(req.params);
       const b = Body.parse(req.body) as z.infer<typeof ServiceBody>;
+      checkDeposit(b);
       const row = await run(req, (trx) => trx.updateTable(table).set(b).where('id', '=', rowId).returningAll().executeTakeFirst());
       return row ?? reply.code(404).send({ error: `${path.slice(0, -1)} ${rowId} not found` });
     });
